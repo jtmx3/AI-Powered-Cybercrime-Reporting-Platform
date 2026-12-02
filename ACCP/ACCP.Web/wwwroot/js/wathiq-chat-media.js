@@ -1,4 +1,4 @@
-// WATHIQ — Chatbot Media Helpers (Voice Recording, Arabic Speech-to-Text, Drag-Drop & Paste Images)
+// WATHIQ — Minimal Chatbot Media Helpers (Voice Recording, Arabic STT, Drag-Drop & Paste)
 
 const state = {
     mediaRecorder: null,
@@ -29,37 +29,55 @@ function pickMimeType() {
         "audio/ogg;codecs=opus"
     ];
     for (const type of candidates) {
-        if (MediaRecorder.isTypeSupported(type)) {
-            return type;
-        }
+        if (MediaRecorder.isTypeSupported(type)) return type;
     }
     return "";
 }
 
-function forwardImagesToInput(fileList, fileInputId) {
-    const input = document.getElementById(fileInputId);
-    if (!input || !fileList || fileList.length === 0) return false;
+function forwardFiles(fileList, imageInputId, pdfInputId) {
+    if (!fileList || fileList.length === 0) return false;
+    const files = Array.from(fileList);
 
-    const imageFiles = Array.from(fileList).filter((file) =>
-        file && (file.type === "image/png" || file.type === "image/jpeg" || /\.(png|jpe?g)$/i.test(file.name || ""))
+    const images = files.filter((f) =>
+        f && (f.type === "image/png" || f.type === "image/jpeg" || /\.(png|jpe?g)$/i.test(f.name || ""))
+    );
+    const pdfs = files.filter((f) =>
+        f && (f.type === "application/pdf" || /\.pdf$/i.test(f.name || ""))
     );
 
-    if (imageFiles.length === 0) return false;
+    let forwarded = false;
 
-    const dt = new DataTransfer();
-    for (const file of imageFiles) {
-        const namedFile = file.name
-            ? file
-            : new File([file], `screenshot-${Date.now()}.${file.type === "image/png" ? "png" : "jpg"}`, { type: file.type || "image/png" });
-        dt.items.add(namedFile);
+    if (images.length > 0) {
+        const imgInput = document.getElementById(imageInputId);
+        if (imgInput) {
+            const dt = new DataTransfer();
+            for (const f of images) {
+                const named = f.name
+                    ? f
+                    : new File([f], `screenshot-${Date.now()}.${f.type === "image/png" ? "png" : "jpg"}`, { type: f.type || "image/png" });
+                dt.items.add(named);
+            }
+            imgInput.files = dt.files;
+            imgInput.dispatchEvent(new Event("change", { bubbles: true }));
+            forwarded = true;
+        }
     }
 
-    input.files = dt.files;
-    input.dispatchEvent(new Event("change", { bubbles: true }));
-    return true;
+    if (pdfs.length > 0) {
+        const pdfInput = document.getElementById(pdfInputId);
+        if (pdfInput) {
+            const dt = new DataTransfer();
+            for (const f of pdfs) dt.items.add(f);
+            pdfInput.files = dt.files;
+            pdfInput.dispatchEvent(new Event("change", { bubbles: true }));
+            forwarded = true;
+        }
+    }
+
+    return forwarded;
 }
 
-export function initChatHelpers(dropZoneSelector, fileInputId, textareaId, dotNetRef) {
+export function initChatHelpers(dropZoneSelector, imageInputId, pdfInputId, textareaId, dotNetRef) {
     cleanupDomListeners();
     state.dotNetRef = dotNetRef;
 
@@ -73,26 +91,21 @@ export function initChatHelpers(dropZoneSelector, fileInputId, textareaId, dotNe
             dragDepth++;
             dropZone.classList.add("is-dragover");
         };
-
         const onDragOver = (e) => {
             if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes("Files")) return;
             e.preventDefault();
             e.dataTransfer.dropEffect = "copy";
         };
-
-        const onDragLeave = (e) => {
+        const onDragLeave = () => {
             dragDepth = Math.max(0, dragDepth - 1);
-            if (dragDepth === 0) {
-                dropZone.classList.remove("is-dragover");
-            }
+            if (dragDepth === 0) dropZone.classList.remove("is-dragover");
         };
-
         const onDrop = (e) => {
             e.preventDefault();
             dragDepth = 0;
             dropZone.classList.remove("is-dragover");
             if (e.dataTransfer?.files?.length) {
-                forwardImagesToInput(e.dataTransfer.files, fileInputId);
+                forwardFiles(e.dataTransfer.files, imageInputId, pdfInputId);
             }
         };
 
@@ -109,24 +122,18 @@ export function initChatHelpers(dropZoneSelector, fileInputId, textareaId, dotNe
         });
     }
 
-    const bindTextarea = () => {
-        const textarea = document.getElementById(textareaId);
-        if (!textarea) return;
-
+    const textarea = document.getElementById(textareaId);
+    if (textarea) {
         const autoResize = () => {
             textarea.style.height = "auto";
-            textarea.style.height = `${Math.min(textarea.scrollHeight, 168)}px`;
+            textarea.style.height = `${Math.min(textarea.scrollHeight, 140)}px`;
         };
-
         const onPaste = (e) => {
             const items = e.clipboardData?.files;
-            if (items && items.length > 0) {
-                if (forwardImagesToInput(items, fileInputId)) {
-                    e.preventDefault();
-                }
+            if (items && items.length > 0 && forwardFiles(items, imageInputId, pdfInputId)) {
+                e.preventDefault();
             }
         };
-
         const onKeyDown = (e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
                 const form = textarea.closest("form");
@@ -148,16 +155,12 @@ export function initChatHelpers(dropZoneSelector, fileInputId, textareaId, dotNe
             textarea.removeEventListener("paste", onPaste);
             textarea.removeEventListener("keydown", onKeyDown);
         });
-    };
-
-    bindTextarea();
+    }
 }
 
 export function resetTextareaHeight(textareaId) {
     const textarea = document.getElementById(textareaId);
-    if (textarea) {
-        textarea.style.height = "auto";
-    }
+    if (textarea) textarea.style.height = "auto";
 }
 
 export function scrollToBottom(selector) {
@@ -168,30 +171,16 @@ export function scrollToBottom(selector) {
     });
 }
 
-export function getVoiceCapabilities() {
-    const hasMediaRecorder = typeof navigator !== "undefined"
-        && !!navigator.mediaDevices?.getUserMedia
-        && typeof MediaRecorder !== "undefined";
-    const SpeechRec = typeof window !== "undefined"
-        ? (window.SpeechRecognition || window.webkitSpeechRecognition)
-        : null;
-    return {
-        canRecordAudio: hasMediaRecorder,
-        canTranscribeSpeech: !!SpeechRec
-    };
-}
-
 export async function startVoiceRecording(dotNetRef) {
     state.dotNetRef = dotNetRef;
 
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
         return {
             started: false,
-            error: "المتصفح لا يدعم التسجيل الصوتي أو لا يعمل ضمن اتصال آمن (HTTPS/localhost)."
+            error: "المتصفح لا يدعم التسجيل الصوتي أو لا يعمل ضمن اتصال آمن."
         };
     }
 
-    // Stop any previous recording cleanly first.
     await stopVoiceRecording(false);
 
     let stream;
@@ -202,8 +191,8 @@ export async function startVoiceRecording(dotNetRef) {
         return {
             started: false,
             error: denied
-                ? "تم رفض إذن الميكروفون. اسمح بالوصول للميكروفون من إعدادات المتصفح ثم حاول مجدداً."
-                : "تعذر الوصول إلى الميكروفون. تأكد من توصيل الميكروفون والمحاولة مجدداً."
+                ? "تم رفض إذن الميكروفون. اسمح بالوصول من إعدادات المتصفح."
+                : "تعذر الوصول إلى الميكروفون."
         };
     }
 
@@ -213,15 +202,12 @@ export async function startVoiceRecording(dotNetRef) {
     state.startedAt = Date.now();
 
     const preferredMime = pickMimeType();
-    const options = preferredMime ? { mimeType: preferredMime } : undefined;
-    const recorder = new MediaRecorder(stream, options);
+    const recorder = new MediaRecorder(stream, preferredMime ? { mimeType: preferredMime } : undefined);
     state.mimeType = recorder.mimeType || preferredMime || "audio/webm";
     state.mediaRecorder = recorder;
 
     recorder.ondataavailable = (event) => {
-        if (event.data && event.data.size > 0) {
-            state.chunks.push(event.data);
-        }
+        if (event.data && event.data.size > 0) state.chunks.push(event.data);
     };
 
     recorder.onstop = () => {
@@ -244,24 +230,20 @@ export async function startVoiceRecording(dotNetRef) {
                 objectUrl,
                 durationSeconds,
                 mimeType
-            ).catch(() => { /* component may be disposed */ });
+            ).catch(() => {});
         }
     };
 
     recorder.start(250);
 
-    // Real-time elapsed timer (capped at 3 minutes per clip for safety)
     state.timerInterval = setInterval(() => {
         const elapsed = Math.floor((Date.now() - state.startedAt) / 1000);
         if (state.dotNetRef) {
             state.dotNetRef.invokeMethodAsync("OnVoiceRecordingTick", elapsed).catch(() => {});
         }
-        if (elapsed >= 180) {
-            stopVoiceRecording(true);
-        }
+        if (elapsed >= 180) stopVoiceRecording(true);
     }, 500);
 
-    // Optional real-time audio level meter
     try {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (AudioCtx) {
@@ -270,7 +252,6 @@ export async function startVoiceRecording(dotNetRef) {
             const analyser = audioContext.createAnalyser();
             analyser.fftSize = 128;
             source.connect(analyser);
-
             state.audioContext = audioContext;
             state.analyser = analyser;
 
@@ -280,11 +261,9 @@ export async function startVoiceRecording(dotNetRef) {
                 state.analyser.getByteFrequencyData(dataArray);
                 let sum = 0;
                 for (let i = 0; i < dataArray.length; i++) sum += dataArray[i];
-                const avg = sum / dataArray.length;
-                const level = Math.min(100, Math.round((avg / 120) * 100));
-
+                const level = Math.min(100, Math.round(((sum / dataArray.length) / 120) * 100));
                 const now = performance.now();
-                if (now - state.lastLevelSent >= 110 && state.dotNetRef) {
+                if (now - state.lastLevelSent >= 120 && state.dotNetRef) {
                     state.lastLevelSent = now;
                     state.dotNetRef.invokeMethodAsync("OnVoiceAudioLevel", level).catch(() => {});
                 }
@@ -292,11 +271,8 @@ export async function startVoiceRecording(dotNetRef) {
             };
             state.levelRaf = requestAnimationFrame(pollLevel);
         }
-    } catch {
-        // Fallback to pure CSS waveform animation if WebAudio is unavailable
-    }
+    } catch { }
 
-    // Optional live Arabic speech-to-text transcription (Chrome / Edge / Safari)
     let speechStarted = false;
     try {
         const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -305,64 +281,43 @@ export async function startVoiceRecording(dotNetRef) {
             recognition.lang = "ar-SA";
             recognition.continuous = true;
             recognition.interimResults = true;
-
             recognition.onresult = (event) => {
                 let finalSegment = "";
                 let interimSegment = "";
                 for (let i = event.resultIndex; i < event.results.length; i++) {
                     const transcript = event.results[i][0]?.transcript || "";
-                    if (event.results[i].isFinal) {
-                        finalSegment += transcript + " ";
-                    } else {
-                        interimSegment += transcript;
-                    }
+                    if (event.results[i].isFinal) finalSegment += transcript + " ";
+                    else interimSegment += transcript;
                 }
                 if (state.dotNetRef && (finalSegment || interimSegment)) {
-                    state.dotNetRef.invokeMethodAsync(
-                        "OnVoiceTranscript",
-                        finalSegment.trim(),
-                        interimSegment.trim()
-                    ).catch(() => {});
+                    state.dotNetRef.invokeMethodAsync("OnVoiceTranscript", finalSegment.trim(), interimSegment.trim()).catch(() => {});
                 }
             };
-
-            recognition.onerror = () => {
-                // Keep audio recording running even if speech recognition isn't available offline
-            };
-
+            recognition.onerror = () => {};
             recognition.start();
             state.recognition = recognition;
             speechStarted = true;
         }
-    } catch {
-        speechStarted = false;
-    }
+    } catch { speechStarted = false; }
 
-    return {
-        started: true,
-        transcribing: speechStarted,
-        error: ""
-    };
+    return { started: true, transcribing: speechStarted, error: "" };
 }
 
 export async function stopVoiceRecording(save) {
     state.shouldSave = !!save;
-
     if (state.recognition) {
         try {
             state.recognition.onresult = null;
             state.recognition.stop();
-        } catch { /* ignore */ }
+        } catch { }
         state.recognition = null;
     }
-
     if (state.mediaRecorder && state.mediaRecorder.state !== "inactive") {
         try {
             state.mediaRecorder.stop();
             return;
-        } catch { /* fall through */ }
+        } catch { }
     }
-
     releaseRecordingResources();
 }
 
@@ -376,42 +331,24 @@ export function revokeClip(clipId) {
 }
 
 function releaseRecordingResources() {
-    if (state.timerInterval) {
-        clearInterval(state.timerInterval);
-        state.timerInterval = null;
-    }
-    if (state.levelRaf) {
-        cancelAnimationFrame(state.levelRaf);
-        state.levelRaf = null;
-    }
-    if (state.audioContext) {
-        try { state.audioContext.close(); } catch { /* ignore */ }
-        state.audioContext = null;
-        state.analyser = null;
-    }
-    if (state.mediaStream) {
-        state.mediaStream.getTracks().forEach((track) => {
-            try { track.stop(); } catch { /* ignore */ }
-        });
-        state.mediaStream = null;
-    }
+    if (state.timerInterval) { clearInterval(state.timerInterval); state.timerInterval = null; }
+    if (state.levelRaf) { cancelAnimationFrame(state.levelRaf); state.levelRaf = null; }
+    if (state.audioContext) { try { state.audioContext.close(); } catch { } state.audioContext = null; state.analyser = null; }
+    if (state.mediaStream) { state.mediaStream.getTracks().forEach((t) => { try { t.stop(); } catch { } }); state.mediaStream = null; }
     state.mediaRecorder = null;
     state.chunks = [];
 }
 
 function cleanupDomListeners() {
     while (state.cleanups.length > 0) {
-        const fn = state.cleanups.pop();
-        try { fn(); } catch { /* ignore */ }
+        try { state.cleanups.pop()(); } catch { }
     }
 }
 
 export function disposeChatHelpers() {
     stopVoiceRecording(false);
     cleanupDomListeners();
-    for (const url of state.clips.values()) {
-        try { URL.revokeObjectURL(url); } catch { /* ignore */ }
-    }
+    for (const url of state.clips.values()) { try { URL.revokeObjectURL(url); } catch { } }
     state.clips.clear();
     state.dotNetRef = null;
 }
