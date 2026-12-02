@@ -130,7 +130,7 @@
                                                     </span>
                                                     @if (!string.IsNullOrEmpty(audioFile.PreviewUrl))
                                                     {
-                                                        <audio controls preload="metadata" src="@audioFile.PreviewUrl"></audio>
+                                                        <audio controls preload="auto" src="@audioFile.PreviewUrl"></audio>
                                                     }
                                                 </div>
                                             }
@@ -148,7 +148,7 @@
                                                     <i class="bi bi-mic-fill" aria-hidden="true"></i>
                                                     @FormatDuration(clip.DurationSeconds)
                                                 </span>
-                                                <audio controls preload="metadata" src="@clip.ObjectUrl"></audio>
+                                                <audio controls preload="auto" src="@clip.ObjectUrl"></audio>
                                             </div>
                                         }
                                     </div>
@@ -366,7 +366,7 @@
                                             </span>
                                             @if (!string.IsNullOrEmpty(item.PreviewUrl))
                                             {
-                                                <audio controls preload="metadata" src="@item.PreviewUrl"></audio>
+                                                <audio controls preload="auto" src="@item.PreviewUrl"></audio>
                                             }
                                             <button type="button"
                                                     class="staged-voice-del"
@@ -412,7 +412,7 @@
                                             <i class="bi bi-mic-fill" aria-hidden="true"></i>
                                             @FormatDuration(clip.DurationSeconds)
                                         </span>
-                                        <audio controls preload="metadata" src="@clip.ObjectUrl"></audio>
+                                        <audio controls preload="auto" src="@clip.ObjectUrl"></audio>
                                         <button type="button"
                                                 class="staged-voice-del"
                                                 aria-label="حذف التسجيل"
@@ -641,7 +641,7 @@
             {
                 mediaModule = await JS.InvokeAsync<IJSObjectReference>(
                     "import",
-                    "./js/wathiq-chat-media.js?v=wathiq9");
+                    "./js/wathiq-chat-media.js?v=wathiq10");
                 dotNetRef = DotNetObjectReference.Create(this);
             }
             catch { }
@@ -987,13 +987,18 @@
     }
 
     [JSInvokable]
-    public Task OnVoiceRecordingCompleted(string clipId, string objectUrl, int durationSeconds, string mimeType)
+    public Task OnVoiceRecordingCompleted(string clipId, string objectUrl, int durationSeconds, string mimeType, bool isSilent)
     {
         if (disposed || string.IsNullOrWhiteSpace(clipId) || string.IsNullOrWhiteSpace(objectUrl))
             return Task.CompletedTask;
 
         isRecording = false;
         interimTranscript = string.Empty;
+
+        if (isSilent)
+        {
+            mediaNotice = "لم يتم التقاط صوت في التسجيل. تأكد أن الميكروفون المختار في جهازك غير مكتوم ثم حاول مجددًا.";
+        }
 
         if (stagedVoices.Count < MaximumVoicesPerTurn)
         {
