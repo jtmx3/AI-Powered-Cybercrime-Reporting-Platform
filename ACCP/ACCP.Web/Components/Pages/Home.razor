@@ -1,8 +1,12 @@
 @page "/"
 @using Microsoft.AspNetCore.Components.Authorization
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject NavigationManager NavigationManager
 
 <PageTitle>وَثيق | منصة الإبلاغ عن الجرائم الإلكترونية</PageTitle>
 
+@if (!isStaffRedirect)
+{
 <div class="wathiq-home" dir="rtl">
 
     @* الواجهة الرئيسية *@
@@ -322,3 +326,31 @@
     </aside>
 
 </div>
+}
+
+@code {
+    private bool isStaffRedirect;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authState = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        var user = authState.User;
+
+        if (user.Identity?.IsAuthenticated == true)
+        {
+            if (user.IsInRole("ADMIN"))
+            {
+                isStaffRedirect = true;
+                NavigationManager.NavigateTo("/admin/employees", replace: true);
+                return;
+            }
+
+            if (user.IsInRole("OFFICER"))
+            {
+                isStaffRedirect = true;
+                NavigationManager.NavigateTo("/officer/dashboard", replace: true);
+                return;
+            }
+        }
+    }
+}

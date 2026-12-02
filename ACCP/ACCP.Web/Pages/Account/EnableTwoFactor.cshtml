@@ -112,7 +112,7 @@
                     </div>
                     <h2>المصادقة الثنائية مفعّلة</h2>
                     <p class="auth-desc">حسابك محمي حاليًا بتطبيق المصادقة.</p>
-                    <a href="/" class="auth-btn auth-btn--navy">العودة إلى المنصة</a>
+                    <a href="@(User.IsInRole("ADMIN") ? "/admin/employees" : User.IsInRole("OFFICER") ? "/officer/dashboard" : "/")" class="auth-btn auth-btn--navy">العودة إلى المنصة</a>
                 }
                 else if (Model.EnrollmentPending)
                 {

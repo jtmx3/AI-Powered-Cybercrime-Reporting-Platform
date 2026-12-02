@@ -1,17 +1,34 @@
-﻿@page "/not-found"
+@page "/not-found"
 @attribute [Microsoft.AspNetCore.Authorization.AllowAnonymous]
 @layout ACCP.Web.Components.Layout.MainLayout
+@using Microsoft.AspNetCore.Components.Authorization
 
 <PageTitle>الصفحة غير موجودة | وَثيق</PageTitle>
 
 <ACCP.Web.Components.Shared.StatusPanel
     Code="404"
     Title="الصفحة غير موجودة"
-    Description="تعذر العثور على الصفحة المطلوبة. تحقق من الرابط أو عد إلى الصفحة الرئيسية.">
+    Description="تعذر العثور على الصفحة المطلوبة. تحقق من الرابط أو عد إلى مساحتك في المنصة.">
 
     <div class="status-actions">
-        <a class="status-link" href="/">
-            العودة إلى الرئيسية
-        </a>
+        <AuthorizeView Context="notFoundAuth">
+            <Authorized>
+                @if (notFoundAuth.User.IsInRole("ADMIN"))
+                {
+                    <a class="status-link" href="/admin/employees">العودة إلى بوابة الإدارة</a>
+                }
+                else if (notFoundAuth.User.IsInRole("OFFICER"))
+                {
+                    <a class="status-link" href="/officer/dashboard">العودة إلى لوحة القضايا</a>
+                }
+                else
+                {
+                    <a class="status-link" href="/">العودة إلى الرئيسية</a>
+                }
+            </Authorized>
+            <NotAuthorized>
+                <a class="status-link" href="/">العودة إلى الرئيسية</a>
+            </NotAuthorized>
+        </AuthorizeView>
     </div>
 </ACCP.Web.Components.Shared.StatusPanel>
