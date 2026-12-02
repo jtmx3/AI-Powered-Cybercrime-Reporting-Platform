@@ -4,7 +4,7 @@
     max-width: 1500px;
     margin: 0 auto !important;
     padding: 32px 12px 48px !important;
-    color: #16335B;
+    color: #182C4A;
 }
 
 /* رأس الصفحة */
@@ -21,7 +21,7 @@
 }
 
 .container-fluid > .d-flex:first-child p {
-    color: #0F2744 !important;
+    color: #0F1D32 !important;
     font-size: .87rem;
     line-height: 1.9;
 }
@@ -29,7 +29,7 @@
 /* البطاقات */
 .container-fluid .card {
     min-width: 0;
-    border: 1px solid #E0F2FE !important;
+    border: 1px solid #E2E8F0 !important;
     border-radius: 14px;
     background: #FFFFFF;
     box-shadow: none !important;
@@ -44,7 +44,7 @@
 .container-fluid .form-label {
     display: block;
     margin-bottom: 9px;
-    color: #16335B;
+    color: #182C4A;
     font-size: .81rem;
     font-weight: 650;
 }
@@ -53,24 +53,24 @@
 .container-fluid .form-select {
     min-height: 45px;
     padding: 11px 12px;
-    border: 1px solid #E0F2FE;
+    border: 1px solid #E2E8F0;
     border-radius: 9px;
     background-color: #FFFFFF;
-    color: #16335B;
+    color: #182C4A;
     font: inherit;
     font-size: .84rem;
 }
 
 .container-fluid .form-control::placeholder {
-    color: #16335B;
+    color: #182C4A;
     font-size: .78rem;
 }
 
 .container-fluid .form-control:focus,
 .container-fluid .form-select:focus {
-    border-color: #16335B;
+    border-color: #182C4A;
     outline: 0;
-    box-shadow: 0 0 0 3px #E0F2FE;
+    box-shadow: 0 0 0 3px #E2E8F0;
 }
 
 /* إحصائيات نتائج البحث */
@@ -83,28 +83,28 @@
 }
 
 .container-fluid > .row .small {
-    color: #0F2744 !important;
+    color: #0F1D32 !important;
     font-size: .82rem;
     line-height: 1.8;
 }
 
 .container-fluid > .row .fs-3 {
     margin-top: 13px;
-    color: #16335B;
+    color: #182C4A;
     font-size: 1.95rem !important;
     line-height: 1.2;
 }
 
 .container-fluid .text-success {
-    color: #16335B !important;
+    color: #182C4A !important;
 }
 
 .container-fluid .text-danger {
-    color: #16335B !important;
+    color: #182C4A !important;
 }
 
 .container-fluid .text-muted {
-    color: #0F2744 !important;
+    color: #0F1D32 !important;
 }
 
 /* جدول التدقيق */
@@ -119,21 +119,21 @@
 .container-fluid .table-responsive {
     border-radius: 13px;
     scrollbar-width: thin;
-    scrollbar-color: #E0F2FE #F8FAFC;
+    scrollbar-color: #E2E8F0 #F8FAFC;
 }
 
 .container-fluid .table {
     min-width: 1120px;
     margin-bottom: 0;
-    border-color: #E0F2FE;
-    color: #16335B;
+    border-color: #E2E8F0;
+    color: #182C4A;
     font-size: .81rem;
 }
 
 .container-fluid .table th {
     padding: 17px 16px;
     background-color: #F1F5F9;
-    color: #16335B;
+    color: #182C4A;
     font-size: .77rem;
     font-weight: 700;
     white-space: nowrap;
@@ -153,12 +153,12 @@
 .container-fluid .table-hover tbody tr:hover > td {
     --bs-table-accent-bg: #F8FAFC;
     --bs-table-hover-bg: #F8FAFC;
-    --bs-table-hover-color: #16335B;
+    --bs-table-hover-color: #182C4A;
 }
 
 .container-fluid .table td:first-child {
     min-width: 165px;
-    color: #0F2744;
+    color: #0F1D32;
     direction: ltr;
     text-align: right;
     unicode-bidi: isolate;
@@ -198,7 +198,7 @@
 }
 
 .container-fluid .fw-semibold {
-    color: #16335B;
+    color: #182C4A;
     font-weight: 650 !important;
 }
 
@@ -213,10 +213,10 @@
     max-width: 100%;
     margin-top: 5px;
     padding: 3px 8px;
-    border: 1px solid #E0F2FE;
+    border: 1px solid #E2E8F0;
     border-radius: 6px;
     background-color: #F1F5F9;
-    color: #16335B;
+    color: #182C4A;
     direction: ltr;
     unicode-bidi: isolate;
     font-size: .73rem;
@@ -233,12 +233,12 @@
 }
 
 .container-fluid .badge.bg-success {
-    color: #16335B !important;
+    color: #182C4A !important;
     background-color: #F1F5F9 !important;
 }
 
 .container-fluid .badge.bg-danger {
-    color: #16335B !important;
+    color: #182C4A !important;
     background-color: #F1F5F9 !important;
 }
 
@@ -259,38 +259,38 @@
 
 .container-fluid .btn-primary {
     color: #FFFFFF;
-    background-color: #16335B;
-    border-color: #16335B;
+    background-color: #182C4A;
+    border-color: #182C4A;
 }
 
 .container-fluid .btn-primary:hover:not(:disabled) {
     color: #FFFFFF;
-    background-color: #16335B;
-    border-color: #16335B;
+    background-color: #182C4A;
+    border-color: #182C4A;
 }
 
 .container-fluid .btn-outline-primary {
-    color: #16335B;
+    color: #182C4A;
     background-color: #FFFFFF;
-    border-color: #E0F2FE;
+    border-color: #E2E8F0;
 }
 
 .container-fluid .btn-outline-primary:hover {
-    color: #16335B;
+    color: #182C4A;
     background-color: #F1F5F9;
-    border-color: #16335B;
+    border-color: #182C4A;
 }
 
 .container-fluid .btn-outline-secondary {
-    color: #16335B;
+    color: #182C4A;
     background-color: #FFFFFF;
-    border-color: #E0F2FE;
+    border-color: #E2E8F0;
 }
 
 .container-fluid .btn-outline-secondary:hover:not(:disabled) {
-    color: #16335B;
+    color: #182C4A;
     background-color: #F1F5F9;
-    border-color: #E0F2FE;
+    border-color: #E2E8F0;
 }
 
 .container-fluid .btn-sm {
@@ -306,7 +306,7 @@
 }
 
 .container-fluid .btn:focus-visible {
-    outline: 3px solid #38BDF8;
+    outline: 3px solid #14B86E;
     outline-offset: 3px;
     box-shadow: none;
 }
@@ -321,21 +321,21 @@
 }
 
 .container-fluid .alert-danger {
-    color: #16335B;
+    color: #182C4A;
     background-color: #F8FAFC;
     border-color: #F1F5F9;
 }
 
 .container-fluid .alert-info {
-    color: #16335B;
+    color: #182C4A;
     background-color: #F1F5F9;
-    border-color: #E0F2FE;
+    border-color: #E2E8F0;
 }
 
 .container-fluid .alert-secondary {
-    color: #16335B;
+    color: #182C4A;
     background-color: #F1F5F9;
-    border-color: #E0F2FE;
+    border-color: #E2E8F0;
 }
 
 /* الجوال */
@@ -384,72 +384,3 @@
         min-height: 38px;
     }
 }
-
-/* WATHIQ-GOV-THEME-START */
-header, .cases-header, .dashboard-header, .ea-header {
-    background-color: #FFFFFF;
-    border: 1px solid #D8E3F0;
-    border-right: 4px solid #0B2240;
-    border-radius: 8px;
-    padding: 1.35rem 1.5rem;
-    margin-bottom: 1.5rem;
-    box-shadow: 0 2px 8px rgba(11, 34, 64, 0.04);
-}
-
-.section-caption, .eyebrow, .ea-eyebrow {
-    display: inline-block;
-    font-size: 0.75rem !important;
-    font-weight: 700 !important;
-    color: #0369A1 !important;
-    background-color: #E0F2FE !important;
-    border: 1px solid #BAE6FD;
-    padding: 0.18rem 0.65rem;
-    border-radius: 4px;
-    margin-bottom: 0.35rem;
-}
-
-.summary-card, .stat-card, .ea-stat {
-    background-color: #FFFFFF !important;
-    border: 1px solid #D8E3F0 !important;
-    border-top: 3px solid #0284C7 !important;
-    border-radius: 8px !important;
-    box-shadow: 0 2px 6px rgba(11, 34, 64, 0.04) !important;
-}
-
-.summary-card strong, .stat-card strong, .ea-stat strong {
-    color: #0B2240 !important;
-}
-
-.ea-panel {
-    background-color: #FFFFFF !important;
-    border: 1px solid #D8E3F0 !important;
-    border-top: 3px solid #0B2240 !important;
-    border-radius: 8px !important;
-    box-shadow: 0 2px 8px rgba(11, 34, 64, 0.04) !important;
-}
-
-.dashboard-button {
-    background-color: #0B2240 !important;
-    color: #FFFFFF !important;
-    border: 1px solid #0B2240 !important;
-    border-radius: 6px !important;
-    font-weight: 600 !important;
-}
-
-.dashboard-button:hover {
-    background-color: #0284C7 !important;
-    border-color: #0284C7 !important;
-}
-
-.dashboard-button.secondary {
-    background-color: #FFFFFF !important;
-    color: #0B2240 !important;
-    border: 1px solid #C3D2E5 !important;
-}
-
-.dashboard-button.secondary:hover {
-    background-color: #F0F9FF !important;
-    border-color: #0284C7 !important;
-    color: #0284C7 !important;
-}
-/* WATHIQ-GOV-THEME-END */

@@ -1,4 +1,4 @@
-﻿@page "/notifications"
+@page "/notifications"
 @attribute [Microsoft.AspNetCore.Authorization.Authorize]
 @rendermode InteractiveServer
 
@@ -17,24 +17,24 @@
 <main class="notifications-page" dir="rtl" aria-busy="@busy">
     <header class="page-header">
         <div>
-            <span class="eyebrow">مستجدات حسابك</span>
+            <span class="eyebrow">التنبيهات</span>
             <h1>الإشعارات</h1>
-            <p>تابع تحديثات القضايا والرسائل والإجراءات المرتبطة بحسابك.</p>
+            <p>آخر تحديثات القضايا والرسائل.</p>
         </div>
 
         <div class="header-actions">
             <button type="button"
-                    class="notification-button secondary"
+                    class="btn btn-outline-secondary"
                     disabled="@busy"
                     @onclick="RefreshAsync">
-                تحديث القائمة
+                تحديث
             </button>
 
             <button type="button"
-                    class="notification-button primary"
+                    class="btn btn-primary"
                     disabled="@(busy || unreadCount == 0)"
                     @onclick="MarkAllAsync">
-                تحديد جميع إشعارات الحساب كمقروءة
+                تحديد الكل كمقروء
             </button>
         </div>
     </header>

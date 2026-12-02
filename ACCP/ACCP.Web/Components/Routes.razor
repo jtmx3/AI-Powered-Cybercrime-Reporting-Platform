@@ -1,4 +1,4 @@
-﻿@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
 
 <Router AppAssembly="typeof(Program).Assembly"
         NotFoundPage="typeof(Pages.NotFound)">
@@ -15,15 +15,15 @@
                 }
                 else
                 {
-                    <div dir="rtl" class="container mt-5">
-                        <div class="alert alert-warning">
-                            <h4>يجب تسجيل الدخول</h4>
-                            <p>لا يمكنك الوصول إلى هذه الصفحة قبل تسجيل الدخول.</p>
-                            <a href="/login" class="btn btn-primary">
-                                الانتقال إلى تسجيل الدخول
-                            </a>
+                    <ACCP.Web.Components.Shared.StatusPanel
+                        Code="دخول"
+                        Title="يجب تسجيل الدخول"
+                        Description="سجّل الدخول للمتابعة إلى هذه الصفحة.">
+                        <div class="status-actions">
+                            <a href="/login" data-enhance-nav="false" class="status-link">تسجيل الدخول</a>
+                            <a href="/" class="status-link secondary">الرئيسية</a>
                         </div>
-                    </div>
+                    </ACCP.Web.Components.Shared.StatusPanel>
                 }
             </NotAuthorized>
 

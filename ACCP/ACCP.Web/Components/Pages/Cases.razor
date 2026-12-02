@@ -1,4 +1,4 @@
-﻿@page "/cases"
+@page "/cases"
 @attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "USER")]
 @rendermode InteractiveServer
 @implements IDisposable
@@ -17,13 +17,13 @@
 <main class="cases-page" dir="rtl">
     <header class="cases-header">
         <div>
-            <span class="section-caption">مساحة المشتكي</span>
+            <span class="eyebrow">بلاغاتي</span>
             <h1>طلباتي وبلاغاتي</h1>
-            <p>تابع الحالة الحالية للطلبات والبلاغات المرتبطة بحسابك.</p>
+            <p>تابع حالة بلاغاتك المرتبطة بحسابك.</p>
         </div>
         <div class="header-actions">
-            <button type="button" class="btn btn-outline-secondary" disabled="@isLoading" @onclick="LoadCasesAsync">تحديث القائمة</button>
-            <a href="/cases/new" class="btn btn-primary">محادثة جديدة <span aria-hidden="true">＋</span></a>
+            <button type="button" class="btn btn-outline-secondary" disabled="@isLoading" @onclick="LoadCasesAsync">تحديث</button>
+            <a href="/cases/new" class="btn btn-success">بلاغ جديد</a>
         </div>
     </header>
 
@@ -35,17 +35,16 @@
     {
         <section class="loading-state" role="status" aria-live="polite">
             <span class="spinner-border text-primary" aria-hidden="true"></span>
-            <h2>جارٍ تحميل طلباتك وبلاغاتك</h2>
-            <p>نجهّز آخر البيانات المتاحة لحسابك.</p>
+            <h2>جارٍ التحميل...</h2>
         </section>
     }
     else if (cases is not null)
     {
-        <section class="case-summary" aria-label="ملخص الطلبات والبلاغات المرتبطة بحسابك">
-            <div class="summary-card"><span class="summary-label">إجمالي الطلبات والبلاغات</span><strong>@cases.Count</strong><span class="summary-description">جميع السجلات المرتبطة بحسابك</span></div>
-            <div class="summary-card"><span class="summary-label">قيد المتابعة</span><strong class="summary-active">@cases.Count(IsFollowing)</strong><span class="summary-description">بلاغات رسمية لم تُحل أو تُغلق بعد</span></div>
-            <div class="summary-card"><span class="summary-label">محلولة أو مغلقة</span><strong class="summary-done">@cases.Count(IsFinished)</strong><span class="summary-description">حسب الحالة الحالية للبلاغ</span></div>
-            <div class="summary-card"><span class="summary-label">طلبات خاصة محفوظة</span><strong>@cases.Count(item => item.Path != CasePath.FormalReport)</strong><span class="summary-description">سجلات محفوظة خارج مسار البلاغ الرسمي</span></div>
+        <section class="case-summary" aria-label="ملخص البلاغات">
+            <div class="summary-card"><span class="summary-label">الإجمالي</span><strong>@cases.Count</strong></div>
+            <div class="summary-card"><span class="summary-label">قيد المتابعة</span><strong class="summary-active">@cases.Count(IsFollowing)</strong></div>
+            <div class="summary-card"><span class="summary-label">محلولة أو مغلقة</span><strong class="summary-done">@cases.Count(IsFinished)</strong></div>
+            <div class="summary-card"><span class="summary-label">مساعدات خاصة</span><strong>@cases.Count(item => item.Path != CasePath.FormalReport)</strong></div>
         </section>
 
         @if (cases.Count == 0)

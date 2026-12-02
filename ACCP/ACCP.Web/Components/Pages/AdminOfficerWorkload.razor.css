@@ -4,7 +4,7 @@
     max-width: 1280px;
     margin-inline: auto;
     padding: 32px 12px 48px !important;
-    color: #16335B;
+    color: #182C4A;
 }
 
 /* رأس الصفحة */
@@ -30,7 +30,7 @@
 }
 
 .container > header p {
-    color: #0F2744 !important;
+    color: #0F1D32 !important;
     font-size: .87rem;
     line-height: 1.9;
 }
@@ -43,14 +43,14 @@
 .container > .row .card {
     min-height: 140px;
     padding: 23px;
-    border: 1px solid #E0F2FE;
+    border: 1px solid #E2E8F0;
     border-radius: 14px;
     background: #FFFFFF;
 }
 
 .container > .row .card > span {
     display: block;
-    color: #0F2744;
+    color: #0F1D32;
     font-size: .83rem;
     line-height: 1.8;
 }
@@ -58,13 +58,13 @@
 .container > .row .card > strong {
     display: block;
     margin-top: 16px;
-    color: #16335B;
+    color: #182C4A;
     font-size: 1.95rem !important;
     line-height: 1.2;
 }
 
 .container > .row > div:nth-child(2) strong {
-    color: #16335B;
+    color: #182C4A;
 }
 
 .container > .row .card.border-warning {
@@ -73,13 +73,13 @@
 }
 
 .container > .row .card.border-warning > strong {
-    color: #16335B;
+    color: #182C4A;
 }
 
 /* أقسام الموظفين والقضايا */
 .container > section.card {
     min-width: 0;
-    border: 1px solid #E0F2FE;
+    border: 1px solid #E2E8F0;
     border-radius: 14px;
     background: #FFFFFF;
     box-shadow: none !important;
@@ -92,7 +92,7 @@
 
 .container h2 {
     margin: 0 0 20px;
-    color: #16335B;
+    color: #182C4A;
     font-size: 1.08rem;
     font-weight: 750;
     line-height: 1.8;
@@ -100,12 +100,12 @@
 
 #officers-heading {
     padding-bottom: 17px;
-    border-bottom: 1px solid #E0F2FE;
+    border-bottom: 1px solid #E2E8F0;
 }
 
 #cases-heading {
     padding-bottom: 17px;
-    border-bottom: 1px solid #E0F2FE;
+    border-bottom: 1px solid #E2E8F0;
     overflow-wrap: anywhere;
 }
 
@@ -113,7 +113,7 @@
 .container .form-label {
     display: block;
     margin-bottom: 9px;
-    color: #16335B;
+    color: #182C4A;
     font-size: .81rem;
     font-weight: 650;
 }
@@ -122,24 +122,24 @@
 .container .form-select {
     min-height: 45px;
     padding: 11px 13px;
-    border: 1px solid #E0F2FE;
+    border: 1px solid #E2E8F0;
     border-radius: 9px;
     background-color: #FFFFFF;
-    color: #16335B;
+    color: #182C4A;
     font: inherit;
     font-size: .85rem;
 }
 
 .container .form-control:focus,
 .container .form-select:focus {
-    border-color: #16335B;
+    border-color: #182C4A;
     outline: 0;
-    box-shadow: 0 0 0 3px #E0F2FE;
+    box-shadow: 0 0 0 3px #E2E8F0;
 }
 
 .container .form-control:disabled,
 .container .form-select:disabled {
-    color: #0F2744;
+    color: #0F1D32;
     background-color: #F1F5F9;
     cursor: not-allowed;
 }
@@ -151,24 +151,24 @@
 /* الجداول */
 .container .table-responsive {
     margin-top: 10px;
-    border: 1px solid #E0F2FE;
+    border: 1px solid #E2E8F0;
     border-radius: 10px;
     scrollbar-width: thin;
-    scrollbar-color: #E0F2FE #F8FAFC;
+    scrollbar-color: #E2E8F0 #F8FAFC;
 }
 
 .container .table {
     min-width: 660px;
     margin-bottom: 0;
-    border-color: #E0F2FE;
-    color: #16335B;
+    border-color: #E2E8F0;
+    color: #182C4A;
     font-size: .83rem;
 }
 
 .container .table th {
     padding: 15px 17px;
     background-color: #F1F5F9;
-    color: #16335B;
+    color: #182C4A;
     font-size: .77rem;
     font-weight: 650;
     white-space: nowrap;
@@ -188,20 +188,20 @@
 .container .table td > strong {
     display: inline-block;
     margin-bottom: 5px;
-    color: #16335B;
+    color: #182C4A;
     font-size: .87rem;
 }
 
 .container .table td > bdi {
-    color: #0F2744;
+    color: #0F1D32;
     font-size: .77rem;
     unicode-bidi: isolate;
 }
 
 .container .table caption {
     padding: 14px 17px;
-    border-top: 1px solid #E0F2FE;
-    color: #0F2744;
+    border-top: 1px solid #E2E8F0;
+    color: #0F1D32;
     font-size: .75rem;
     line-height: 1.9;
 }
@@ -216,25 +216,25 @@
 
 .container .table-striped > tbody > tr:nth-of-type(odd) > * {
     --bs-table-striped-bg: #F8FAFC;
-    --bs-table-striped-color: #16335B;
+    --bs-table-striped-color: #182C4A;
 }
 
 /* الموظف المحدد */
 .container .table-primary {
     --bs-table-bg: #F1F5F9;
-    --bs-table-color: #16335B;
-    --bs-table-border-color: #E0F2FE;
+    --bs-table-color: #182C4A;
+    --bs-table-border-color: #E2E8F0;
     --bs-table-striped-bg: #F1F5F9;
-    --bs-table-striped-color: #16335B;
+    --bs-table-striped-color: #182C4A;
     --bs-table-accent-bg: transparent;
 }
 
 .container .table-primary > td:first-child {
-    border-inline-start: 3px solid #16335B;
+    border-inline-start: 3px solid #182C4A;
 }
 
 .container .table-primary > td > strong {
-    color: #16335B;
+    color: #182C4A;
 }
 
 /* حالة الحساب */
@@ -248,12 +248,12 @@
 }
 
 .container .badge.bg-success {
-    color: #16335B !important;
+    color: #182C4A !important;
     background-color: #F1F5F9 !important;
 }
 
 .container .badge.bg-danger {
-    color: #16335B !important;
+    color: #182C4A !important;
     background-color: #F1F5F9 !important;
 }
 
@@ -274,50 +274,50 @@
 
 .container .btn-primary {
     color: #FFFFFF;
-    background-color: #16335B;
-    border-color: #16335B;
+    background-color: #182C4A;
+    border-color: #182C4A;
 }
 
 .container .btn-primary:hover:not(:disabled) {
     color: #FFFFFF;
-    background-color: #16335B;
-    border-color: #16335B;
+    background-color: #182C4A;
+    border-color: #182C4A;
 }
 
 .container .btn-outline-primary {
-    color: #16335B;
+    color: #182C4A;
     background-color: #FFFFFF;
-    border-color: #E0F2FE;
+    border-color: #E2E8F0;
 }
 
 .container .btn-outline-primary:hover:not(:disabled) {
-    color: #16335B;
+    color: #182C4A;
     background-color: #F1F5F9;
-    border-color: #16335B;
+    border-color: #182C4A;
 }
 
 .container .btn-outline-secondary {
-    color: #16335B;
+    color: #182C4A;
     background-color: #FFFFFF;
-    border-color: #E0F2FE;
+    border-color: #E2E8F0;
 }
 
 .container .btn-outline-secondary:hover:not(:disabled) {
-    color: #16335B;
+    color: #182C4A;
     background-color: #F1F5F9;
-    border-color: #E0F2FE;
+    border-color: #E2E8F0;
 }
 
 .container .btn-outline-danger {
-    color: #16335B;
+    color: #182C4A;
     background-color: #FFFFFF;
     border-color: #F1F5F9;
 }
 
 .container .btn-outline-danger:hover {
-    color: #16335B;
+    color: #182C4A;
     background-color: #F8FAFC;
-    border-color: #E0F2FE;
+    border-color: #E2E8F0;
 }
 
 .container .btn-sm {
@@ -333,7 +333,7 @@
 }
 
 .container .btn:focus-visible {
-    outline: 3px solid #38BDF8;
+    outline: 3px solid #14B86E;
     outline-offset: 3px;
     box-shadow: none;
 }
@@ -348,30 +348,30 @@
 }
 
 .container .alert-danger {
-    color: #16335B;
+    color: #182C4A;
     background-color: #F8FAFC;
     border-color: #F1F5F9;
 }
 
 .container .alert-warning {
-    color: #16335B;
+    color: #182C4A;
     background-color: #F8FAFC;
     border-color: #F1F5F9;
 }
 
 .container p[role="status"] {
     padding: 24px;
-    border: 1px solid #E0F2FE;
+    border: 1px solid #E2E8F0;
     border-radius: 10px;
     background: #F8FAFC;
-    color: #0F2744;
+    color: #0F1D32;
     font-size: .87rem;
     line-height: 1.9;
     text-align: center;
 }
 
 .container .text-muted {
-    color: #0F2744 !important;
+    color: #0F1D32 !important;
 }
 
 /* التنقل بين صفحات قضايا الموظف */
@@ -379,11 +379,11 @@
     justify-content: space-between !important;
     margin-top: 20px;
     padding-top: 19px;
-    border-top: 1px solid #E0F2FE;
+    border-top: 1px solid #E2E8F0;
 }
 
 .container nav[aria-label="صفحات قضايا الموظف"] > span {
-    color: #0F2744;
+    color: #0F1D32;
     font-size: .81rem;
 }
 
@@ -455,72 +455,3 @@
         padding: 9px 12px;
     }
 }
-
-/* WATHIQ-GOV-THEME-START */
-header, .cases-header, .dashboard-header, .ea-header {
-    background-color: #FFFFFF;
-    border: 1px solid #D8E3F0;
-    border-right: 4px solid #0B2240;
-    border-radius: 8px;
-    padding: 1.35rem 1.5rem;
-    margin-bottom: 1.5rem;
-    box-shadow: 0 2px 8px rgba(11, 34, 64, 0.04);
-}
-
-.section-caption, .eyebrow, .ea-eyebrow {
-    display: inline-block;
-    font-size: 0.75rem !important;
-    font-weight: 700 !important;
-    color: #0369A1 !important;
-    background-color: #E0F2FE !important;
-    border: 1px solid #BAE6FD;
-    padding: 0.18rem 0.65rem;
-    border-radius: 4px;
-    margin-bottom: 0.35rem;
-}
-
-.summary-card, .stat-card, .ea-stat {
-    background-color: #FFFFFF !important;
-    border: 1px solid #D8E3F0 !important;
-    border-top: 3px solid #0284C7 !important;
-    border-radius: 8px !important;
-    box-shadow: 0 2px 6px rgba(11, 34, 64, 0.04) !important;
-}
-
-.summary-card strong, .stat-card strong, .ea-stat strong {
-    color: #0B2240 !important;
-}
-
-.ea-panel {
-    background-color: #FFFFFF !important;
-    border: 1px solid #D8E3F0 !important;
-    border-top: 3px solid #0B2240 !important;
-    border-radius: 8px !important;
-    box-shadow: 0 2px 8px rgba(11, 34, 64, 0.04) !important;
-}
-
-.dashboard-button {
-    background-color: #0B2240 !important;
-    color: #FFFFFF !important;
-    border: 1px solid #0B2240 !important;
-    border-radius: 6px !important;
-    font-weight: 600 !important;
-}
-
-.dashboard-button:hover {
-    background-color: #0284C7 !important;
-    border-color: #0284C7 !important;
-}
-
-.dashboard-button.secondary {
-    background-color: #FFFFFF !important;
-    color: #0B2240 !important;
-    border: 1px solid #C3D2E5 !important;
-}
-
-.dashboard-button.secondary:hover {
-    background-color: #F0F9FF !important;
-    border-color: #0284C7 !important;
-    color: #0284C7 !important;
-}
-/* WATHIQ-GOV-THEME-END */

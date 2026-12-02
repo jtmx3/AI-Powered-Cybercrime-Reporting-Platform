@@ -3,7 +3,7 @@
     max-width: 1280px;
     margin-inline: auto;
     padding: 32px 12px 48px;
-    color: #16335B;
+    color: #182C4A;
 }
 
 .dashboard-header,
@@ -19,7 +19,7 @@
 }
 
 .eyebrow {
-    color: #16335B;
+    color: #182C4A;
     font-size: .8rem;
     font-weight: 700;
 }
@@ -33,7 +33,7 @@
 .dashboard-header p,
 .section-heading p {
     margin: 0;
-    color: #0F2744;
+    color: #0F1D32;
     line-height: 1.8;
     font-size: .9rem;
 }
@@ -57,23 +57,24 @@
 
 .dashboard-button.primary {
     color: #FFFFFF;
-    background: #16335B;
-    border-color: #16335B;
+    background: #0F1D32;
+    border-color: #0F1D32;
 }
 
 .dashboard-button.primary:hover:not(:disabled) {
-    background: #16335B;
+    background: #182C4A;
+    border-color: #182C4A;
 }
 
 .dashboard-button.secondary {
     background: #FFFFFF;
-    color: #16335B;
-    border-color: #E0F2FE;
+    color: #0F1D32;
+    border-color: #CBD5E1;
 }
 
 .dashboard-button.secondary:hover:not(:disabled) {
     background: #F1F5F9;
-    border-color: #16335B;
+    border-color: #0F1D32;
 }
 
 .dashboard-button:disabled {
@@ -84,7 +85,7 @@
 .dashboard-button:focus-visible,
 .text-button:focus-visible,
 .case-card a:focus-visible {
-    outline: 3px solid #38BDF8;
+    outline: 3px solid #14B86E;
     outline-offset: 3px;
 }
 
@@ -97,7 +98,7 @@
 
 .stat-card {
     padding: 22px;
-    border: 1px solid #E0F2FE;
+    border: 1px solid #E2E8F0;
     border-radius: 14px;
     background: #FFFFFF;
 }
@@ -105,7 +106,7 @@
 .stat-card > span {
     display: block;
     font-size: .82rem;
-    color: #16335B;
+    color: #182C4A;
     line-height: 1.7;
 }
 
@@ -119,25 +120,25 @@
 .stat-card small {
     display: block;
     font-size: .73rem;
-    color: #16335B;
+    color: #182C4A;
     line-height: 1.7;
 }
 
 .teal {
-    color: #16335B;
+    color: #182C4A;
 }
 
 .blue {
-    color: #0F2744;
+    color: #0F1D32;
 }
 
 .red {
-    color: #16335B;
+    color: #182C4A;
 }
 
 .filter-panel,
 .results-panel {
-    border: 1px solid #E0F2FE;
+    border: 1px solid #E2E8F0;
     border-radius: 15px;
     background: #FFFFFF;
 }
@@ -156,7 +157,7 @@
 .text-button {
     background: transparent;
     border: 0;
-    color: #16335B;
+    color: #182C4A;
     padding: 8px 0;
     font: inherit;
     font-size: .82rem;
@@ -190,18 +191,18 @@
     width: 100%;
     min-height: 44px;
     padding: 10px 12px;
-    border: 1px solid #E0F2FE;
+    border: 1px solid #E2E8F0;
     border-radius: 8px;
     background: #FFFFFF;
-    color: #16335B;
+    color: #182C4A;
     font: inherit;
     font-size: .85rem;
 }
 
 .filter-grid input:focus,
 .filter-grid select:focus {
-    outline: 3px solid #E0F2FE;
-    border-color: #16335B;
+    outline: 3px solid #E2E8F0;
+    border-color: #182C4A;
 }
 
 .results-panel {
@@ -210,11 +211,11 @@
 
 .results-heading {
     padding: 22px 24px;
-    border-bottom: 1px solid #E0F2FE;
+    border-bottom: 1px solid #E2E8F0;
 }
 
 .privacy-note {
-    color: #0F2744;
+    color: #0F1D32;
     font-size: .76rem;
     line-height: 1.8;
 }
@@ -229,7 +230,7 @@
     justify-content: space-between;
     gap: 24px;
     padding: 24px 0;
-    border-bottom: 1px solid #E0F2FE;
+    border-bottom: 1px solid #E2E8F0;
 }
 
 .case-card:last-child {
@@ -249,7 +250,7 @@
 }
 
 .case-number {
-    color: #0F2744;
+    color: #0F1D32;
     font-size: .76rem;
     overflow-wrap: anywhere;
 }
@@ -263,27 +264,27 @@
 }
 
 .status-badge {
-    color: #16335B;
+    color: #182C4A;
     background: #F1F5F9;
 }
 
 .severity-low {
-    color: #16335B;
+    color: #182C4A;
     background: #F1F5F9;
 }
 
 .severity-medium {
-    color: #16335B;
+    color: #182C4A;
     background: #F1F5F9;
 }
 
 .severity-high {
-    color: #16335B;
+    color: #182C4A;
     background: #F1F5F9;
 }
 
 .severity-critical {
-    color: #16335B;
+    color: #182C4A;
     background: #F1F5F9;
 }
 
@@ -295,12 +296,12 @@
 }
 
 .case-card h3 a {
-    color: #16335B;
+    color: #182C4A;
     text-decoration: none;
 }
 
 .case-card h3 a:hover {
-    color: #16335B;
+    color: #182C4A;
     text-decoration: underline;
 }
 
@@ -308,7 +309,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 8px 20px;
-    color: #0F2744;
+    color: #0F1D32;
     font-size: .77rem;
     line-height: 1.8;
 }
@@ -319,7 +320,7 @@
     flex-wrap: wrap;
     gap: 8px;
     margin-top: 13px;
-    color: #16335B;
+    color: #182C4A;
     font-size: .76rem;
     line-height: 1.8;
     overflow-wrap: anywhere;
@@ -329,16 +330,16 @@
     width: 7px;
     height: 7px;
     border-radius: 50%;
-    background: #16335B;
+    background: #182C4A;
     flex-shrink: 0;
 }
 
 .assignment-indicator.pending {
-    background: #16335B;
+    background: #182C4A;
 }
 
 .assignment-indicator.collaborator {
-    background: #0284C7;
+    background: #14B86E;
 }
 
 .case-action {
@@ -359,7 +360,7 @@
 .empty-panel p {
     max-width: 530px;
     margin: 0 auto 20px;
-    color: #0F2744;
+    color: #0F1D32;
     font-size: .86rem;
     line-height: 1.9;
 }
@@ -372,7 +373,7 @@
     height: 48px;
     margin-bottom: 18px;
     border-radius: 12px;
-    color: #16335B;
+    color: #182C4A;
     background: #F1F5F9;
     font-size: 1.6rem;
 }
@@ -383,12 +384,12 @@
     align-items: center;
     gap: 12px;
     padding: 18px 24px;
-    border-top: 1px solid #E0F2FE;
+    border-top: 1px solid #E2E8F0;
 }
 
 .pagination-bar > span {
     font-size: .8rem;
-    color: #0F2744;
+    color: #0F1D32;
 }
 
 .dashboard-alert {
@@ -401,13 +402,13 @@
 }
 
 .dashboard-alert.error {
-    color: #16335B;
+    color: #182C4A;
     border-color: #F1F5F9;
     background: #F8FAFC;
 }
 
 .dashboard-alert.notice {
-    color: #16335B;
+    color: #182C4A;
     border-color: #F1F5F9;
     background: #F8FAFC;
 }
@@ -487,72 +488,3 @@
         padding: 9px 12px;
     }
 }
-
-/* WATHIQ-GOV-THEME-START */
-header, .cases-header, .dashboard-header, .ea-header {
-    background-color: #FFFFFF;
-    border: 1px solid #D8E3F0;
-    border-right: 4px solid #0B2240;
-    border-radius: 8px;
-    padding: 1.35rem 1.5rem;
-    margin-bottom: 1.5rem;
-    box-shadow: 0 2px 8px rgba(11, 34, 64, 0.04);
-}
-
-.section-caption, .eyebrow, .ea-eyebrow {
-    display: inline-block;
-    font-size: 0.75rem !important;
-    font-weight: 700 !important;
-    color: #0369A1 !important;
-    background-color: #E0F2FE !important;
-    border: 1px solid #BAE6FD;
-    padding: 0.18rem 0.65rem;
-    border-radius: 4px;
-    margin-bottom: 0.35rem;
-}
-
-.summary-card, .stat-card, .ea-stat {
-    background-color: #FFFFFF !important;
-    border: 1px solid #D8E3F0 !important;
-    border-top: 3px solid #0284C7 !important;
-    border-radius: 8px !important;
-    box-shadow: 0 2px 6px rgba(11, 34, 64, 0.04) !important;
-}
-
-.summary-card strong, .stat-card strong, .ea-stat strong {
-    color: #0B2240 !important;
-}
-
-.ea-panel {
-    background-color: #FFFFFF !important;
-    border: 1px solid #D8E3F0 !important;
-    border-top: 3px solid #0B2240 !important;
-    border-radius: 8px !important;
-    box-shadow: 0 2px 8px rgba(11, 34, 64, 0.04) !important;
-}
-
-.dashboard-button {
-    background-color: #0B2240 !important;
-    color: #FFFFFF !important;
-    border: 1px solid #0B2240 !important;
-    border-radius: 6px !important;
-    font-weight: 600 !important;
-}
-
-.dashboard-button:hover {
-    background-color: #0284C7 !important;
-    border-color: #0284C7 !important;
-}
-
-.dashboard-button.secondary {
-    background-color: #FFFFFF !important;
-    color: #0B2240 !important;
-    border: 1px solid #C3D2E5 !important;
-}
-
-.dashboard-button.secondary:hover {
-    background-color: #F0F9FF !important;
-    border-color: #0284C7 !important;
-    color: #0284C7 !important;
-}
-/* WATHIQ-GOV-THEME-END */

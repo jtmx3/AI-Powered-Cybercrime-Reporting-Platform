@@ -1,4 +1,4 @@
-﻿@page "/officer/dashboard"
+@page "/officer/dashboard"
 @attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "OFFICER")]
 @rendermode InteractiveServer
 
@@ -17,16 +17,16 @@
 <main class="officer-dashboard" dir="rtl" aria-busy="@isBusy">
     <header class="dashboard-header">
         <div>
-            <span class="eyebrow">مساحة الموظف</span>
-            <h1>لوحة متابعة القضايا</h1>
-            <p>استلم البلاغات المتاحة، وتابع القضايا المسندة لك والتي تشارك فيها.</p>
+            <span class="eyebrow">التحقيق</span>
+            <h1>لوحة القضايا</h1>
+            <p>استلم البلاغات وتابع قضاياك.</p>
         </div>
 
         <button type="button"
                 class="dashboard-button secondary"
                 disabled="@isBusy"
                 @onclick="LoadCasesAsync">
-            @(isBusy ? "جارٍ التحديث..." : "تحديث القائمة")
+            @(isBusy ? "جارٍ التحديث..." : "تحديث")
         </button>
     </header>
 

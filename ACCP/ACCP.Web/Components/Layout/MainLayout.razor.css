@@ -1,273 +1,52 @@
-/* WATHIQ */
 .wathiq-shell {
-    display: flex;
     min-height: 100vh;
-    background-color: #F4F7FB;
-}
-
-.wathiq-aside {
-    position: sticky;
-    top: 0;
-    height: 100vh;
-    z-index: 100;
-    flex-shrink: 0;
-}
-
-.wathiq-viewport {
-    flex: 1;
+    min-height: 100dvh;
     display: flex;
     flex-direction: column;
-    min-width: 0;
+    background-color: var(--w-canvas, #F6F8FA);
+    color: var(--w-text, #0F1D32);
 }
 
-/* Official Gov Verification Banner */
-.gov-trust-bar {
-    background-color: #06152B;
-    color: #E2E8F0;
-    border-bottom: 1px solid #13335C;
-    font-size: 0.78rem;
-}
-
-.gov-trust-summary {
-    list-style: none;
-    cursor: pointer;
-    padding: 0.42rem 2rem;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-}
-
-.gov-trust-summary::-webkit-details-marker {
-    display: none;
-}
-
-.gov-trust-right {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-}
-
-.gov-trust-shield {
-    color: #38BDF8;
-}
-
-.gov-trust-trigger {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    color: #7DD3FC;
-    font-weight: 600;
-    font-size: 0.75rem;
-}
-
-.gov-trust-panel {
-    background-color: #0B2240;
-    border-top: 1px solid rgba(56, 189, 248, 0.2);
-    padding: 1rem 2rem;
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-    gap: 1.5rem;
-}
-
-.gov-trust-item {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.75rem;
-}
-
-.gov-trust-item i {
-    color: #38BDF8;
-    font-size: 1.1rem;
-    margin-top: 0.15rem;
-}
-
-.gov-trust-item strong {
-    display: block;
-    color: #FFFFFF;
-    font-size: 0.84rem;
-    margin-bottom: 0.2rem;
-}
-
-.gov-trust-item p {
-    color: #CBD5E1;
-    font-size: 0.78rem;
-    line-height: 1.6;
-    margin: 0;
-}
-
-/* Header */
-.wathiq-header {
-    min-height: 64px;
+.wathiq-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 100;
     background-color: #FFFFFF;
-    border-bottom: 1px solid #D8E3F0;
-    padding: 0.65rem 2rem;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
+    border-bottom: 1px solid var(--w-border, #E2E8F0);
 }
 
-.wathiq-header-context {
-    display: flex;
-    align-items: center;
-    gap: 0.55rem;
-    flex-wrap: wrap;
-}
-
-.context-org {
-    font-weight: 700;
-    font-size: 0.9rem;
-    color: #0B2240;
-}
-
-.context-sep {
-    color: #CBD5E1;
-}
-
-.context-sub {
-    font-size: 0.85rem;
-    color: #64748B;
-}
-
-.wathiq-header-user {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-}
-
-.header-icon-link {
-    width: 36px;
-    height: 36px;
-    border-radius: 6px;
-    border: 1px solid #D8E3F0;
-    background-color: #F8FAFC;
-    color: #0B2240;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-}
-
-.header-icon-link:hover {
-    background-color: #E0F2FE;
-    border-color: #0284C7;
-    color: #0284C7;
-}
-
-.header-account-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.55rem;
-    padding: 0.35rem 0.75rem;
-    background-color: #F8FAFC;
-    border: 1px solid #D8E3F0;
-    border-radius: 6px;
-    font-size: 0.84rem;
-}
-
-.header-account-pill i {
-    color: #0284C7;
-}
-
-.account-name {
-    font-weight: 600;
-    color: #0B2240;
-}
-
-.account-role {
-    background-color: #0B2240;
-    color: #FFFFFF;
-    font-size: 0.72rem;
-    font-weight: 600;
-    padding: 0.1rem 0.5rem;
-    border-radius: 4px;
-}
-
-.header-guest-btns {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-}
-
-.header-btn-outline {
-    font-size: 0.85rem;
-    font-weight: 600;
-    color: #0B2240;
-    border: 1px solid #CBD5E1;
-    padding: 0.38rem 0.85rem;
-    border-radius: 6px;
-    background-color: #FFFFFF;
-}
-
-.header-btn-outline:hover {
-    border-color: #0284C7;
-    color: #0284C7;
-}
-
-.header-btn-solid {
-    font-size: 0.85rem;
-    font-weight: 600;
-    color: #FFFFFF !important;
-    background-color: #0B2240;
-    padding: 0.4rem 0.95rem;
-    border-radius: 6px;
-}
-
-.header-btn-solid:hover {
-    background-color: #0284C7;
-}
-
-.wathiq-main-content {
+.wathiq-main {
     flex: 1;
-    padding: 2rem;
+    width: 100%;
+    max-width: 1060px;
+    margin: 0 auto;
+    padding: 2rem 1.25rem 3rem;
 }
 
 .wathiq-footer {
     background-color: #FFFFFF;
-    border-top: 1px solid #D8E3F0;
-    padding: 1.15rem 2rem;
-    font-size: 0.82rem;
-    color: #64748B;
+    border-top: 1px solid var(--w-border, #E2E8F0);
 }
 
-.wathiq-footer-grid {
+.wathiq-footer-inner {
+    max-width: 1060px;
+    margin: 0 auto;
+    padding: 0.95rem 1.25rem;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
+    font-size: 0.78rem;
+    color: var(--w-text-muted, #64748B);
 }
 
-.footer-brand-col {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.65rem;
-}
-
-.footer-brand-col strong {
-    color: #0B2240;
-}
-
-@media (max-width: 992px) {
-    .wathiq-shell {
-        flex-direction: column;
+@media (max-width: 768px) {
+    .wathiq-main {
+        padding: 1.25rem 0.95rem 2.25rem;
     }
 
-    .wathiq-aside {
-        position: relative;
-        height: auto;
-    }
-
-    .gov-trust-summary,
-    .gov-trust-panel,
-    .wathiq-header,
-    .wathiq-footer {
-        padding-right: 1rem;
-        padding-left: 1rem;
-    }
-
-    .wathiq-main-content {
-        padding: 1.25rem 1rem;
+    .wathiq-footer-inner {
+        padding: 0.85rem 0.95rem;
     }
 }

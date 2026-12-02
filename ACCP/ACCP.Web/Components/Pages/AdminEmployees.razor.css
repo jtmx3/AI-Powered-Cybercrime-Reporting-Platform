@@ -1,8 +1,8 @@
 /* WATHIQ */
 /* صفحة إدارة الموظفين */
 .employee-admin {
-    --ea-navy: #16335B;
-    --ea-teal: #16335B;
+    --ea-navy: #182C4A;
+    --ea-teal: #182C4A;
 
     width: 100%;
     max-width: 1320px;
@@ -41,7 +41,7 @@
 
 .ea-header p {
     margin: 0;
-    color: #0F2744;
+    color: #0F1D32;
     font-size: .87rem;
     line-height: 1.9;
 }
@@ -54,7 +54,7 @@
 }
 
 .ea-muted {
-    color: #0F2744;
+    color: #0F1D32;
     font-size: .8rem;
     line-height: 1.9;
 }
@@ -70,7 +70,7 @@
 .ea-stat {
     display: block;
     padding: 22px;
-    border: 1px solid #E0F2FE;
+    border: 1px solid #E2E8F0;
     border-radius: 14px;
     background: #FFFFFF;
     box-shadow: none;
@@ -78,7 +78,7 @@
 
 .ea-stat span {
     display: block;
-    color: #0F2744;
+    color: #0F1D32;
     font-size: .83rem;
     line-height: 1.8;
 }
@@ -86,17 +86,17 @@
 .ea-stat strong {
     display: block;
     margin-top: 13px;
-    color: #16335B;
+    color: #182C4A;
     font-size: 1.9rem;
     line-height: 1.2;
 }
 
 .ea-stat:nth-child(2) strong {
-    color: #16335B;
+    color: #182C4A;
 }
 
 .ea-stat:nth-child(3) strong {
-    color: #16335B;
+    color: #182C4A;
 }
 
 /* نموذج الإضافة وقائمة الموظفين */
@@ -110,14 +110,14 @@
 .ea-panel {
     min-width: 0;
     padding: 24px;
-    border: 1px solid #E0F2FE;
+    border: 1px solid #E2E8F0;
     border-radius: 14px;
     background: #FFFFFF;
     box-shadow: none;
 }
 
 .ea-grid > aside {
-    border-top: 3px solid #16335B;
+    border-top: 3px solid #182C4A;
 }
 
 .ea-grid > aside > p {
@@ -126,7 +126,7 @@
 
 .ea-directory > h2 {
     padding-bottom: 17px;
-    border-bottom: 1px solid #E0F2FE;
+    border-bottom: 1px solid #E2E8F0;
 }
 
 /* البحث والتصفية */
@@ -140,7 +140,7 @@
 .employee-admin .form-label {
     display: block;
     margin-bottom: 9px;
-    color: #16335B;
+    color: #182C4A;
     font-size: .81rem;
     font-weight: 650;
 }
@@ -150,25 +150,25 @@
     width: 100%;
     min-height: 45px;
     padding: 11px 12px;
-    border: 1px solid #E0F2FE;
+    border: 1px solid #E2E8F0;
     border-radius: 9px;
     background-color: #FFFFFF;
-    color: #16335B;
+    color: #182C4A;
     font: inherit;
     font-size: .85rem;
 }
 
 .employee-admin ::deep .form-control:focus,
 .employee-admin ::deep .form-select:focus {
-    border-color: #16335B;
+    border-color: #182C4A;
     outline: 0;
-    box-shadow: 0 0 0 3px #E0F2FE;
+    box-shadow: 0 0 0 3px #E2E8F0;
 }
 
 .employee-admin ::deep .form-control:disabled,
 .employee-admin ::deep .form-select:disabled,
 .employee-admin ::deep fieldset:disabled .form-control {
-    color: #0F2744;
+    color: #0F1D32;
     background-color: #F1F5F9;
     cursor: not-allowed;
 }
@@ -186,20 +186,20 @@
 
 .ea-help {
     margin: 10px 0 0;
-    color: #0F2744;
+    color: #0F1D32;
     font-size: .75rem;
     line-height: 1.95;
 }
 
 .employee-admin ::deep .validation-message {
     margin-top: 7px;
-    color: #16335B;
+    color: #182C4A;
     font-size: .77rem;
     line-height: 1.8;
 }
 
 .employee-admin ::deep .form-control.invalid {
-    border-color: #E0F2FE;
+    border-color: #E2E8F0;
 }
 
 /* الأزرار */
@@ -221,76 +221,76 @@
 .employee-admin ::deep .btn-primary,
 .employee-admin ::deep .btn-success {
     color: #FFFFFF;
-    background-color: #16335B;
-    border-color: #16335B;
+    background-color: #182C4A;
+    border-color: #182C4A;
 }
 
 .employee-admin ::deep .btn-primary:hover:not(:disabled),
 .employee-admin ::deep .btn-success:hover:not(:disabled) {
     color: #FFFFFF;
-    background-color: #16335B;
-    border-color: #16335B;
+    background-color: #182C4A;
+    border-color: #182C4A;
 }
 
 .employee-admin ::deep .btn-outline-primary,
 .employee-admin ::deep .btn-outline-success {
-    color: #16335B;
+    color: #182C4A;
     background-color: #FFFFFF;
-    border-color: #E0F2FE;
+    border-color: #E2E8F0;
 }
 
 .employee-admin ::deep .btn-outline-primary:hover:not(:disabled),
 .employee-admin ::deep .btn-outline-success:hover:not(:disabled) {
-    color: #16335B;
+    color: #182C4A;
     background-color: #F1F5F9;
-    border-color: #16335B;
+    border-color: #182C4A;
 }
 
 .employee-admin ::deep .btn-outline-secondary {
-    color: #16335B;
+    color: #182C4A;
     background-color: #FFFFFF;
-    border-color: #E0F2FE;
+    border-color: #E2E8F0;
 }
 
 .employee-admin ::deep .btn-outline-secondary:hover:not(:disabled) {
-    color: #16335B;
+    color: #182C4A;
     background-color: #F1F5F9;
-    border-color: #E0F2FE;
+    border-color: #E2E8F0;
 }
 
 .employee-admin ::deep .btn-outline-warning {
-    color: #16335B;
+    color: #182C4A;
     background-color: #FFFFFF;
     border-color: #F1F5F9;
 }
 
 .employee-admin ::deep .btn-outline-warning:hover {
-    color: #0F2744;
+    color: #0F1D32;
     background-color: #F8FAFC;
-    border-color: #16335B;
+    border-color: #182C4A;
 }
 
 .employee-admin ::deep .btn-outline-danger {
-    color: #16335B;
+    color: #182C4A;
     background-color: #FFFFFF;
     border-color: #F1F5F9;
 }
 
 .employee-admin ::deep .btn-outline-danger:hover:not(:disabled) {
-    color: #16335B;
+    color: #182C4A;
     background-color: #F8FAFC;
-    border-color: #E0F2FE;
+    border-color: #E2E8F0;
 }
 
 .employee-admin ::deep .btn-danger {
     color: #FFFFFF;
-    background-color: #16335B;
-    border-color: #16335B;
+    background-color: #182C4A;
+    border-color: #182C4A;
 }
 
 .employee-admin ::deep .btn-danger:hover:not(:disabled) {
-    background-color: #16335B;
-    border-color: #16335B;
+    background-color: #182C4A;
+    border-color: #182C4A;
 }
 
 .employee-admin ::deep .btn:disabled {
@@ -299,30 +299,30 @@
 }
 
 .employee-admin ::deep .btn:focus-visible {
-    outline: 3px solid #38BDF8;
+    outline: 3px solid #14B86E;
     outline-offset: 3px;
     box-shadow: none;
 }
 
 /* جدول الموظفين */
 .employee-admin .table-responsive {
-    border: 1px solid #E0F2FE;
+    border: 1px solid #E2E8F0;
     border-radius: 10px;
     scrollbar-width: thin;
-    scrollbar-color: #E0F2FE #F8FAFC;
+    scrollbar-color: #E2E8F0 #F8FAFC;
 }
 
 .ea-table {
     min-width: 650px;
     margin-bottom: 0;
-    color: #16335B;
+    color: #182C4A;
     font-size: .82rem;
-    border-color: #E0F2FE;
+    border-color: #E2E8F0;
 }
 
 .ea-table th {
     padding: 15px 13px;
-    color: #16335B;
+    color: #182C4A;
     background: #F1F5F9;
     font-size: .77rem;
     font-weight: 650;
@@ -342,7 +342,7 @@
 
 .ea-table td > strong {
     display: block;
-    color: #16335B;
+    color: #182C4A;
     font-size: .87rem;
     overflow-wrap: anywhere;
 }
@@ -357,8 +357,8 @@
 
 .ea-table caption {
     padding: 13px;
-    border-top: 1px solid #E0F2FE;
-    color: #0F2744;
+    border-top: 1px solid #E2E8F0;
+    color: #0F1D32;
     font-size: .74rem;
     line-height: 1.8;
 }
@@ -366,7 +366,7 @@
 .ea-email {
     display: block;
     margin-top: 5px;
-    color: #0F2744;
+    color: #0F1D32;
     font-size: .75rem;
     overflow-wrap: anywhere;
 }
@@ -392,12 +392,12 @@
 }
 
 .ea-active {
-    color: #16335B;
+    color: #182C4A;
     background: #F1F5F9;
 }
 
 .ea-inactive {
-    color: #16335B;
+    color: #182C4A;
     background: #F1F5F9;
 }
 
@@ -421,10 +421,10 @@
     margin-bottom: 22px;
     padding: 20px;
     border: 1px solid #F1F5F9;
-    border-inline-start: 4px solid #16335B;
+    border-inline-start: 4px solid #182C4A;
     border-radius: 11px;
     background: #F8FAFC;
-    color: #16335B;
+    color: #182C4A;
 }
 
 .ea-confirm > strong {
@@ -451,15 +451,15 @@
 .ea-edit {
     margin-bottom: 22px;
     padding: 22px;
-    border: 1px solid #E0F2FE;
-    border-inline-start: 4px solid #16335B;
+    border: 1px solid #E2E8F0;
+    border-inline-start: 4px solid #182C4A;
     border-radius: 11px;
     background: #F1F5F9;
 }
 
 .ea-edit h3 {
     margin: 0 0 12px;
-    color: #16335B;
+    color: #182C4A;
     font-size: 1rem;
     font-weight: 750;
     line-height: 1.7;
@@ -467,7 +467,7 @@
 
 .ea-edit-target {
     margin-bottom: 10px;
-    color: #16335B;
+    color: #182C4A;
     font-size: .82rem;
     line-height: 1.9;
     overflow-wrap: anywhere;
@@ -488,26 +488,26 @@
 }
 
 .employee-admin .alert-success {
-    color: #16335B;
+    color: #182C4A;
     background-color: #F1F5F9;
-    border-color: #E0F2FE;
+    border-color: #E2E8F0;
 }
 
 .employee-admin .alert-warning {
-    color: #16335B;
+    color: #182C4A;
     background-color: #F8FAFC;
     border-color: #F1F5F9;
 }
 
 .employee-admin .alert-danger {
-    color: #16335B;
+    color: #182C4A;
     background-color: #F8FAFC;
     border-color: #F1F5F9;
 }
 
 .ea-empty {
     padding: 36px 20px;
-    color: #0F2744;
+    color: #0F1D32;
     font-size: .87rem;
     line-height: 1.9;
     text-align: center;
@@ -591,72 +591,3 @@
         min-height: 40px;
     }
 }
-
-/* WATHIQ-GOV-THEME-START */
-header, .cases-header, .dashboard-header, .ea-header {
-    background-color: #FFFFFF;
-    border: 1px solid #D8E3F0;
-    border-right: 4px solid #0B2240;
-    border-radius: 8px;
-    padding: 1.35rem 1.5rem;
-    margin-bottom: 1.5rem;
-    box-shadow: 0 2px 8px rgba(11, 34, 64, 0.04);
-}
-
-.section-caption, .eyebrow, .ea-eyebrow {
-    display: inline-block;
-    font-size: 0.75rem !important;
-    font-weight: 700 !important;
-    color: #0369A1 !important;
-    background-color: #E0F2FE !important;
-    border: 1px solid #BAE6FD;
-    padding: 0.18rem 0.65rem;
-    border-radius: 4px;
-    margin-bottom: 0.35rem;
-}
-
-.summary-card, .stat-card, .ea-stat {
-    background-color: #FFFFFF !important;
-    border: 1px solid #D8E3F0 !important;
-    border-top: 3px solid #0284C7 !important;
-    border-radius: 8px !important;
-    box-shadow: 0 2px 6px rgba(11, 34, 64, 0.04) !important;
-}
-
-.summary-card strong, .stat-card strong, .ea-stat strong {
-    color: #0B2240 !important;
-}
-
-.ea-panel {
-    background-color: #FFFFFF !important;
-    border: 1px solid #D8E3F0 !important;
-    border-top: 3px solid #0B2240 !important;
-    border-radius: 8px !important;
-    box-shadow: 0 2px 8px rgba(11, 34, 64, 0.04) !important;
-}
-
-.dashboard-button {
-    background-color: #0B2240 !important;
-    color: #FFFFFF !important;
-    border: 1px solid #0B2240 !important;
-    border-radius: 6px !important;
-    font-weight: 600 !important;
-}
-
-.dashboard-button:hover {
-    background-color: #0284C7 !important;
-    border-color: #0284C7 !important;
-}
-
-.dashboard-button.secondary {
-    background-color: #FFFFFF !important;
-    color: #0B2240 !important;
-    border: 1px solid #C3D2E5 !important;
-}
-
-.dashboard-button.secondary:hover {
-    background-color: #F0F9FF !important;
-    border-color: #0284C7 !important;
-    color: #0284C7 !important;
-}
-/* WATHIQ-GOV-THEME-END */

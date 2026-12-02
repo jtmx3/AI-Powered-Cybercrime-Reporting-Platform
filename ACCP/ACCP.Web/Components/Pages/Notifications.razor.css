@@ -3,7 +3,7 @@
     max-width: 1180px;
     margin-inline: auto;
     padding: 32px 12px 48px;
-    color: #16335B;
+    color: #182C4A;
 }
 
 .page-header {
@@ -16,7 +16,7 @@
 }
 
 .eyebrow {
-    color: #16335B;
+    color: #182C4A;
     font-size: .8rem;
     font-weight: 700;
 }
@@ -29,7 +29,7 @@
 
 .page-header p {
     margin: 0;
-    color: #0F2744;
+    color: #0F1D32;
     font-size: .87rem;
     line-height: 1.9;
 }
@@ -49,14 +49,14 @@
 
 .statistics article {
     padding: 23px;
-    border: 1px solid #E0F2FE;
+    border: 1px solid #E2E8F0;
     border-radius: 14px;
     background: #FFFFFF;
 }
 
 .statistics span {
     display: block;
-    color: #0F2744;
+    color: #0F1D32;
     font-size: .83rem;
 }
 
@@ -67,11 +67,11 @@
 }
 
 .statistics .teal {
-    color: #16335B;
+    color: #182C4A;
 }
 
 .statistics small {
-    color: #0F2744;
+    color: #0F1D32;
     font-size: .74rem;
     line-height: 1.9;
 }
@@ -82,7 +82,7 @@
     gap: 18px;
     padding: 22px;
     margin-bottom: 25px;
-    border: 1px solid #E0F2FE;
+    border: 1px solid #E2E8F0;
     border-radius: 14px;
     background: #FFFFFF;
 }
@@ -98,18 +98,18 @@
     width: 100%;
     min-height: 45px;
     padding: 10px 12px;
-    border: 1px solid #E0F2FE;
+    border: 1px solid #E2E8F0;
     border-radius: 9px;
     background: #FFFFFF;
-    color: #16335B;
+    color: #182C4A;
     font: inherit;
     font-size: .84rem;
 }
 
 .filter-panel select:focus {
-    border-color: #16335B;
+    border-color: #182C4A;
     outline: 0;
-    box-shadow: 0 0 0 3px #E0F2FE;
+    box-shadow: 0 0 0 3px #E2E8F0;
 }
 
 .results-heading {
@@ -128,7 +128,7 @@
 }
 
 .results-heading span {
-    color: #0F2744;
+    color: #0F1D32;
     font-size: .79rem;
 }
 
@@ -143,13 +143,13 @@
     justify-content: space-between;
     gap: 24px;
     padding: 23px;
-    border: 1px solid #E0F2FE;
+    border: 1px solid #E2E8F0;
     border-radius: 13px;
     background: #FFFFFF;
 }
 
 .notification-card.unread {
-    border-inline-start: 4px solid #16335B;
+    border-inline-start: 4px solid #182C4A;
     background: #F8FAFC;
 }
 
@@ -168,18 +168,18 @@
 .type-badge {
     padding: 5px 10px;
     border-radius: 7px;
-    color: #16335B;
+    color: #182C4A;
     background: #F1F5F9;
     font-size: .72rem;
 }
 
 .read-label {
-    color: #16335B;
+    color: #182C4A;
     font-size: .72rem;
 }
 
 .unread .read-label {
-    color: #16335B;
+    color: #182C4A;
     font-weight: 700;
 }
 
@@ -193,7 +193,7 @@
 
 .notification-card p {
     margin: 0 0 13px;
-    color: #16335B;
+    color: #182C4A;
     font-size: .85rem;
     line-height: 1.95;
     white-space: pre-wrap;
@@ -203,7 +203,7 @@
 .notification-card time {
     display: inline-block;
     direction: ltr;
-    color: #16335B;
+    color: #182C4A;
     font-size: .74rem;
 }
 
@@ -231,24 +231,24 @@
 
 .notification-button.primary {
     color: #FFFFFF;
-    background: #16335B;
-    border-color: #16335B;
+    background: #182C4A;
+    border-color: #182C4A;
 }
 
 .notification-button.primary:hover:not(:disabled) {
-    background: #16335B;
-    border-color: #16335B;
+    background: #182C4A;
+    border-color: #182C4A;
 }
 
 .notification-button.secondary {
-    color: #16335B;
+    color: #182C4A;
     background: #FFFFFF;
-    border-color: #E0F2FE;
+    border-color: #E2E8F0;
 }
 
 .notification-button.secondary:hover:not(:disabled) {
     background: #F1F5F9;
-    border-color: #16335B;
+    border-color: #182C4A;
 }
 
 .notification-button:disabled {
@@ -257,13 +257,13 @@
 }
 
 .notification-button:focus-visible {
-    outline: 3px solid #38BDF8;
+    outline: 3px solid #14B86E;
     outline-offset: 3px;
 }
 
 .empty-panel {
     padding: 48px 24px;
-    border: 1px solid #E0F2FE;
+    border: 1px solid #E2E8F0;
     border-radius: 14px;
     background: #FFFFFF;
     text-align: center;
@@ -276,7 +276,7 @@
 
 .empty-panel p {
     margin: 0 0 20px;
-    color: #0F2744;
+    color: #0F1D32;
     font-size: .85rem;
     line-height: 1.9;
 }
@@ -291,15 +291,15 @@
 }
 
 .message.error {
-    color: #16335B;
+    color: #182C4A;
     background: #F8FAFC;
     border-color: #F1F5F9;
 }
 
 .message.success {
-    color: #16335B;
+    color: #182C4A;
     background: #F1F5F9;
-    border-color: #E0F2FE;
+    border-color: #E2E8F0;
 }
 
 @media (max-width: 640px) {
@@ -346,72 +346,3 @@
         min-height: 44px;
     }
 }
-
-/* WATHIQ-GOV-THEME-START */
-header, .cases-header, .dashboard-header, .ea-header {
-    background-color: #FFFFFF;
-    border: 1px solid #D8E3F0;
-    border-right: 4px solid #0B2240;
-    border-radius: 8px;
-    padding: 1.35rem 1.5rem;
-    margin-bottom: 1.5rem;
-    box-shadow: 0 2px 8px rgba(11, 34, 64, 0.04);
-}
-
-.section-caption, .eyebrow, .ea-eyebrow {
-    display: inline-block;
-    font-size: 0.75rem !important;
-    font-weight: 700 !important;
-    color: #0369A1 !important;
-    background-color: #E0F2FE !important;
-    border: 1px solid #BAE6FD;
-    padding: 0.18rem 0.65rem;
-    border-radius: 4px;
-    margin-bottom: 0.35rem;
-}
-
-.summary-card, .stat-card, .ea-stat {
-    background-color: #FFFFFF !important;
-    border: 1px solid #D8E3F0 !important;
-    border-top: 3px solid #0284C7 !important;
-    border-radius: 8px !important;
-    box-shadow: 0 2px 6px rgba(11, 34, 64, 0.04) !important;
-}
-
-.summary-card strong, .stat-card strong, .ea-stat strong {
-    color: #0B2240 !important;
-}
-
-.ea-panel {
-    background-color: #FFFFFF !important;
-    border: 1px solid #D8E3F0 !important;
-    border-top: 3px solid #0B2240 !important;
-    border-radius: 8px !important;
-    box-shadow: 0 2px 8px rgba(11, 34, 64, 0.04) !important;
-}
-
-.dashboard-button {
-    background-color: #0B2240 !important;
-    color: #FFFFFF !important;
-    border: 1px solid #0B2240 !important;
-    border-radius: 6px !important;
-    font-weight: 600 !important;
-}
-
-.dashboard-button:hover {
-    background-color: #0284C7 !important;
-    border-color: #0284C7 !important;
-}
-
-.dashboard-button.secondary {
-    background-color: #FFFFFF !important;
-    color: #0B2240 !important;
-    border: 1px solid #C3D2E5 !important;
-}
-
-.dashboard-button.secondary:hover {
-    background-color: #F0F9FF !important;
-    border-color: #0284C7 !important;
-    color: #0284C7 !important;
-}
-/* WATHIQ-GOV-THEME-END */

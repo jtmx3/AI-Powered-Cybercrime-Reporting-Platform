@@ -1,4 +1,4 @@
-﻿@page "/account/two-factor"
+@page "/account/two-factor"
 @model ACCP.Web.Pages.Account.EnableTwoFactorModel
 
 @{
@@ -11,235 +11,157 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="theme-color" content="#0F1D32" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=wathiq5" />
     <meta name="referrer" content="no-referrer" />
     <title>حماية الحساب | وَثيق</title>
-    <style>
-:root { color-scheme: light; --navy: #0F2744; --teal: #0284C7; --muted: #16335B; --line: #E0F2FE; }
-* { box-sizing: border-box; }
-[hidden] { display: none !important; }
-body { margin: 0; background: #F8FAFC; color: var(--navy); font-family: "IBM Plex Sans Arabic", "Segoe UI", Tahoma, Arial, sans-serif; line-height: 1.8; }
-button, input { font: inherit; }
-a { color: #0F2744; text-underline-offset: .2em; }
-.portal-footer { max-width: 1100px; margin: 1.25rem auto 0; padding: 0 24px 1rem; color: #16335B; font-size: .72rem; text-align: center; }
-.page { width: 100%; max-width: 1100px; margin: auto; padding: 28px 24px 48px; }
-.topbar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 28px; }
-.brand { font-size: 1.25rem; font-weight: 750; letter-spacing: normal; color: #0F2744; text-decoration: none; }
-.brand [dir="ltr"] { letter-spacing: .08em; }
-.back { display: inline-flex; align-items: center; min-height: 44px; color: #16335B; font-size: .8rem; text-decoration: none; }
-.back:hover { color: #0F2744; text-decoration: underline; }
-.layout { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 0; align-items: stretch; border: 1px solid #E0F2FE; border-radius: 1rem; overflow: hidden; background: #FFFFFF; box-shadow: 0 12px 40px #0A192F06; }
-.intro { grid-column: 2; grid-row: 1; padding: 2.4rem; min-width: 0; background: #0A192F; color: #FFFFFF; }
-.shield { display: grid; place-items: center; width: 3.4rem; height: 3.4rem; border: 1px solid #38BDF84d; border-radius: .9rem; background: #16335B; color: #38BDF8; margin-bottom: 1.5rem; }
-.shield svg { display: block; width: 32px; height: 32px; max-width: 100%; }
-.eyebrow { font-size: .74rem; font-weight: 600; color: #E0F2FE !important; margin: 0 0 .5rem; }
-h1 { font-size: clamp(1.7rem, 3vw, 2.15rem); line-height: 1.7; margin: 0 0 1rem; color: #FFFFFF; }
-.intro p { color: #E0F2FE; font-size: .85rem; line-height: 2; }
-.steps { padding: 0; margin: 1.8rem 0; list-style: none; display: grid; gap: 1.1rem; }
-.step { display: flex; align-items: center; gap: .75rem; color: #E0F2FE; font-size: .83rem; }
-.step-number { width: 2rem; height: 2rem; flex-shrink: 0; display: grid; place-items: center; border: 1px solid #FFFFFF33; border-radius: .55rem; font: 600 .76rem/1 "Segoe UI", sans-serif; }
-.step.active { color: #FFFFFF; font-weight: 600; }
-.step.active .step-number { background: #E0F2FE; color: #0F2744; border-color: #E0F2FE; }
-.card { grid-column: 1; grid-row: 1; background: #FFFFFF; padding: 2.4rem; min-width: 0; }
-.account { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding-bottom: 1.15rem; margin-bottom: 1.5rem; border-bottom: 1px solid var(--line); font-size: .82rem; }
-.account-email { unicode-bidi: isolate; overflow-wrap: anywhere; color: var(--muted); font-family: "Segoe UI", sans-serif; }
-.status { background: #E0F2FE; border: 1px solid #E0F2FE; color: #0F2744; border-radius: .5rem; padding: .15rem .6rem; font-size: .7rem; }
-h2 { font-size: 1.25rem; color: #0F2744; line-height: 1.6; margin: 0 0 .85rem; }
-.description { color: var(--muted); font-size: .87rem; line-height: 1.95; margin: 0 0 1.3rem; }
-label { display: block; font-weight: 600; margin-bottom: .5rem; font-size: .85rem; }
-.input { display: block; width: 100%; min-height: 3rem; border: 1px solid #E0F2FE; border-radius: .6rem; padding: .65rem .8rem; background: #FFFFFF; color: var(--navy); }
-.input:focus { border-color: #0F2744; outline: 0; box-shadow: 0 0 0 .2rem #0284C71c; }
-.code-input { text-align: center; font-size: 1.65rem; letter-spacing: .25em; font-variant-numeric: tabular-nums; }
-.help { color: var(--muted); font-size: .76rem; line-height: 1.9; margin: .65rem 0 1.3rem; }
-.button { display: inline-flex; justify-content: center; align-items: center; gap: .5rem; min-height: 2.8rem; padding: .65rem 1rem; border: 1px solid transparent; border-radius: .6rem; cursor: pointer; text-decoration: none; font-weight: 600; font-size: .86rem; line-height: 1.6; }
-.primary { background: #0F2744; border-color: #0F2744; color: #FFFFFF; }
-.primary:hover { background: #0F2744; border-color: #0F2744; color: #FFFFFF; }
-.secondary { background: #FFFFFF; color: #16335B; border-color: #E0F2FE; }
-.secondary:hover { background: #F8FAFC; }
-.wide { width: 100%; }
-.button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px solid #0284C7; outline-offset: 3px; }
-.intro a:focus-visible { outline-color: #38BDF8; }
-.alert { padding: .85rem 1rem; border: 1px solid #E0F2FE; border-radius: .65rem; background: #E0F2FE; color: #0F2744; margin-bottom: 1.4rem; font-size: .83rem; }
-.validation-summary-valid { display: none; }
-.alert ul { margin: 0; padding-inline-start: 1.2rem; }
-.instructions { color: var(--muted); padding-inline-start: 1.2rem; margin: 0 0 1.25rem; font-size: .84rem; line-height: 1.95; }
-.instructions li { margin-bottom: .65rem; }
-.key-box { padding: 1.1rem; background: #F8FAFC; border: 1px solid var(--line); border-radius: .7rem; margin-bottom: 1.4rem; }
-.key-box label { font-size: .78rem; }
-.setup-key { text-align: center; font-family: ui-monospace, monospace; font-size: .88rem; letter-spacing: .04em; }
-.key-actions { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; margin-top: .7rem; }
-.key-actions .button { min-height: 2.5rem; font-size: .75rem; padding: .4rem .7rem; }
-.copy-status { color: #0F2744; font-size: .76rem; }
-.cancel-form { text-align: center; margin-top: .9rem; }
-.cancel { border: 0; background: none; color: #16335B; text-decoration: underline; font-size: .8rem; }
-.notice { background: #E0F2FE; border: 1px solid #E0F2FE; color: #0F2744; border-radius: .7rem; padding: .9rem; font-size: .82rem; line-height: 1.9; margin: 1.1rem 0; }
-.success-icon { width: 3rem; height: 3rem; display: grid; place-items: center; border-radius: 50%; background: #E0F2FE; color: #0F2744; font-size: 1.5rem; margin-bottom: 1.1rem; }
-.success-icon svg { width: 1.5rem; height: 1.5rem; }
-.recovery-codes { list-style: none; margin: 1.2rem 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; }
-.recovery-codes li { border: 1px solid var(--line); border-radius: .55rem; background: #F8FAFC; padding: .75rem .5rem; text-align: center; overflow-wrap: anywhere; }
-.recovery-codes code { color: var(--navy); font-family: ui-monospace, monospace; font-size: .92rem; }
-.actions { display: flex; gap: .75rem; flex-wrap: wrap; margin-top: 1.3rem; }
-.privacy { font-size: .75rem; border-top: 1px solid #FFFFFF26; margin-top: 1.5rem; padding-top: 1.1rem; }
-.privacy p { margin: 0; font-size: .75rem; }
-.no-script { font-size: .76rem; color: var(--muted); }
-@@media (max-width: 800px) {
-    .layout { grid-template-columns: minmax(0, 1fr); }
-    .card { grid-column: 1; grid-row: 1; padding: 1.5rem; }
-    .intro { grid-column: 1; grid-row: 2; padding: 1.5rem; }
-    .shield { width: 3rem; height: 3rem; margin-bottom: 1rem; }
-    h1 { font-size: 1.65rem; }
-    .steps { display: flex; flex-wrap: wrap; gap: .85rem 1.1rem; margin-bottom: 1rem; }
-}
-@@media (max-width: 480px) {
-    .page { padding: 18px 14px 32px; }
-    .topbar { margin-bottom: 1rem; }
-    .card, .intro { padding: 1.25rem; }
-    .actions .button { width: 100%; }
-    .setup-key { font-size: .8rem; letter-spacing: 0; padding-inline: .4rem; }
-    .key-box { padding: .8rem; }
-    .recovery-codes { grid-template-columns: minmax(0, 1fr); }
-}
-    </style>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Readex+Pro:wght@600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/wathiq-auth.css" />
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/wathiq-auth.css?v=wathiq5" />
 </head>
 <body>
-    <main class="page">
-        <nav class="topbar" aria-label="التنقل">
-            <a class="brand" href="/" dir="ltr">وَثيق</a>
-            <a class="back" href="@(Model.EnrollmentCompleted ? "/login" : "/")">@(Model.EnrollmentCompleted ? "تسجيل الدخول" : "العودة إلى المنصة")</a>
-        </nav>
+    <header class="auth-topbar">
+        <div class="auth-topbar-inner">
+            <a href="/" class="auth-brand" aria-label="وَثيق — الصفحة الرئيسية">
+                <svg width="26" height="26" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                    <path d="M32 4L9 13V30.5C9 45.8 18.8 57.5 32 61C45.2 57.5 55 45.8 55 30.5V13L32 4Z" fill="#0F1D32" />
+                    <path d="M22.5 33L29 39.5L42.5 25" stroke="#14B86E" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span>وَثيق</span>
+            </a>
+            <a href="@(Model.EnrollmentCompleted ? "/login" : "/")" class="auth-back">
+                @(Model.EnrollmentCompleted ? "تسجيل الدخول" : "الرئيسية")
+            </a>
+        </div>
+    </header>
 
-        <div class="layout">
-            <aside class="intro" aria-labelledby="page-title">
-                <div class="shield" aria-hidden="true">
-                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M12 3 20 6v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z" />
-                        <path d="m8 12 3 3 5-6" />
-                    </svg>
-                </div>
-                <p class="eyebrow">إعدادات الأمان</p>
-                <h1 id="page-title">خطوة إضافية<br />لحماية حسابك</h1>
-                <p>اربط حسابك بتطبيق مصادقة لتأكيد تسجيل الدخول برمز يتغيّر باستمرار، إلى جانب كلمة المرور.</p>
-                <ol class="steps" aria-label="خطوات التفعيل">
-                    <li class="step @(currentStep >= 1 ? "active" : "")"><span class="step-number">1</span><span>تأكيد الحساب</span></li>
-                    <li class="step @(currentStep >= 2 ? "active" : "")"><span class="step-number">2</span><span>ربط التطبيق</span></li>
-                    <li class="step @(currentStep >= 3 ? "active" : "")"><span class="step-number">3</span><span>إكمال التفعيل</span></li>
-                </ol>
-                <div class="privacy"><p>مفتاح الربط ورمز تطبيق المصادقة خاصان بحسابك. لا تشاركهما مع أي شخص.</p></div>
-            </aside>
-
-            <section class="card" aria-labelledby="section-title">
-                <div class="account">
-                    <strong>حسابك</strong>
-                    <span class="account-email" dir="ltr">@Model.AccountEmail</span>
-                    @if (Model.TwoFactorEnabled) { <span class="status">الحماية مفعّلة</span> }
-                </div>
-                <div asp-validation-summary="All" class="alert" role="alert"></div>
-
-                @if (Model.EnrollmentCompleted)
+    <main class="auth-main">
+        <section class="auth-card auth-card--wide" aria-labelledby="section-title">
+            <div class="auth-account-bar">
+                <span class="auth-account-email" dir="ltr">@Model.AccountEmail</span>
+                @if (Model.TwoFactorEnabled)
                 {
-                    <div class="success-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6" /></svg></div>
-                    <h2 id="section-title">تم تفعيل المصادقة الثنائية</h2>
-                    @if (Model.RecoveryCodes.Count > 0)
-                    {
-                        <p class="description">احفظ رموز الاسترداد التالية في مكان آمن. يمكنك استخدامها للدخول إذا فقدت الوصول إلى تطبيق المصادقة؛ كل رمز يُستخدم مرة واحدة.</p>
-                        <div class="notice"><strong>هذه الرموز تظهر مرة واحدة.</strong> احفظها قبل مغادرة الصفحة أو تحديثها. لا ترسلها في المحادثات أو البلاغات.</div>
-                        <ul class="recovery-codes" id="recovery-codes" dir="ltr" aria-label="رموز الاسترداد">
-                            @foreach (var code in Model.RecoveryCodes) { <li><code>@code</code></li> }
-                        </ul>
+                    <span class="auth-pill">الحماية مفعّلة</span>
+                }
+            </div>
+
+            <ol class="auth-steps-inline" aria-label="خطوات التفعيل">
+                <li class="@(currentStep >= 1 ? "active" : "")">1. تأكيد الحساب</li>
+                <li class="@(currentStep >= 2 ? "active" : "")">2. ربط التطبيق</li>
+                <li class="@(currentStep >= 3 ? "active" : "")">3. التفعيل</li>
+            </ol>
+
+            <div asp-validation-summary="All" class="auth-alert" role="alert"></div>
+
+            @if (Model.EnrollmentCompleted)
+            {
+                <div class="auth-icon-circle" aria-hidden="true">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6" /></svg>
+                </div>
+                <h1 id="section-title">تم تفعيل المصادقة الثنائية</h1>
+
+                @if (Model.RecoveryCodes.Count > 0)
+                {
+                    <p class="auth-desc">احفظ رموز الاسترداد في مكان آمن. تظهر مرة واحدة فقط.</p>
+                    <ul class="auth-recovery-codes" id="recovery-codes" dir="ltr" aria-label="رموز الاسترداد">
+                        @foreach (var code in Model.RecoveryCodes)
+                        {
+                            <li><code>@code</code></li>
+                        }
+                    </ul>
+
+                    <div class="auth-actions">
+                        <button type="button" class="auth-btn auth-btn--secondary" id="download-recovery" hidden>حفظ الرموز في ملف</button>
                         @if (Model.SignedInAfterEnrollment)
                         {
-                            <p class="help">تم تسجيل دخولك بعد التحقق من الرمز. احفظ رموز الاسترداد، ثم تابع إلى لوحة الإدارة.</p>
+                            <a href="@Model.ContinueUrl" class="auth-btn auth-btn--emerald">متابعة إلى لوحة الإدارة</a>
                         }
                         else
                         {
-                            <p class="help">اكتمل تفعيل المصادقة، لكن تعذر إصدار جلسة الدخول تلقائيًا. سجّل الدخول باستخدام كلمة المرور ورمز التطبيق.</p>
+                            <a href="/login" class="auth-btn auth-btn--emerald">تسجيل الدخول</a>
                         }
-                        <div class="actions">
-                            <button type="button" class="button secondary" id="download-recovery" hidden>حفظ الرموز في ملف</button>
-                            @if (Model.SignedInAfterEnrollment)
-                            {
-                                <a href="@Model.ContinueUrl" class="button primary">حفظت الرموز، متابعة إلى لوحة الإدارة</a>
-                            }
-                            else
-                            {
-                                <a href="/login" class="button primary">حفظت الرموز، تسجيل الدخول</a>
-                            }
-                        </div>
-                        <p id="download-status" class="copy-status" role="status" aria-live="polite"></p>
-                        <noscript><p class="no-script">انسخ رموز الاسترداد يدويًا واحفظها قبل تسجيل الدخول.</p></noscript>
-                    }
-                    else
-                    {
-                        <p class="description">تم ربط الحساب بتطبيق المصادقة بنجاح.</p>
-                        @if (Model.SignedInAfterEnrollment)
-                        {
-                            <p class="help">تم تسجيل دخولك بعد التحقق من الرمز.</p>
-                            <a href="@Model.ContinueUrl" class="button primary">متابعة إلى لوحة الموظف</a>
-                        }
-                        else
-                        {
-                            <p class="help">اكتمل التفعيل، لكن تعذر إصدار جلسة الدخول تلقائيًا.</p>
-                            <a href="/login" class="button primary">تسجيل الدخول</a>
-                        }
-                    }
-                }
-                else if (Model.TwoFactorEnabled)
-                {
-                    <div class="success-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6" /></svg></div>
-                    <h2 id="section-title">حسابك محمي بالمصادقة الثنائية</h2>
-                    <p class="description">المصادقة الثنائية مفعّلة بالفعل. استخدم تطبيق المصادقة المرتبط بحسابك عند تسجيل الدخول.</p>
-                    <a href="/" class="button primary">العودة إلى المنصة</a>
-                }
-                else if (Model.EnrollmentPending)
-                {
-                    <h2 id="section-title">اربط تطبيق المصادقة</h2>
-                    <ol class="instructions">
-                        <li>افتح تطبيق مصادقة يدعم الرموز المستندة إلى الوقت، واختر إضافة حساب بإدخال مفتاح الإعداد يدويًا.</li>
-                        <li>اكتب اسمًا للحساب مثل <strong dir="ltr">وَثيق</strong>، وأدخل المفتاح أدناه. اختر نوع المفتاح <strong>مستندًا إلى الوقت</strong>.</li>
-                        <li>أدخل الرمز المكوّن من 6 أرقام الذي يظهر في التطبيق لتأكيد الربط.</li>
-                    </ol>
-                    <div class="key-box">
-                        <label for="setup-key">مفتاح الإعداد اليدوي</label>
-                        <input id="setup-key" type="text" class="input setup-key" dir="ltr" readonly
-                               value="@Model.SharedKey" autocomplete="off" spellcheck="false" aria-describedby="key-help" />
-                        <div class="key-actions">
-                            <button type="button" class="button secondary" id="copy-key" hidden>نسخ المفتاح</button>
-                            <span id="copy-status" class="copy-status" role="status" aria-live="polite"></span>
-                        </div>
-                        <p id="key-help" class="help">يمكنك تحديد المفتاح ونسخه يدويًا. لا تشاركه مع أي شخص.</p>
                     </div>
-                    <form method="post" asp-page="/Account/EnableTwoFactor" asp-page-handler="Confirm" asp-antiforgery="true">
-                        <label for="confirm-code">رمز تطبيق المصادقة</label>
-                        <input id="confirm-code" name="Input.Code" type="text" dir="ltr" class="input code-input"
-                               inputmode="numeric" autocomplete="one-time-code" minlength="6" maxlength="12"
-                               pattern="[0-9 -]{6,12}" required aria-describedby="code-help" />
-                        <p id="code-help" class="help">جلسة الربط صالحة لمدة 15 دقيقة من تأكيد كلمة المرور. استخدم الرمز الحالي من التطبيق خلال هذه المدة.</p>
-                        <button type="submit" class="button primary wide">تأكيد الرمز وتفعيل الحماية</button>
-                    </form>
-                    <form method="post" asp-page="/Account/EnableTwoFactor" asp-page-handler="Cancel" asp-antiforgery="true" class="cancel-form">
-                        <button type="submit" class="button cancel">إلغاء الربط والبدء مجددًا</button>
-                    </form>
+                    <p id="download-status" class="auth-copy-status" role="status" aria-live="polite"></p>
                 }
                 else
                 {
-                    <h2 id="section-title">أكد كلمة مرور حسابك</h2>
-                    <p class="description">قبل إظهار مفتاح ربط التطبيق، أدخل كلمة مرور حسابك الحالية. تكتمل الحماية بعد التحقق من رمز التطبيق.</p>
-                    <form method="post" asp-page="/Account/EnableTwoFactor" asp-page-handler="Begin" asp-antiforgery="true">
-                        <label for="current-password">كلمة المرور الحالية</label>
-                        <input id="current-password" name="Input.Password" type="password" dir="ltr" class="input"
-                               autocomplete="current-password" maxlength="128" required aria-describedby="password-help" />
-                        <p id="password-help" class="help">جهّز تطبيق المصادقة على جهازك، ثم تابع لربط الحساب.</p>
-                        <button type="submit" class="button primary wide">متابعة لربط التطبيق</button>
-                    </form>
+                    <p class="auth-desc">تم ربط الحساب بتطبيق المصادقة بنجاح.</p>
+                    @if (Model.SignedInAfterEnrollment)
+                    {
+                        <a href="@Model.ContinueUrl" class="auth-btn auth-btn--emerald">متابعة إلى لوحة الموظف</a>
+                    }
+                    else
+                    {
+                        <a href="/login" class="auth-btn auth-btn--emerald">تسجيل الدخول</a>
+                    }
                 }
-            </section>
-        </div>
+            }
+            else if (Model.TwoFactorEnabled)
+            {
+                <div class="auth-icon-circle" aria-hidden="true">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6" /></svg>
+                </div>
+                <h1 id="section-title">المصادقة الثنائية مفعّلة</h1>
+                <p class="auth-desc">حسابك محمي بتطبيق المصادقة.</p>
+                <a href="/" class="auth-btn auth-btn--navy">العودة إلى المنصة</a>
+            }
+            else if (Model.EnrollmentPending)
+            {
+                <h1 id="section-title">اربط تطبيق المصادقة</h1>
+                <ol class="auth-list">
+                    <li>أضف حسابًا يدويًا في تطبيق المصادقة باسم <strong>وَثيق</strong>.</li>
+                    <li>انسخ المفتاح أدناه وأدخله في التطبيق.</li>
+                    <li>أدخل رمز الـ 6 أرقام للتأكيد.</li>
+                </ol>
+
+                <div class="auth-key-box">
+                    <label for="setup-key" class="auth-label">مفتاح الإعداد اليدوي</label>
+                    <input id="setup-key" type="text" class="auth-input auth-input--mono" dir="ltr" readonly
+                           value="@Model.SharedKey" autocomplete="off" spellcheck="false" />
+                    <div class="auth-key-actions">
+                        <button type="button" class="auth-btn auth-btn--secondary auth-btn--auto" id="copy-key" hidden>نسخ المفتاح</button>
+                        <span id="copy-status" class="auth-copy-status" role="status" aria-live="polite"></span>
+                    </div>
+                </div>
+
+                <form method="post" asp-page="/Account/EnableTwoFactor" asp-page-handler="Confirm" asp-antiforgery="true">
+                    <div class="auth-field">
+                        <label for="confirm-code" class="auth-label">رمز تطبيق المصادقة</label>
+                        <input id="confirm-code" name="Input.Code" type="text" dir="ltr" class="auth-input auth-input--code"
+                               inputmode="numeric" autocomplete="one-time-code" minlength="6" maxlength="12"
+                               pattern="[0-9 -]{6,12}" required />
+                    </div>
+                    <button type="submit" class="auth-btn auth-btn--emerald">تأكيد وتفعيل الحماية</button>
+                </form>
+
+                <form method="post" asp-page="/Account/EnableTwoFactor" asp-page-handler="Cancel" asp-antiforgery="true" style="margin-top: 0.5rem;">
+                    <button type="submit" class="auth-btn auth-btn--ghost">إلغاء الربط</button>
+                </form>
+            }
+            else
+            {
+                <h1 id="section-title">تفعيل المصادقة الثنائية</h1>
+                <p class="auth-desc">أدخل كلمة مرورك الحالية لبدء ربط تطبيق المصادقة.</p>
+                <form method="post" asp-page="/Account/EnableTwoFactor" asp-page-handler="Begin" asp-antiforgery="true">
+                    <div class="auth-field">
+                        <label for="current-password" class="auth-label">كلمة المرور الحالية</label>
+                        <input id="current-password" name="Input.Password" type="password" dir="ltr" class="auth-input"
+                               autocomplete="current-password" maxlength="128" required />
+                    </div>
+                    <button type="submit" class="auth-btn auth-btn--navy">متابعة</button>
+                </form>
+            }
+        </section>
     </main>
-    <footer class="portal-footer">وَثيق | WATHIQ · بوابة التوثيق والمتابعة</footer>
+
+    <footer class="auth-footer">
+        <div class="auth-footer-inner">
+            <span>منصة وثيق للإبلاغ عن الجرائم الإلكترونية</span>
+            <span dir="ltr">© @DateTime.UtcNow.Year</span>
+        </div>
+    </footer>
+
     <script>
         (() => {
             const keyButton = document.getElementById('copy-key');
@@ -250,7 +172,7 @@ label { display: block; font-weight: 600; margin-bottom: .5rem; font-size: .85re
                     const status = document.getElementById('copy-status');
                     try {
                         await navigator.clipboard.writeText(field.value);
-                        status.textContent = 'تم نسخ المفتاح.';
+                        status.textContent = 'تم النسخ.';
                     } catch {
                         field.focus();
                         field.select();
@@ -275,7 +197,7 @@ label { display: block; font-weight: 600; margin-bottom: .5rem; font-size: .85re
                     link.click();
                     link.remove();
                     setTimeout(() => URL.revokeObjectURL(url), 1000);
-                    document.getElementById('download-status').textContent = 'بدأ تنزيل الملف. تأكد من حفظه في مكان آمن قبل المغادرة.';
+                    document.getElementById('download-status').textContent = 'بدأ تنزيل الملف.';
                 });
             }
             </text>

@@ -115,7 +115,7 @@ public sealed class ResetPasswordModel : PageModel
         Response.Headers["X-Content-Type-Options"] = "nosniff";
         Response.Headers["X-Frame-Options"] = "DENY";
         Response.Headers["Content-Security-Policy"] =
-            "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+            "default-src 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
     }
 
     public sealed class InputModel
