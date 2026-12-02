@@ -678,6 +678,18 @@
     padding: 0.4rem 0.65rem;
 }
 
+.mic-device-select {
+    max-width: 210px;
+    height: 34px;
+    padding: 0.2rem 0.55rem;
+    border: 1px solid #CBD5E1;
+    border-radius: 8px;
+    background: #FFFFFF;
+    color: #0F2A47;
+    font-size: 0.77rem;
+    font-weight: 600;
+}
+
 /* ==========================================================================
    MINIMAL BOTTOM COMPOSER BAR (+ Menu | Input | Mic | Send)
    ========================================================================== */

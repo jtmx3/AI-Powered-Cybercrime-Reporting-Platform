@@ -259,6 +259,10 @@ builder.Services.AddScoped<
     ACCP.Web.Services.Chat.IntakeFormalReportService>();
 
 builder.Services.AddScoped<
+    ACCP.Application.Chat.IIntakeAttachmentService,
+    ACCP.Web.Services.Chat.IntakeAttachmentService>();
+
+builder.Services.AddScoped<
     ACCP.Application.Chat.IStaffIntakeHistoryService,
     ACCP.Web.Services.Chat.StaffIntakeHistoryService>();
 builder.Services.AddScoped<
@@ -275,6 +279,14 @@ app.Logger.LogInformation(
     "ACCP startup PID {ProcessId}: StaffIntakeHistoryService registered = {Registered}",
     Environment.ProcessId,
     staffHistoryRegistered);
+
+using (var migrationScope = app.Services.CreateScope())
+{
+    var migrationDb = migrationScope.ServiceProvider
+        .GetRequiredService<AccpDbContext>();
+
+    await migrationDb.Database.MigrateAsync();
+}
 
 await IdentitySeeder.SeedRolesAsync(app.Services);
 
@@ -484,6 +496,133 @@ app.MapGet(
         return Results.File(
             fullFilePath,
             evidence.ContentType,
+            enableRangeProcessing: true);
+    })
+    .RequireAuthorization();
+
+// حفظ مرفق محادثة (تسجيل صوتي، صورة، أو PDF) مباشرة في قاعدة البيانات.
+app.MapPost(
+    "/api/intake-attachments/{conversationId:guid}/{messageId:guid}",
+    async (
+        Guid conversationId,
+        Guid messageId,
+        HttpContext httpContext,
+        Microsoft.AspNetCore.Antiforgery.IAntiforgery antiforgery,
+        ACCP.Application.Chat.IIntakeAttachmentService attachmentService) =>
+    {
+        if (!httpContext.Request.HasFormContentType)
+        {
+            return Results.BadRequest(new { error = "طلب رفع غير صالح." });
+        }
+
+        try
+        {
+            await antiforgery.ValidateRequestAsync(httpContext);
+        }
+        catch (Microsoft.AspNetCore.Antiforgery.AntiforgeryValidationException)
+        {
+            return Results.BadRequest(new { error = "تعذر التحقق من الجلسة. حدّث الصفحة وحاول مجددًا." });
+        }
+
+        var form = await httpContext.Request.ReadFormAsync(httpContext.RequestAborted);
+        var file = form.Files.GetFile("file");
+        if (file is null || file.Length <= 0 || file.Length > ACCP.Web.Services.Chat.IntakeAttachmentService.MaximumFileSizeBytes)
+        {
+            return Results.BadRequest(new { error = "الملف فارغ أو يتجاوز الحد المسموح (10 ميغابايت)." });
+        }
+
+        int? durationSeconds = null;
+        if (int.TryParse(form["durationSeconds"], out var parsedDuration) && parsedDuration > 0)
+        {
+            durationSeconds = parsedDuration;
+        }
+
+        byte[] data;
+        await using (var stream = file.OpenReadStream())
+        using (var ms = new MemoryStream((int)Math.Min(file.Length, ACCP.Web.Services.Chat.IntakeAttachmentService.MaximumFileSizeBytes)))
+        {
+            await stream.CopyToAsync(ms, httpContext.RequestAborted);
+            data = ms.ToArray();
+        }
+
+        try
+        {
+            var saved = await attachmentService.SaveAsync(
+                conversationId,
+                messageId,
+                file.FileName,
+                data,
+                durationSeconds,
+                httpContext.RequestAborted);
+
+            return Results.Ok(saved);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return Results.Forbid();
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            return Results.BadRequest(new { error = ex.Message });
+        }
+    })
+    .RequireAuthorization(policy => policy.RequireRole(IdentityRoles.User));
+
+// تشغيل أو عرض مرفق محادثة محفوظ في قاعدة البيانات.
+app.MapGet(
+    "/intake-attachments/{id:guid}",
+    async (
+        Guid id,
+        HttpContext httpContext,
+        AccpDbContext dbContext,
+        CaseAuthorizationService authorizationService) =>
+    {
+        var actor = await authorizationService.GetCurrentActorAsync(httpContext.RequestAborted);
+        if (actor is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        var item = await dbContext.IntakeMessageAttachments
+            .AsNoTracking()
+            .Where(x => x.Id == id)
+            .Select(x => new
+            {
+                x.Id,
+                x.ReporterId,
+                x.ContentType,
+                x.Data,
+                CyberCaseId = x.Conversation.CyberCaseId
+            })
+            .FirstOrDefaultAsync(httpContext.RequestAborted);
+
+        if (item is null)
+        {
+            return Results.NotFound();
+        }
+
+        bool allowed = actor.HasRole(IdentityRoles.User) && item.ReporterId == actor.UserId;
+        if (!allowed && actor.HasRole(IdentityRoles.Officer) && item.CyberCaseId is { } caseId)
+        {
+            var decision = await authorizationService.CheckAsync(
+                caseId,
+                CasePermission.ReadDetails,
+                httpContext.RequestAborted);
+            allowed = decision.IsAllowed && decision.Actor?.UserId == actor.UserId;
+        }
+
+        if (!allowed)
+        {
+            return Results.NotFound();
+        }
+
+        httpContext.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+        httpContext.Response.Headers.Pragma = "no-cache";
+        httpContext.Response.Headers["X-Content-Type-Options"] = "nosniff";
+
+        return Results.File(
+            item.Data,
+            item.ContentType,
             enableRangeProcessing: true);
     })
     .RequireAuthorization();

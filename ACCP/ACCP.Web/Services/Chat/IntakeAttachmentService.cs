@@ -1,0 +1,272 @@
+using System.Security.Cryptography;
+using ACCP.Application.Chat;
+using ACCP.Application.EvidenceManagement;
+using ACCP.Domain.Entities;
+using ACCP.Infrastructure.Data;
+using ACCP.Infrastructure.Identity;
+using ACCP.Web.Security;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace ACCP.Web.Services.Chat;
+
+public sealed class IntakeAttachmentService : IIntakeAttachmentService
+{
+    public const long MaximumFileSizeBytes = 10 * 1024 * 1024;
+    private const int MaximumAttachmentsPerConversation = 25;
+
+    private readonly IServiceScopeFactory _scopes;
+    private readonly CaseAuthorizationService _authorization;
+    private readonly IEvidenceService _evidenceService;
+
+    public IntakeAttachmentService(
+        IServiceScopeFactory scopes,
+        CaseAuthorizationService authorization,
+        IEvidenceService evidenceService)
+    {
+        _scopes = scopes;
+        _authorization = authorization;
+        _evidenceService = evidenceService;
+    }
+
+    public async Task<IntakeAttachmentInfo> SaveAsync(
+        Guid conversationId,
+        Guid messageId,
+        string originalFileName,
+        byte[] data,
+        int? durationSeconds = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (conversationId == Guid.Empty || messageId == Guid.Empty)
+        {
+            throw new ArgumentException("معرّف المحادثة أو الرسالة غير صالح.");
+        }
+
+        if (data is null || data.Length == 0 || data.LongLength > MaximumFileSizeBytes)
+        {
+            throw new InvalidOperationException("الملف فارغ أو يتجاوز الحد الأقصى المسموح (10 ميغابايت).");
+        }
+
+        var safeFileName = Path.GetFileName(originalFileName ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(safeFileName) || safeFileName.Length > 260)
+        {
+            throw new InvalidOperationException("اسم الملف غير صالح.");
+        }
+
+        var extension = Path.GetExtension(safeFileName).ToLowerInvariant();
+        var (kind, contentType) = DetectAndValidateFile(data, extension);
+
+        await using var scope = _scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
+
+        var reporterId = await RequireReporterAsync(db, cancellationToken);
+
+        var messageExists = await db.IntakeConversationMessages
+            .AsNoTracking()
+            .AnyAsync(
+                x => x.Id == messageId
+                    && x.ConversationId == conversationId
+                    && x.Role == IntakeMessageRole.Reporter
+                    && x.AuthorUserId == reporterId
+                    && x.Conversation.ReporterId == reporterId,
+                cancellationToken);
+
+        if (!messageExists)
+        {
+            throw new UnauthorizedAccessException("تعذر التحقق من الرسالة أو ملكية المحادثة.");
+        }
+
+        var existingCount = await db.IntakeMessageAttachments
+            .AsNoTracking()
+            .CountAsync(x => x.ConversationId == conversationId, cancellationToken);
+
+        if (existingCount >= MaximumAttachmentsPerConversation)
+        {
+            throw new InvalidOperationException("وصلت المحادثة للحد الأقصى من المرفقات المحفوظة.");
+        }
+
+        var hash = Convert.ToHexString(SHA256.HashData(data));
+        var safeDuration = kind == IntakeAttachmentKind.Audio && durationSeconds is > 0
+            ? Math.Min(durationSeconds.Value, 3600)
+            : (int?)null;
+
+        var entity = new IntakeMessageAttachment
+        {
+            Id = Guid.NewGuid(),
+            ConversationId = conversationId,
+            MessageId = messageId,
+            ReporterId = reporterId,
+            Kind = kind,
+            OriginalFileName = safeFileName,
+            ContentType = contentType,
+            FileSizeBytes = data.LongLength,
+            DurationSeconds = safeDuration,
+            Sha256Hash = hash,
+            Data = data,
+            CreatedAtUtc = DateTime.UtcNow
+        };
+
+        db.IntakeMessageAttachments.Add(entity);
+        await db.SaveChangesAsync(cancellationToken);
+
+        return ToInfo(entity);
+    }
+
+    public async Task<IReadOnlyList<IntakeAttachmentInfo>> ListByConversationAsync(
+        Guid conversationId,
+        CancellationToken cancellationToken = default)
+    {
+        if (conversationId == Guid.Empty)
+        {
+            return [];
+        }
+
+        await using var scope = _scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
+
+        var reporterId = await RequireReporterAsync(db, cancellationToken);
+
+        var ownsConversation = await db.IntakeConversations
+            .AsNoTracking()
+            .AnyAsync(x => x.Id == conversationId && x.ReporterId == reporterId, cancellationToken);
+
+        if (!ownsConversation)
+        {
+            throw new UnauthorizedAccessException("تعذر الوصول إلى المحادثة.");
+        }
+
+        return await db.IntakeMessageAttachments
+            .AsNoTracking()
+            .Where(x => x.ConversationId == conversationId && x.ReporterId == reporterId)
+            .OrderBy(x => x.CreatedAtUtc)
+            .Select(x => new IntakeAttachmentInfo(
+                x.Id,
+                x.ConversationId,
+                x.MessageId,
+                x.Kind,
+                x.OriginalFileName,
+                x.ContentType,
+                x.FileSizeBytes,
+                x.DurationSeconds,
+                x.CreatedAtUtc))
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<int> CopyConversationAttachmentsToCaseEvidenceAsync(
+        Guid conversationId,
+        Guid cyberCaseId,
+        CancellationToken cancellationToken = default)
+    {
+        if (conversationId == Guid.Empty || cyberCaseId == Guid.Empty)
+        {
+            return 0;
+        }
+
+        await using var scope = _scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
+
+        var reporterId = await RequireReporterAsync(db, cancellationToken);
+
+        var items = await db.IntakeMessageAttachments
+            .AsNoTracking()
+            .Where(x => x.ConversationId == conversationId && x.ReporterId == reporterId)
+            .OrderBy(x => x.CreatedAtUtc)
+            .ToListAsync(cancellationToken);
+
+        int uploaded = 0;
+        foreach (var item in items)
+        {
+            try
+            {
+                using var stream = new MemoryStream(item.Data, writable: false);
+                await _evidenceService.UploadAsync(new EvidenceUploadRequest
+                {
+                    CyberCaseId = cyberCaseId,
+                    OriginalFileName = item.OriginalFileName,
+                    ContentType = item.ContentType,
+                    FileSizeBytes = item.FileSizeBytes,
+                    Content = stream,
+                    IsRestricted = true
+                }, reporterId);
+                uploaded++;
+            }
+            catch
+            {
+                // Continue copying remaining attachments; formal report remains saved.
+            }
+        }
+
+        return uploaded;
+    }
+
+    public static (IntakeAttachmentKind Kind, string ContentType) DetectAndValidateFile(
+        byte[] fileBytes,
+        string extension)
+    {
+        bool isPng = fileBytes.Length >= 8
+            && fileBytes[0] == 0x89 && fileBytes[1] == 0x50 && fileBytes[2] == 0x4E && fileBytes[3] == 0x47
+            && fileBytes[4] == 0x0D && fileBytes[5] == 0x0A && fileBytes[6] == 0x1A && fileBytes[7] == 0x0A;
+        bool isJpeg = fileBytes.Length >= 3
+            && fileBytes[0] == 0xFF && fileBytes[1] == 0xD8 && fileBytes[2] == 0xFF;
+        bool isRiff = fileBytes.Length >= 12
+            && fileBytes[0] == 0x52 && fileBytes[1] == 0x49 && fileBytes[2] == 0x46 && fileBytes[3] == 0x46;
+        bool isWebp = isRiff
+            && fileBytes[8] == 0x57 && fileBytes[9] == 0x45 && fileBytes[10] == 0x42 && fileBytes[11] == 0x50;
+        bool isPdf = fileBytes.Length >= 4
+            && fileBytes[0] == 0x25 && fileBytes[1] == 0x50 && fileBytes[2] == 0x44 && fileBytes[3] == 0x46;
+        bool isMp3 = (fileBytes.Length >= 3 && fileBytes[0] == 0x49 && fileBytes[1] == 0x44 && fileBytes[2] == 0x33)
+            || (fileBytes.Length >= 2 && fileBytes[0] == 0xFF && (fileBytes[1] & 0xE0) == 0xE0);
+        bool isWav = isRiff
+            && fileBytes[8] == 0x57 && fileBytes[9] == 0x41 && fileBytes[10] == 0x56 && fileBytes[11] == 0x45;
+        bool isOgg = fileBytes.Length >= 4
+            && fileBytes[0] == 0x4F && fileBytes[1] == 0x67 && fileBytes[2] == 0x67 && fileBytes[3] == 0x53;
+        bool isWebm = fileBytes.Length >= 4
+            && fileBytes[0] == 0x1A && fileBytes[1] == 0x45 && fileBytes[2] == 0xDF && fileBytes[3] == 0xA3;
+        bool isM4a = fileBytes.Length >= 8
+            && fileBytes[4] == 0x66 && fileBytes[5] == 0x74 && fileBytes[6] == 0x79 && fileBytes[7] == 0x70;
+
+        if (extension == ".png" && isPng) return (IntakeAttachmentKind.Image, "image/png");
+        if ((extension == ".jpg" || extension == ".jpeg") && isJpeg) return (IntakeAttachmentKind.Image, "image/jpeg");
+        if (extension == ".webp" && isWebp) return (IntakeAttachmentKind.Image, "image/webp");
+        if (extension == ".pdf" && isPdf) return (IntakeAttachmentKind.Document, "application/pdf");
+        if (extension == ".mp3" && isMp3) return (IntakeAttachmentKind.Audio, "audio/mpeg");
+        if (extension == ".wav" && isWav) return (IntakeAttachmentKind.Audio, "audio/wav");
+        if ((extension == ".ogg" || extension == ".oga") && isOgg) return (IntakeAttachmentKind.Audio, "audio/ogg");
+        if (extension == ".webm" && isWebm) return (IntakeAttachmentKind.Audio, "audio/webm");
+        if (extension == ".m4a" && isM4a) return (IntakeAttachmentKind.Audio, "audio/mp4");
+
+        throw new InvalidOperationException("نوع الملف غير مسموح أو محتواه لا يطابق امتداده.");
+    }
+
+    private async Task<Guid> RequireReporterAsync(AccpDbContext db, CancellationToken ct)
+    {
+        var actor = await _authorization.GetCurrentActorAsync(ct);
+        if (actor is null || !actor.HasRole(IdentityRoles.User))
+        {
+            throw new UnauthorizedAccessException("تعذر الوصول إلى المحادثة.");
+        }
+
+        var user = await db.Users
+            .AsNoTracking()
+            .SingleOrDefaultAsync(x => x.Id == actor.UserId, ct);
+
+        if (user is null || !user.IsActive || (user.LockoutEnabled && user.LockoutEnd > DateTimeOffset.UtcNow))
+        {
+            throw new UnauthorizedAccessException("تعذر الوصول إلى المحادثة.");
+        }
+
+        return actor.UserId;
+    }
+
+    private static IntakeAttachmentInfo ToInfo(IntakeMessageAttachment item) =>
+        new(
+            item.Id,
+            item.ConversationId,
+            item.MessageId,
+            item.Kind,
+            item.OriginalFileName,
+            item.ContentType,
+            item.FileSizeBytes,
+            item.DurationSeconds,
+            item.CreatedAtUtc);
+}

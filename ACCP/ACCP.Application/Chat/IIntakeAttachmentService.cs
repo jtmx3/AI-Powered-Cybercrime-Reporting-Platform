@@ -1,0 +1,34 @@
+using ACCP.Domain.Entities;
+
+namespace ACCP.Application.Chat;
+
+public sealed record IntakeAttachmentInfo(
+    Guid Id,
+    Guid ConversationId,
+    Guid MessageId,
+    IntakeAttachmentKind Kind,
+    string OriginalFileName,
+    string ContentType,
+    long FileSizeBytes,
+    int? DurationSeconds,
+    DateTime CreatedAtUtc);
+
+public interface IIntakeAttachmentService
+{
+    Task<IntakeAttachmentInfo> SaveAsync(
+        Guid conversationId,
+        Guid messageId,
+        string originalFileName,
+        byte[] data,
+        int? durationSeconds = null,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<IntakeAttachmentInfo>> ListByConversationAsync(
+        Guid conversationId,
+        CancellationToken cancellationToken = default);
+
+    Task<int> CopyConversationAttachmentsToCaseEvidenceAsync(
+        Guid conversationId,
+        Guid cyberCaseId,
+        CancellationToken cancellationToken = default);
+}

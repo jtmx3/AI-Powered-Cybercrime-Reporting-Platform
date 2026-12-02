@@ -1,4 +1,4 @@
-﻿using ACCP.Domain.Entities;
+using ACCP.Domain.Entities;
 using ACCP.Domain.Enums;
 using ACCP.Infrastructure.Identity;
 using Microsoft.AspNetCore.Identity;
@@ -60,6 +60,9 @@ public class AccpDbContext
 
     public DbSet<IntakeRiskAssessment> IntakeRiskAssessments =>
         Set<IntakeRiskAssessment>();
+
+    public DbSet<IntakeMessageAttachment> IntakeMessageAttachments =>
+        Set<IntakeMessageAttachment>();
 
     protected override void OnModelCreating(
         ModelBuilder builder)
@@ -252,6 +255,51 @@ public class AccpDbContext
             })
             .IsRequired(false)
             .OnDelete(DeleteBehavior.Restrict);
+
+        builder.Entity<IntakeMessageAttachment>(entity =>
+        {
+            entity.ToTable("IntakeMessageAttachments");
+
+            entity.Property(item => item.OriginalFileName)
+                .HasMaxLength(260)
+                .IsRequired();
+
+            entity.Property(item => item.ContentType)
+                .HasMaxLength(100)
+                .IsRequired();
+
+            entity.Property(item => item.Sha256Hash)
+                .HasMaxLength(64)
+                .IsRequired();
+
+            entity.Property(item => item.Data)
+                .IsRequired();
+
+            entity.HasOne(item => item.Conversation)
+                .WithMany()
+                .HasForeignKey(item => item.ConversationId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(item => item.Message)
+                .WithMany()
+                .HasForeignKey(item => item.MessageId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne<ApplicationUser>()
+                .WithMany()
+                .HasForeignKey(item => item.ReporterId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasIndex(item => new
+            {
+                item.ConversationId,
+                item.MessageId
+            });
+
+            entity.HasIndex(item => item.MessageId);
+
+            entity.HasIndex(item => item.ReporterId);
+        });
 
         builder.Entity<CyberCase>()
             .Property(item => item.Path)

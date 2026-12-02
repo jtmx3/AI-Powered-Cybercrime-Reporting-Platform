@@ -1,23 +1,47 @@
-// WATHIQ — Chatbot Media Helpers (Direct PCM WAV Voice Recorder + File Upload Previews)
+// WATHIQ — Chatbot Media Helpers (Native MediaRecorder + Mic Picker + WAV Export + DB Upload)
 
 const state = {
-    isRecording: false,
+    mediaRecorder: null,
     mediaStream: null,
     audioContext: null,
-    sourceNode: null,
-    processorNode: null,
-    zeroGainNode: null,
-    pcmChunks: [],
-    totalSamples: 0,
-    peakAmplitude: 0,
-    inputSampleRate: 48000,
+    analyser: null,
+    levelRaf: null,
     timerInterval: null,
+    chunks: [],
     startedAt: 0,
+    shouldSave: false,
+    mimeType: "audio/webm",
     dotNetRef: null,
-    clips: new Map(),
+    clips: new Map(),         // clipId -> objectUrl
+    recordedBlobs: new Map(), // clipId -> { blob, fileName, durationSeconds, mimeType }
     cleanups: [],
     lastLevelSent: 0
 };
+
+function pickRecorderMimeType() {
+    if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
+        return "";
+    }
+    const candidates = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/mp4",
+        "audio/ogg;codecs=opus"
+    ];
+    for (const type of candidates) {
+        if (MediaRecorder.isTypeSupported(type)) return type;
+    }
+    return "";
+}
+
+function extensionForMime(mimeType) {
+    const clean = (mimeType || "").toLowerCase();
+    if (clean.includes("wav")) return ".wav";
+    if (clean.includes("ogg")) return ".ogg";
+    if (clean.includes("mp4") || clean.includes("m4a")) return ".m4a";
+    if (clean.includes("mpeg") || clean.includes("mp3")) return ".mp3";
+    return ".webm";
+}
 
 function forwardToInput(files, inputId, defaultPrefix) {
     if (!files || files.length === 0) return false;
@@ -167,65 +191,63 @@ export function scrollToBottom(selector) {
     });
 }
 
-function mergePcmChunks(chunks, totalSamples) {
-    const merged = new Float32Array(totalSamples);
-    let offset = 0;
-    for (const chunk of chunks) {
-        merged.set(chunk, offset);
-        offset += chunk.length;
-    }
-    return merged;
-}
+function encodeWavFromAudioBuffer(audioBuffer) {
+    const numChannels = audioBuffer.numberOfChannels || 1;
+    const inputRate = audioBuffer.sampleRate || 48000;
+    const length = audioBuffer.length;
+    const mono = new Float32Array(length);
 
-function downsampleBuffer(samples, inputRate, targetRate) {
-    if (!samples || samples.length === 0) return new Float32Array(0);
-    if (inputRate <= targetRate) return samples;
-
-    const ratio = inputRate / targetRate;
-    const outLength = Math.max(1, Math.round(samples.length / ratio));
-    const result = new Float32Array(outLength);
-
-    let outIndex = 0;
-    let inIndex = 0;
-    while (outIndex < outLength) {
-        const nextIn = Math.min(samples.length, Math.round((outIndex + 1) * ratio));
-        let sum = 0;
-        let count = 0;
-        for (let i = inIndex; i < nextIn; i++) {
-            sum += samples[i];
-            count++;
+    if (numChannels === 1) {
+        mono.set(audioBuffer.getChannelData(0));
+    } else {
+        const ch0 = audioBuffer.getChannelData(0);
+        const ch1 = audioBuffer.getChannelData(1);
+        for (let i = 0; i < length; i++) {
+            mono[i] = (ch0[i] + ch1[i]) * 0.5;
         }
-        result[outIndex] = count > 0 ? sum / count : 0;
-        outIndex++;
-        inIndex = nextIn;
     }
-    return result;
-}
 
-function encodeWavPcm16(samples, sampleRate) {
-    const dataLength = samples.length * 2;
-    const buffer = new ArrayBuffer(44 + dataLength);
+    const targetRate = inputRate > 16000 ? 16000 : inputRate;
+    let samples = mono;
+    if (inputRate > targetRate) {
+        const ratio = inputRate / targetRate;
+        const outLen = Math.max(1, Math.round(length / ratio));
+        samples = new Float32Array(outLen);
+        let outIdx = 0;
+        let inIdx = 0;
+        while (outIdx < outLen) {
+            const nextIn = Math.min(length, Math.round((outIdx + 1) * ratio));
+            let sum = 0;
+            let count = 0;
+            for (let i = inIdx; i < nextIn; i++) {
+                sum += mono[i];
+                count++;
+            }
+            samples[outIdx++] = count > 0 ? sum / count : 0;
+            inIdx = nextIn;
+        }
+    }
+
+    const dataBytes = samples.length * 2;
+    const buffer = new ArrayBuffer(44 + dataBytes);
     const view = new DataView(buffer);
-
-    const writeString = (offset, str) => {
-        for (let i = 0; i < str.length; i++) {
-            view.setUint8(offset + i, str.charCodeAt(i));
-        }
+    const writeStr = (off, s) => {
+        for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
     };
 
-    writeString(0, "RIFF");
-    view.setUint32(4, 36 + dataLength, true);
-    writeString(8, "WAVE");
-    writeString(12, "fmt ");
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + dataBytes, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
     view.setUint32(16, 16, true);
     view.setUint16(20, 1, true);
     view.setUint16(22, 1, true);
-    view.setUint32(24, sampleRate, true);
-    view.setUint32(28, sampleRate * 2, true);
+    view.setUint32(24, targetRate, true);
+    view.setUint32(28, targetRate * 2, true);
     view.setUint16(32, 2, true);
     view.setUint16(34, 16, true);
-    writeString(36, "data");
-    view.setUint32(40, dataLength, true);
+    writeStr(36, "data");
+    view.setUint32(40, dataBytes, true);
 
     let offset = 44;
     for (let i = 0; i < samples.length; i++) {
@@ -234,186 +256,269 @@ function encodeWavPcm16(samples, sampleRate) {
         offset += 2;
     }
 
-    return new Blob([view], { type: "audio/wav" });
+    return {
+        blob: new Blob([view], { type: "audio/wav" }),
+        durationSeconds: Math.max(1, Math.round(samples.length / targetRate))
+    };
 }
 
-export async function startVoiceRecording(dotNetRef) {
+async function listAudioInputsInternal() {
+    if (!navigator.mediaDevices?.enumerateDevices) return [];
+    try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        return devices
+            .filter((d) => d.kind === "audioinput")
+            .map((d, i) => ({
+                deviceId: d.deviceId,
+                label: d.label || `ميكروفون ${i + 1}`
+            }));
+    } catch {
+        return [];
+    }
+}
+
+export async function startVoiceRecording(dotNetRef, preferredDeviceId) {
     state.dotNetRef = dotNetRef;
 
-    const AudioCtx = typeof window !== "undefined"
-        ? (window.AudioContext || window.webkitAudioContext)
-        : null;
-
-    if (!navigator.mediaDevices?.getUserMedia || !AudioCtx) {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
         return {
             started: false,
-            error: "المتصفح لا يدعم التسجيل الصوتي أو لا يعمل ضمن اتصال آمن."
+            error: "المتصفح لا يدعم التسجيل الصوتي أو لا يعمل ضمن اتصال آمن.",
+            activeDeviceId: "",
+            devices: []
         };
     }
 
-    // Release any previous recording cleanly first.
     await stopVoiceRecording(false);
 
     let stream;
     try {
-        stream = await navigator.mediaDevices.getUserMedia({
-            audio: {
-                echoCancellation: true,
-                noiseSuppression: true,
-                autoGainControl: true
-            }
-        });
+        const audioConstraint = preferredDeviceId
+            ? { deviceId: { exact: preferredDeviceId } }
+            : true;
+        stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint });
     } catch (err) {
-        const denied = err && (err.name === "NotAllowedError" || err.name === "PermissionDeniedError");
-        return {
-            started: false,
-            error: denied
-                ? "تم رفض إذن الميكروفون. اسمح بالوصول من إعدادات المتصفح."
-                : "تعذر الوصول إلى الميكروفون. تأكد من توصيله وعدم استخدامه في تطبيق آخر."
-        };
+        // Fallback to default audio device if a specific deviceId failed
+        if (preferredDeviceId) {
+            try {
+                stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            } catch (err2) {
+                err = err2;
+            }
+        }
+        if (!stream) {
+            const denied = err && (err.name === "NotAllowedError" || err.name === "PermissionDeniedError");
+            return {
+                started: false,
+                error: denied
+                    ? "تم رفض إذن الميكروفون. اسمح بالوصول من إعدادات المتصفح."
+                    : "تعذر الوصول إلى الميكروفون. تأكد من توصيله وعدم استخدامه في تطبيق آخر.",
+                activeDeviceId: "",
+                devices: []
+            };
+        }
     }
 
-    try {
-        const audioContext = new AudioCtx();
-        if (audioContext.state === "suspended") {
-            await audioContext.resume();
+    const activeTrack = stream.getAudioTracks()[0];
+    const activeDeviceId = activeTrack?.getSettings?.()?.deviceId || preferredDeviceId || "";
+    const devices = await listAudioInputsInternal();
+
+    state.mediaStream = stream;
+    state.chunks = [];
+    state.shouldSave = false;
+    state.startedAt = Date.now();
+
+    const preferredMime = pickRecorderMimeType();
+    const recorder = new MediaRecorder(stream, preferredMime ? { mimeType: preferredMime } : undefined);
+    state.mimeType = recorder.mimeType || preferredMime || "audio/webm";
+    state.mediaRecorder = recorder;
+
+    recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+            state.chunks.push(event.data);
+        }
+    };
+
+    recorder.onstop = async () => {
+        const shouldSave = state.shouldSave;
+        const elapsedSeconds = Math.max(1, Math.round((Date.now() - state.startedAt) / 1000));
+        const recordedMime = state.mimeType || "audio/webm";
+        const recordedChunks = state.chunks.slice();
+        const ref = state.dotNetRef;
+
+        releaseRecordingResources();
+
+        if (!shouldSave || recordedChunks.length === 0 || !ref) {
+            return;
         }
 
-        const sourceNode = audioContext.createMediaStreamSource(stream);
-        const channelCount = Math.max(1, Math.min(2, sourceNode.channelCount || 1));
-        const processorNode = audioContext.createScriptProcessor(4096, channelCount, 1);
-        const zeroGainNode = audioContext.createGain();
-        zeroGainNode.gain.value = 0;
+        const rawBlob = new Blob(recordedChunks, { type: recordedMime });
+        let finalBlob = rawBlob;
+        let finalMime = recordedMime.split(";")[0] || "audio/webm";
+        let durationSeconds = elapsedSeconds;
 
-        state.mediaStream = stream;
-        state.audioContext = audioContext;
-        state.sourceNode = sourceNode;
-        state.processorNode = processorNode;
-        state.zeroGainNode = zeroGainNode;
-        state.inputSampleRate = audioContext.sampleRate || 48000;
-        state.pcmChunks = [];
-        state.totalSamples = 0;
-        state.peakAmplitude = 0;
-        state.startedAt = Date.now();
-        state.isRecording = true;
-
-        processorNode.onaudioprocess = (event) => {
-            if (!state.isRecording) return;
-
-            const input = event.inputBuffer;
-            const ch0 = input.getChannelData(0);
-            const ch1 = input.numberOfChannels > 1 ? input.getChannelData(1) : null;
-            const frame = new Float32Array(ch0.length);
-
-            if (ch1) {
-                let p0 = 0;
-                let p1 = 0;
-                for (let i = 0; i < ch0.length; i++) {
-                    const a0 = Math.abs(ch0[i]);
-                    const a1 = Math.abs(ch1[i]);
-                    if (a0 > p0) p0 = a0;
-                    if (a1 > p1) p1 = a1;
+        // Try converting to standard seekable PCM WAV for guaranteed duration & playback everywhere.
+        try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (AudioCtx) {
+                const decodeCtx = new AudioCtx();
+                try {
+                    const arrayBuf = await rawBlob.arrayBuffer();
+                    const audioBuf = await decodeCtx.decodeAudioData(arrayBuf.slice(0));
+                    const wav = encodeWavFromAudioBuffer(audioBuf);
+                    finalBlob = wav.blob;
+                    finalMime = "audio/wav";
+                    durationSeconds = wav.durationSeconds || elapsedSeconds;
+                } finally {
+                    try { await decodeCtx.close(); } catch { }
                 }
-                if (p1 > 0.001 && p0 < 0.0002) {
-                    frame.set(ch1);
-                } else if (p0 > 0.001 && p1 < 0.0002) {
-                    frame.set(ch0);
-                } else {
-                    for (let i = 0; i < ch0.length; i++) {
-                        frame[i] = (ch0[i] + ch1[i]) * 0.5;
-                    }
+            }
+        } catch {
+            // Keep original MediaRecorder blob intact if browser cannot decode its own container.
+            finalBlob = rawBlob;
+            finalMime = recordedMime.split(";")[0] || "audio/webm";
+        }
+
+        const clipId = `voice-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const ext = extensionForMime(finalMime);
+        const fileName = `voice-${Date.now()}${ext}`;
+        const objectUrl = URL.createObjectURL(finalBlob);
+
+        state.clips.set(clipId, objectUrl);
+        state.recordedBlobs.set(clipId, {
+            blob: finalBlob,
+            fileName,
+            durationSeconds,
+            mimeType: finalMime
+        });
+
+        ref.invokeMethodAsync(
+            "OnVoiceRecordingCompleted",
+            clipId,
+            objectUrl,
+            durationSeconds,
+            finalMime,
+            fileName,
+            finalBlob.size
+        ).catch(() => {});
+    };
+
+    recorder.start(250);
+
+    state.timerInterval = setInterval(() => {
+        const elapsed = Math.floor((Date.now() - state.startedAt) / 1000);
+        if (state.dotNetRef) {
+            state.dotNetRef.invokeMethodAsync("OnVoiceRecordingTick", elapsed).catch(() => {});
+        }
+        if (elapsed >= 180) {
+            stopVoiceRecording(true);
+        }
+    }, 500);
+
+    // Read-only AnalyserNode for live visual level bars (never connects to destination).
+    try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) {
+            const audioContext = new AudioCtx();
+            if (audioContext.state === "suspended") {
+                audioContext.resume().catch(() => {});
+            }
+            const source = audioContext.createMediaStreamSource(stream);
+            const analyser = audioContext.createAnalyser();
+            analyser.fftSize = 256;
+            source.connect(analyser);
+
+            state.audioContext = audioContext;
+            state.analyser = analyser;
+
+            const timeData = new Uint8Array(analyser.fftSize);
+            const pollLevel = () => {
+                if (!state.analyser) return;
+                state.analyser.getByteTimeDomainData(timeData);
+                let maxDev = 0;
+                for (let i = 0; i < timeData.length; i++) {
+                    const dev = Math.abs(timeData[i] - 128);
+                    if (dev > maxDev) maxDev = dev;
                 }
-            } else {
-                frame.set(ch0);
-            }
+                const level = Math.min(100, Math.round((maxDev / 64) * 100));
+                const now = performance.now();
+                if (now - state.lastLevelSent >= 110 && state.dotNetRef) {
+                    state.lastLevelSent = now;
+                    state.dotNetRef.invokeMethodAsync("OnVoiceAudioLevel", level).catch(() => {});
+                }
+                state.levelRaf = requestAnimationFrame(pollLevel);
+            };
+            state.levelRaf = requestAnimationFrame(pollLevel);
+        }
+    } catch { }
 
-            let sumSq = 0;
-            for (let i = 0; i < frame.length; i++) {
-                const v = frame[i];
-                const abs = Math.abs(v);
-                if (abs > state.peakAmplitude) state.peakAmplitude = abs;
-                sumSq += v * v;
-            }
-
-            state.pcmChunks.push(frame);
-            state.totalSamples += frame.length;
-
-            const now = performance.now();
-            if (now - state.lastLevelSent >= 110 && state.dotNetRef) {
-                state.lastLevelSent = now;
-                const rms = Math.sqrt(sumSq / frame.length);
-                const level = Math.min(100, Math.round(rms * 380));
-                state.dotNetRef.invokeMethodAsync("OnVoiceAudioLevel", level).catch(() => {});
-            }
-        };
-
-        // Connect through 0-gain sink so Chromium actively pumps audio frames without speaker echo.
-        sourceNode.connect(processorNode);
-        processorNode.connect(zeroGainNode);
-        zeroGainNode.connect(audioContext.destination);
-
-        state.timerInterval = setInterval(() => {
-            if (!state.isRecording) return;
-            const elapsed = Math.floor((Date.now() - state.startedAt) / 1000);
-            if (state.dotNetRef) {
-                state.dotNetRef.invokeMethodAsync("OnVoiceRecordingTick", elapsed).catch(() => {});
-            }
-            if (elapsed >= 180) {
-                stopVoiceRecording(true);
-            }
-        }, 500);
-
-        return { started: true, error: "" };
-    } catch {
-        releaseRecordingResources();
-        return {
-            started: false,
-            error: "تعذر تهيئة مسجّل الصوت في المتصفح."
-        };
-    }
+    return {
+        started: true,
+        error: "",
+        activeDeviceId,
+        devices
+    };
 }
 
 export async function stopVoiceRecording(save) {
-    if (!state.isRecording) {
-        releaseRecordingResources();
-        return;
+    state.shouldSave = !!save;
+    if (state.mediaRecorder && state.mediaRecorder.state !== "inactive") {
+        try {
+            if (save && typeof state.mediaRecorder.requestData === "function") {
+                state.mediaRecorder.requestData();
+            }
+        } catch { }
+        try {
+            state.mediaRecorder.stop();
+            return;
+        } catch { }
     }
-
-    state.isRecording = false;
-
-    const chunks = state.pcmChunks.slice();
-    const totalSamples = state.totalSamples;
-    const inputRate = state.inputSampleRate || 48000;
-    const peak = state.peakAmplitude;
-    const elapsedSeconds = Math.max(1, Math.round((Date.now() - state.startedAt) / 1000));
-    const dotNetRef = state.dotNetRef;
-
     releaseRecordingResources();
+}
 
-    if (!save || totalSamples === 0 || !dotNetRef) {
-        return;
+export async function uploadRecordedClip(clipId, conversationId, messageId, antiForgeryField, antiForgeryValue) {
+    const entry = state.recordedBlobs.get(clipId);
+    if (!entry || !entry.blob) {
+        return { ok: false, id: "", error: "التسجيل الصوتي غير متاح للرفع." };
     }
 
-    const merged = mergePcmChunks(chunks, totalSamples);
-    const targetRate = inputRate > 16000 ? 16000 : inputRate;
-    const downsampled = downsampleBuffer(merged, inputRate, targetRate);
-    const wavBlob = encodeWavPcm16(downsampled, targetRate);
+    const formData = new FormData();
+    if (antiForgeryField && antiForgeryValue) {
+        formData.append(antiForgeryField, antiForgeryValue);
+    }
+    formData.append("file", entry.blob, entry.fileName);
+    formData.append("durationSeconds", String(entry.durationSeconds || 1));
 
-    const clipId = `voice-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const objectUrl = URL.createObjectURL(wavBlob);
-    state.clips.set(clipId, objectUrl);
+    try {
+        const response = await fetch(`/api/intake-attachments/${conversationId}/${messageId}`, {
+            method: "POST",
+            credentials: "same-origin",
+            body: formData
+        });
 
-    const durationSeconds = Math.max(1, Math.round(downsampled.length / targetRate) || elapsedSeconds);
-    const isSilent = peak < 0.0015;
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            return {
+                ok: false,
+                id: "",
+                error: payload?.error || "تعذر حفظ التسجيل الصوتي في قاعدة البيانات."
+            };
+        }
 
-    dotNetRef.invokeMethodAsync(
-        "OnVoiceRecordingCompleted",
-        clipId,
-        objectUrl,
-        durationSeconds,
-        "audio/wav",
-        isSilent
-    ).catch(() => {});
+        // Uploaded cleanly to DB; release temporary client blob copy.
+        revokeClip(clipId);
+        return {
+            ok: true,
+            id: payload?.id || "",
+            originalFileName: payload?.originalFileName || entry.fileName,
+            contentType: payload?.contentType || entry.mimeType,
+            fileSizeBytes: payload?.fileSizeBytes || entry.blob.size,
+            durationSeconds: payload?.durationSeconds || entry.durationSeconds,
+            error: ""
+        };
+    } catch {
+        return { ok: false, id: "", error: "انقطع الاتصال أثناء حفظ التسجيل الصوتي." };
+    }
 }
 
 export function revokeClip(clipId) {
@@ -423,32 +528,22 @@ export function revokeClip(clipId) {
         URL.revokeObjectURL(url);
         state.clips.delete(clipId);
     }
+    state.recordedBlobs.delete(clipId);
 }
 
 function releaseRecordingResources() {
-    state.isRecording = false;
     if (state.timerInterval) {
         clearInterval(state.timerInterval);
         state.timerInterval = null;
     }
-    if (state.processorNode) {
-        try {
-            state.processorNode.onaudioprocess = null;
-            state.processorNode.disconnect();
-        } catch { }
-        state.processorNode = null;
-    }
-    if (state.sourceNode) {
-        try { state.sourceNode.disconnect(); } catch { }
-        state.sourceNode = null;
-    }
-    if (state.zeroGainNode) {
-        try { state.zeroGainNode.disconnect(); } catch { }
-        state.zeroGainNode = null;
+    if (state.levelRaf) {
+        cancelAnimationFrame(state.levelRaf);
+        state.levelRaf = null;
     }
     if (state.audioContext) {
         try { state.audioContext.close(); } catch { }
         state.audioContext = null;
+        state.analyser = null;
     }
     if (state.mediaStream) {
         state.mediaStream.getTracks().forEach((t) => {
@@ -456,9 +551,8 @@ function releaseRecordingResources() {
         });
         state.mediaStream = null;
     }
-    state.pcmChunks = [];
-    state.totalSamples = 0;
-    state.peakAmplitude = 0;
+    state.mediaRecorder = null;
+    state.chunks = [];
 }
 
 function cleanupDomListeners() {
@@ -468,11 +562,12 @@ function cleanupDomListeners() {
 }
 
 export function disposeChatHelpers() {
-    releaseRecordingResources();
+    stopVoiceRecording(false);
     cleanupDomListeners();
     for (const url of state.clips.values()) {
         try { URL.revokeObjectURL(url); } catch { }
     }
     state.clips.clear();
+    state.recordedBlobs.clear();
     state.dotNetRef = null;
 }
