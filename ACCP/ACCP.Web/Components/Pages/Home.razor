@@ -4,95 +4,321 @@
 <PageTitle>وَثيق | منصة الإبلاغ عن الجرائم الإلكترونية</PageTitle>
 
 <div class="wathiq-home" dir="rtl">
+
+    @* الواجهة الرئيسية *@
     <section class="home-hero" aria-labelledby="hero-title">
+
         <div class="home-hero-grid">
+
             <div class="home-hero-content">
-                <span class="home-eyebrow">منصة الإبلاغ عن الجرائم الإلكترونية</span>
-                <h1 id="hero-title" class="home-title">بلّغ بكل أمان وثقة</h1>
+
+                <span class="home-eyebrow">
+                    <i class="bi bi-shield-check" aria-hidden="true"></i>
+                    منصة وَثيق للإبلاغ عن الجرائم الإلكترونية
+                </span>
+
+                <h1 id="hero-title" class="home-title">
+                    أخبرنا بما حدث، وسنساعدك على توثيق بلاغك
+                </h1>
+
                 <p class="home-lead">
-                    احكِ ما حدث للمساعد الذكي، وسيسألك ما يلزم ليوثّق بلاغك خطوة بخطوة.
+                    ابدأ محادثة مع المساعد الذكي، واشرح الواقعة بطريقتك.
+                    سيساعدك على جمع التفاصيل ومراجعتها خطوة بخطوة
+                    قبل تقديم البلاغ.
                 </p>
 
                 <div class="home-actions">
+
                     <AuthorizeView Context="auth">
+
                         <Authorized>
+
                             @if (auth.User.IsInRole("ADMIN"))
                             {
-                                <a href="/admin/employees" class="home-btn-primary">إدارة الموظفين</a>
-                                <a href="/admin/audit-logs" class="home-btn-ghost">سجل التدقيق</a>
+                                <a href="/admin/employees"
+                                   class="home-btn-primary">
+                                    <i class="bi bi-people" aria-hidden="true"></i>
+                                    إدارة الموظفين
+                                </a>
+
+                                <a href="/admin/audit-logs"
+                                   class="home-btn-ghost">
+                                    سجل التدقيق
+                                    <i class="bi bi-arrow-left" aria-hidden="true"></i>
+                                </a>
                             }
                             else if (auth.User.IsInRole("OFFICER"))
                             {
-                                <a href="/officer/dashboard" class="home-btn-primary">لوحة القضايا</a>
-                                <a href="/notifications" class="home-btn-ghost">الإشعارات</a>
+                                <a href="/officer/dashboard"
+                                   class="home-btn-primary">
+                                    <i class="bi bi-folder2-open" aria-hidden="true"></i>
+                                    لوحة القضايا
+                                </a>
+
+                                <a href="/notifications"
+                                   class="home-btn-ghost">
+                                    <i class="bi bi-bell" aria-hidden="true"></i>
+                                    الإشعارات
+                                </a>
                             }
                             else
                             {
-                                <a href="/cases/new" class="home-btn-primary">ابدأ بلاغاً جديداً</a>
-                                <a href="/cases" class="home-btn-ghost">بلاغاتي</a>
+                                <a href="/cases/new"
+                                   class="home-btn-primary">
+                                    <i class="bi bi-chat-square-text" aria-hidden="true"></i>
+                                    ابدأ بلاغاً جديداً
+                                </a>
+
+                                <a href="/cases"
+                                   class="home-btn-ghost">
+                                    <i class="bi bi-folder2" aria-hidden="true"></i>
+                                    بلاغاتي
+                                </a>
                             }
+
                         </Authorized>
+
                         <NotAuthorized>
-                            <a href="/login" data-enhance-nav="false" class="home-btn-primary">تسجيل الدخول</a>
-                            <a href="/register" class="home-btn-ghost">إنشاء حساب</a>
+
+                            <a href="/login"
+                               data-enhance-nav="false"
+                               class="home-btn-primary">
+                                <i class="bi bi-box-arrow-in-left" aria-hidden="true"></i>
+                                تسجيل الدخول
+                            </a>
+
+                            <a href="/register"
+                               class="home-btn-ghost">
+                                <i class="bi bi-person-plus" aria-hidden="true"></i>
+                                إنشاء حساب
+                            </a>
+
                         </NotAuthorized>
+
                     </AuthorizeView>
+
                 </div>
 
-                <p class="home-note">محادثة خاصة بك تستطيع إكمالها لاحقاً.</p>
+                <p class="home-note">
+                    <i class="bi bi-info-circle" aria-hidden="true"></i>
+                    راجع تفاصيل بلاغك قبل إرساله.
+                </p>
+
             </div>
 
-            <aside class="home-trust-card" aria-label="ضمانات المنصة">
-                <ul class="home-trust-list">
+            @* بطاقة إرشادية *@
+            <aside class="home-guidance-card"
+                   aria-labelledby="guidance-title">
+
+                <div class="guidance-heading">
+                    <span class="guidance-icon">
+                        <i class="bi bi-clipboard-check" aria-hidden="true"></i>
+                    </span>
+
+                    <div>
+                        <h2 id="guidance-title">قبل تقديم البلاغ</h2>
+                        <p>إرشادات تساعدك على تقديم معلومات واضحة</p>
+                    </div>
+                </div>
+
+                <ul class="home-guidance-list">
+
                     <li>
-                        <i class="bi bi-check-circle" aria-hidden="true"></i>
-                        <span>هويتك محجوبة</span>
+                        <span class="guidance-check">
+                            <i class="bi bi-check2" aria-hidden="true"></i>
+                        </span>
+                        <span>
+                            اشرح ما حدث بوضوح، واذكر التفاصيل التي تتذكرها.
+                        </span>
                     </li>
+
                     <li>
-                        <i class="bi bi-check-circle" aria-hidden="true"></i>
-                        <span>أدلتك موثّقة</span>
+                        <span class="guidance-check">
+                            <i class="bi bi-check2" aria-hidden="true"></i>
+                        </span>
+                        <span>
+                            أرفق الأدلة المتوفرة لديك والمرتبطة بالواقعة.
+                        </span>
                     </li>
+
                     <li>
-                        <i class="bi bi-check-circle" aria-hidden="true"></i>
-                        <span>لا إرسال دون موافقتك</span>
+                        <span class="guidance-check">
+                            <i class="bi bi-check2" aria-hidden="true"></i>
+                        </span>
+                        <span>
+                            تجنب مشاركة كلمات المرور ورموز التحقق السرية.
+                        </span>
                     </li>
+
                 </ul>
+
             </aside>
+
         </div>
+
     </section>
 
-    <section class="home-block" aria-labelledby="examples-heading">
-        <h2 id="examples-heading" class="home-block-title">أمثلة على ما يمكنك الإبلاغ عنه</h2>
+
+    @* أنواع البلاغات *@
+    <section class="home-block"
+             aria-labelledby="examples-heading">
+
+        <div class="home-section-heading">
+
+            <div>
+                <span class="home-section-eyebrow">
+                    مجالات الإبلاغ
+                </span>
+
+                <h2 id="examples-heading" class="home-block-title">
+                    ما الذي يمكنك الإبلاغ عنه؟
+                </h2>
+            </div>
+
+            <p class="home-section-description">
+                يمكنك استخدام وَثيق لتوثيق أنواع مختلفة من الحوادث والوقائع الإلكترونية.
+            </p>
+
+        </div>
+
         <div class="home-chips">
-            <span class="home-chip"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> ابتزاز إلكتروني</span>
-            <span class="home-chip"><i class="bi bi-credit-card" aria-hidden="true"></i> احتيال مالي</span>
-            <span class="home-chip"><i class="bi bi-person-lock" aria-hidden="true"></i> اختراق حسابات</span>
-            <span class="home-chip"><i class="bi bi-person-badge" aria-hidden="true"></i> انتحال شخصية</span>
-            <span class="home-chip"><i class="bi bi-link-45deg" aria-hidden="true"></i> روابط ورسائل مشبوهة</span>
-            <span class="home-chip"><i class="bi bi-chat-square-text" aria-hidden="true"></i> تهديد أو تحرش</span>
+
+            <div class="home-chip">
+                <span class="chip-icon">
+                    <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+                </span>
+                <span>ابتزاز إلكتروني</span>
+            </div>
+
+            <div class="home-chip">
+                <span class="chip-icon">
+                    <i class="bi bi-credit-card" aria-hidden="true"></i>
+                </span>
+                <span>احتيال مالي</span>
+            </div>
+
+            <div class="home-chip">
+                <span class="chip-icon">
+                    <i class="bi bi-person-lock" aria-hidden="true"></i>
+                </span>
+                <span>اختراق حسابات</span>
+            </div>
+
+            <div class="home-chip">
+                <span class="chip-icon">
+                    <i class="bi bi-person-badge" aria-hidden="true"></i>
+                </span>
+                <span>انتحال شخصية</span>
+            </div>
+
+            <div class="home-chip">
+                <span class="chip-icon">
+                    <i class="bi bi-link-45deg" aria-hidden="true"></i>
+                </span>
+                <span>روابط ورسائل مشبوهة</span>
+            </div>
+
+            <div class="home-chip">
+                <span class="chip-icon">
+                    <i class="bi bi-chat-square-text" aria-hidden="true"></i>
+                </span>
+                <span>تهديد أو تحرش إلكتروني</span>
+            </div>
+
         </div>
+
     </section>
 
-    <section class="home-block" aria-labelledby="steps-heading">
-        <h2 id="steps-heading" class="home-block-title">ثلاث خطوات</h2>
+
+    @* مراحل تقديم البلاغ *@
+    <section class="home-block"
+             aria-labelledby="steps-heading">
+
+        <div class="home-section-heading">
+
+            <div>
+                <span class="home-section-eyebrow">
+                    آلية العمل
+                </span>
+
+                <h2 id="steps-heading" class="home-block-title">
+                    كيف تعمل منصة وَثيق؟
+                </h2>
+            </div>
+
+        </div>
+
         <ol class="home-steps">
+
             <li class="home-step">
-                <span class="home-step-num">1</span>
-                <span>اشرح ما حدث</span>
+
+                <span class="home-step-num">01</span>
+
+                <div class="home-step-content">
+                    <h3>اشرح الواقعة</h3>
+                    <p>
+                        تحدث مع المساعد الذكي واشرح ما تعرضت له.
+                    </p>
+                </div>
+
+                <i class="bi bi-chat-dots home-step-icon"
+                   aria-hidden="true"></i>
+
             </li>
+
             <li class="home-step">
-                <span class="home-step-num">2</span>
-                <span>راجع ووافق</span>
+
+                <span class="home-step-num">02</span>
+
+                <div class="home-step-content">
+                    <h3>راجع تفاصيل البلاغ</h3>
+                    <p>
+                        راجع المعلومات وأضف ما يلزم قبل الإرسال.
+                    </p>
+                </div>
+
+                <i class="bi bi-clipboard-check home-step-icon"
+                   aria-hidden="true"></i>
+
             </li>
+
             <li class="home-step">
-                <span class="home-step-num">3</span>
-                <span>يتابعه محقق مختص</span>
+
+                <span class="home-step-num">03</span>
+
+                <div class="home-step-content">
+                    <h3>تابع حالة البلاغ</h3>
+                    <p>
+                        تابع حالة البلاغ والتحديثات من حسابك.
+                    </p>
+                </div>
+
+                <i class="bi bi-folder-check home-step-icon"
+                   aria-hidden="true"></i>
+
             </li>
+
         </ol>
+
     </section>
 
-    <div class="home-emergency" role="note">
-        <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
-        <span>في خطر فوري؟ اتصل بالطوارئ أولاً. وثيق لا تغني عنها.</span>
-    </div>
+
+    @* تنبيه الطوارئ *@
+    <aside class="home-emergency" role="note">
+
+        <span class="emergency-icon">
+            <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+        </span>
+
+        <div class="emergency-content">
+            <strong>هل تواجه خطراً فورياً؟</strong>
+
+            <span>
+                تواصل مع الجهات المختصة أو خدمات الطوارئ أولاً.
+                منصة وَثيق لا تُعد بديلاً عن قنوات الطوارئ الرسمية.
+            </span>
+        </div>
+
+    </aside>
+
 </div>
