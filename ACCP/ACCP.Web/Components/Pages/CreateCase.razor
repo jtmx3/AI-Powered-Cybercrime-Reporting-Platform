@@ -1,126 +1,247 @@
 @page "/cases/new"
 @attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "USER")]
 @rendermode InteractiveServer
-@implements IDisposable
+@implements IAsyncDisposable
 
+@using System.Security.Claims
 @using ACCP.Application.Chat
+@using ACCP.Application.EvidenceManagement
 @using ACCP.Domain.Entities
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.JSInterop
 
 @inject IIntakeConversationService ConversationService
 @inject NavigationManager Navigation
 @inject IIntakeAssistantWorkflow AssistantWorkflow
 @inject IIntakeFormalReportService FormalReportService
+@inject IEvidenceService EvidenceService
+@inject AuthenticationStateProvider AuthStateProvider
+@inject IJSRuntime JS
 @inject ILogger<CreateCase> Logger
 
 <PageTitle>محادثة جديدة | وَثيق</PageTitle>
 
-<main class="intake" dir="rtl">
-    <div class="heading">
+<main class="chat-workspace" dir="rtl">
+    <div class="chat-page-head">
         <div>
-            <span class="eyebrow">بلاغ جديد</span>
+            <span class="chat-eyebrow">
+                <i class="bi bi-shield-check" aria-hidden="true"></i>
+                المساعد الذكي للإبلاغ
+            </span>
             <h1>احكِ لنا ما حدث</h1>
-            <p>صف الموقف باختصار، ولن يُرسل أي بلاغ قبل موافقتك.</p>
+            <p>اكتب الواقعة، أرفق لقطات الشاشة، أو سجّل صوتك — ولن يُرسل أي بلاغ رسمي قبل موافقتك.</p>
         </div>
 
-        <a href="/cases" class="btn btn-outline-secondary">
-            بلاغاتي
-        </a>
+        <div class="chat-head-actions">
+            <a href="/conversations" class="btn btn-outline-primary">
+                <i class="bi bi-chat-left-text" aria-hidden="true"></i>
+                محادثاتي
+            </a>
+            <a href="/cases" class="btn btn-outline-secondary">
+                <i class="bi bi-folder2" aria-hidden="true"></i>
+                بلاغاتي
+            </a>
+        </div>
     </div>
 
-    <section class="conversation" aria-label="المحادثة">
-        <header class="chat-header">
-            <span class="avatar" aria-hidden="true">م</span>
+    <section class="chat-shell" id="wathiq-chat-shell" aria-label="المحادثة">
+        <div class="drag-overlay" aria-hidden="true">
+            <div class="drag-overlay-card">
+                <i class="bi bi-images"></i>
+                <strong>أفلت الصور هنا لإرفاقها</strong>
+                <span>يدعم صيغ PNG وJPG حتى 10 ميغابايت لكل صورة</span>
+            </div>
+        </div>
 
-            <div>
+        <header class="chat-header">
+            <span class="chat-bot-avatar" aria-hidden="true">
+                <i class="bi bi-shield-check"></i>
+            </span>
+
+            <div class="chat-header-info">
                 <strong>المساعد الرقمي لمنصة وَثيق</strong>
-                <div class="muted small">
-                    لا يُقدّم بلاغ رسمي دون موافقتك
+                <div class="chat-header-sub">
+                    <span class="chat-cap-tag">
+                        <i class="bi bi-image" aria-hidden="true"></i>
+                        صور ولقطات شاشة
+                    </span>
+                    <span aria-hidden="true">•</span>
+                    <span class="chat-cap-tag">
+                        <i class="bi bi-mic" aria-hidden="true"></i>
+                        تسجيل صوتي وتحويل نصي
+                    </span>
                 </div>
             </div>
 
-            <span class="status">
-                @(savedCaseId.HasValue
-                    ? "تم تقديم البلاغ"
-                    : busy
-                        ? "جارٍ المعالجة…"
-                        : pendingSaved
-                            ? "رسالتك محفوظة"
-                            : "محادثة جديدة")
+            <span class="chat-status-pill @(isRecording ? "is-recording" : string.Empty)">
+                <span class="status-dot" aria-hidden="true"></span>
+                @(isRecording
+                    ? $"جارٍ التسجيل {FormatDuration(recordingSeconds)}"
+                    : savedCaseId.HasValue
+                        ? "تم تقديم البلاغ"
+                        : busy
+                            ? "جارٍ المعالجة…"
+                            : pendingSaved
+                                ? "المحادثة محفوظة"
+                                : "جاهز للاستماع")
             </span>
         </header>
 
-        <div class="history"
+        <div class="chat-history"
+             id="wathiq-chat-history"
              role="log"
              aria-label="رسائل المحادثة"
              aria-live="polite"
              aria-relevant="additions"
              tabindex="0">
-            <div class="messages">
-                <div class="message assistant">
-                    <span class="speaker">المساعد</span>
-                    <div class="bubble">أهلاً بك. احكِ لي ماذا حدث وعلى أي تطبيق أو موقع. لا تكتب كلمات المرور أو رموز الدخول. لن يُرسل بلاغ قبل موافقتك الصريحة.</div>
+            <div class="chat-messages">
+                <div class="chat-row assistant">
+                    <span class="msg-avatar" aria-hidden="true">
+                        <i class="bi bi-shield-check"></i>
+                    </span>
+                    <div class="msg-stack">
+                        <span class="msg-speaker">المساعد الرقمي</span>
+                        <div class="msg-bubble">أهلاً بك في وَثيق. اشرح لي ماذا حدث وعلى أي تطبيق أو موقع. يمكنك الكتابة أو استخدام التسجيل الصوتي أو إرفاق لقطات شاشة توضّح الواقعة. لا تشارك كلمات المرور أو رموز التحقق السرية، ولن يُرسل بلاغ رسمي قبل موافقتك الصريحة.</div>
+                    </div>
                 </div>
 
-                @foreach (var message in messages)
+                @if (messages.Count == 0 && !loading && !blocked && !savedCaseId.HasValue)
                 {
-                    <div class="message @(message.Role == IntakeChatRole.User ? "user" : "assistant")">
-                        <span class="speaker">
-                            @(message.Role == IntakeChatRole.User
-                                ? "أنت"
-                                : "المساعد")
+                    <div class="quick-prompts" aria-label="أمثلة سريعة لبدء المحادثة">
+                        <span class="quick-prompts-label">ابدأ بسرعة باختيار نوع الواقعة أو اكتب مباشرة:</span>
+                        <div class="quick-prompts-list">
+                            <button type="button" class="quick-chip" @onclick='() => UsePrompt("تعرّضت لمحاولة ابتزاز إلكتروني عبر ")'>
+                                <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+                                ابتزاز إلكتروني
+                            </button>
+                            <button type="button" class="quick-chip" @onclick='() => UsePrompt("تعرّضت لعملية احتيال مالي عند ")'>
+                                <i class="bi bi-credit-card" aria-hidden="true"></i>
+                                احتيال مالي
+                            </button>
+                            <button type="button" class="quick-chip" @onclick='() => UsePrompt("تم اختراق حسابي على ")'>
+                                <i class="bi bi-person-lock" aria-hidden="true"></i>
+                                اختراق حساب
+                            </button>
+                            <button type="button" class="quick-chip" @onclick='() => UsePrompt("وصلني رابط مشبوه ينتحل جهة رسمية عبر ")'>
+                                <i class="bi bi-link-45deg" aria-hidden="true"></i>
+                                رابط أو رسالة مشبوهة
+                            </button>
+                        </div>
+                    </div>
+                }
+
+                @for (int idx = 0; idx < messages.Count; idx++)
+                {
+                    var message = messages[idx];
+                    var isUser = message.Role == IntakeChatRole.User;
+                    turnMedia.TryGetValue(idx, out var media);
+
+                    <div class="chat-row @(isUser ? "user" : "assistant")" @key="idx">
+                        <span class="msg-avatar" aria-hidden="true">
+                            <i class="bi @(isUser ? "bi-person-fill" : "bi-shield-check")"></i>
                         </span>
-                        <div class="bubble">@message.Content</div>
+                        <div class="msg-stack">
+                            <span class="msg-speaker">@(isUser ? "أنت" : "المساعد الرقمي")</span>
+                            <div class="msg-bubble">
+                                <div>@message.Content</div>
+
+                                @if (isUser && media is not null && media.Images.Count > 0)
+                                {
+                                    <div class="bubble-media-grid">
+                                        @foreach (var img in media.Images)
+                                        {
+                                            <button type="button"
+                                                    class="bubble-img-btn"
+                                                    title="معاينة الصورة: @img.FileName"
+                                                    @onclick="() => OpenLightbox(img)">
+                                                <img src="@img.PreviewDataUrl" alt="@img.FileName" />
+                                                <span class="bubble-img-zoom" aria-hidden="true">
+                                                    <i class="bi bi-zoom-in"></i>
+                                                </span>
+                                            </button>
+                                        }
+                                    </div>
+                                }
+
+                                @if (isUser && media is not null && media.Voices.Count > 0)
+                                {
+                                    <div class="bubble-voice-list">
+                                        @foreach (var clip in media.Voices)
+                                        {
+                                            <div class="bubble-voice-card">
+                                                <span class="bubble-voice-meta">
+                                                    <i class="bi bi-mic-fill" aria-hidden="true"></i>
+                                                    @FormatDuration(clip.DurationSeconds)
+                                                </span>
+                                                <audio controls preload="metadata" src="@clip.ObjectUrl"></audio>
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        </div>
                     </div>
                 }
 
                 @if (busy)
                 {
-                    <p class="muted" role="status">
-                        جارٍ المعالجة…
-                    </p>
+                    <div class="chat-row assistant" role="status" aria-label="جارٍ المعالجة">
+                        <span class="msg-avatar" aria-hidden="true">
+                            <i class="bi bi-shield-check"></i>
+                        </span>
+                        <div class="msg-stack">
+                            <span class="msg-speaker">المساعد الرقمي</span>
+                            <div class="msg-bubble typing-bubble">
+                                <span class="typing-dot"></span>
+                                <span class="typing-dot"></span>
+                                <span class="typing-dot"></span>
+                            </div>
+                        </div>
+                    </div>
                 }
             </div>
         </div>
 
-        <div class="controls">
+        <div class="chat-controls">
             @if (loading)
             {
-                <p role="status" class="muted">
+                <p role="status" class="muted mb-2">
                     جارٍ استرجاع المحادثة…
                 </p>
             }
 
-            @if (activeConversationId.HasValue && !loading && !blocked)
+            @if (!string.IsNullOrEmpty(mediaNotice))
             {
-                <p class="small muted">
-                    رابط هذه المحادثة:
-                    <a href="@ConversationUrl"
-                       target="_blank"
-                       rel="noopener noreferrer">
-                        فتح المحادثة المحفوظة
-                        <span class="visually-hidden">
-                            في تبويب جديد
-                        </span>
-                    </a>
-                </p>
+                <div class="alert alert-warning py-2 px-3 mb-3" role="status">
+                    @mediaNotice
+                </div>
             }
 
             @if (!string.IsNullOrEmpty(error))
             {
-                <div class="alert alert-danger" role="alert">
+                <div class="alert alert-danger mb-3" role="alert">
                     @error
                 </div>
             }
 
             @if (savedCaseId.HasValue)
             {
-                <div class="alert alert-success" role="status">
-                    تم تقديم البلاغ رقم @savedCaseNumber للموظفين المختصين.
-                    يمكنك متابعة الردود من التفاصيل.
+                <div class="alert alert-success mb-3" role="status">
+                    <strong>تم تقديم البلاغ رقم @savedCaseNumber للموظفين المختصين.</strong>
+                    @if (!string.IsNullOrEmpty(evidenceUploadSummary))
+                    {
+                        <div class="mt-1">@evidenceUploadSummary</div>
+                    }
+                    else
+                    {
+                        <div class="mt-1">يمكنك متابعة الردود وإدارة المرفقات من صفحة تفاصيل البلاغ.</div>
+                    }
                 </div>
 
                 <a href="@($"/cases/{savedCaseId.Value}")"
-                   class="btn btn-primary">
+                   class="btn btn-success">
+                    <i class="bi bi-folder2-open" aria-hidden="true"></i>
                     متابعة البلاغ
                 </a>
             }
@@ -128,18 +249,19 @@
             {
                 @if (assessment is not null)
                 {
-                    <section class="assessment"
+                    <section class="chat-panel chat-panel--assessment"
                              aria-labelledby="assessment-title">
                         <h2 id="assessment-title">تقييم المساعد</h2>
 
-                        <p>
-                            <strong>
-                                درجة الخطورة المقدّرة:
-                                @assessment.RiskPercentage.ToString("0.##")%
-                            </strong>
-                        </p>
+                        <div class="risk-meter-head">
+                            <span>درجة الخطورة المقدّرة</span>
+                            <strong>@assessment.RiskPercentage.ToString("0.##")%</strong>
+                        </div>
+                        <div class="risk-meter-track" aria-hidden="true">
+                            <div class="risk-meter-fill" style="width: @(Math.Clamp(assessment.RiskPercentage, 0, 100).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture))%;"></div>
+                        </div>
 
-                        <p>@assessment.RiskExplanation</p>
+                        <p class="mb-2">@assessment.RiskExplanation</p>
 
                         <small class="muted">
                             تقدير آلي للموقف، وليس احتمالًا مؤكدًا لوقوع جريمة.
@@ -149,15 +271,21 @@
 
                 @if (reviewing && assessment?.ShouldOfferFormalReport == true)
                 {
-                    <section class="review" aria-labelledby="review-title">
-                        <h2 id="review-title">
-                            راجع البلاغ قبل تقديمه
-                        </h2>
+                    <section class="chat-panel chat-panel--review" aria-labelledby="review-title">
+                        <h2 id="review-title">راجع البلاغ قبل تقديمه</h2>
 
                         <h3>@assessment.Title</h3>
-                        <p class="summary">@assessment.Summary</p>
+                        <p class="summary mb-2">@assessment.Summary</p>
 
-                        <p class="muted">
+                        @if (sessionEvidenceImages.Count > 0)
+                        {
+                            <div class="staged-evidence-notice">
+                                <i class="bi bi-paperclip" aria-hidden="true"></i>
+                                <span>سيُحفظ (@sessionEvidenceImages.Count) من الصور المرفقة تلقائيًا كأدلة مقيدة ضمن البلاغ، ولن تُكشف للموظف إلا بعد موافقتك من صفحة البلاغ.</span>
+                            </div>
+                        }
+
+                        <p class="muted small mb-3">
                             سيُشارك هذا الملخص مع الموظفين المختصين.
                             هذه الخطوة لا تمنح موافقة على كشف هويتك
                             أو مشاركة المرفقات.
@@ -176,14 +304,13 @@
                             </label>
                         </div>
 
-                        <div class="actions">
-                            <button class="btn btn-primary"
+                        <div class="panel-actions">
+                            <button class="btn btn-success"
                                     type="button"
                                     disabled="@(busy || !consent)"
                                     @onclick="SubmitReport">
-                                @(busy
-                                    ? "جارٍ التقديم…"
-                                    : "تأكيد تقديم البلاغ")
+                                <i class="bi bi-check2-circle" aria-hidden="true"></i>
+                                @(busy ? "جارٍ التقديم…" : "تأكيد تقديم البلاغ")
                             </button>
 
                             <button class="btn btn-outline-secondary"
@@ -199,20 +326,18 @@
                 {
                     @if (assessment?.ShouldOfferFormalReport == true && !offerDeclined)
                     {
-                        <section class="offer" aria-labelledby="offer-title">
-                            <h2 id="offer-title">
-                                هل تريد تقديم بلاغ رسمي؟
-                            </h2>
+                        <section class="chat-panel chat-panel--offer" aria-labelledby="offer-title">
+                            <h2 id="offer-title">هل تريد تقديم بلاغ رسمي؟</h2>
 
-                            <p>
+                            <p class="mb-0">
                                 درجة الخطورة المقدّرة أعلى من 80%.
                                 إذا وافقت، تراجع الملخص أولًا قبل إرساله
                                 للموظفين المختصين.
                             </p>
 
-                            <div class="actions">
+                            <div class="panel-actions">
                                 <button type="button"
-                                        class="btn btn-primary"
+                                        class="btn btn-success"
                                         @onclick="ReviewReport"
                                         disabled="@busy">
                                     نعم، مراجعة البلاغ
@@ -230,18 +355,19 @@
 
                     @if (offerDeclined)
                     {
-                        <p class="muted" role="status">
-                            لم يتم تقديم بلاغ. يمكنك متابعة المحادثة.
+                        <p class="muted small mb-3" role="status">
+                            لم يتم تقديم بلاغ. يمكنك متابعة المحادثة بحرية.
                         </p>
                     }
 
                     @if (pendingReply)
                     {
-                        <div class="actions">
+                        <div class="panel-actions mb-2">
                             <button type="button"
                                     class="btn btn-primary"
                                     disabled="@busy"
                                     @onclick="RequestReply">
+                                <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
                                 إعادة المحاولة
                             </button>
 
@@ -264,55 +390,237 @@
                     }
                     else
                     {
-                        <form @onsubmit="SendMessage"
-                              @onsubmit:preventDefault>
-                            <label for="chat-message"
-                                   class="form-label fw-semibold">
-                                رسالتك
-                            </label>
+                        @if (isRecording)
+                        {
+                            <div class="recording-bar" role="status" aria-live="polite">
+                                <div class="recording-bar-top">
+                                    <div class="recording-indicator">
+                                        <span class="rec-dot" aria-hidden="true"></span>
+                                        <span>جارٍ التسجيل الصوتي</span>
+                                        <span class="rec-timer">@FormatDuration(recordingSeconds)</span>
+                                        <span class="rec-waves" aria-hidden="true">
+                                            @for (int bar = 0; bar < 6; bar++)
+                                            {
+                                                var heightPx = Math.Clamp(6 + ((voiceAudioLevel * ((bar % 3) + 1)) / 14), 6, 22);
+                                                <span class="rec-wave-bar" style="height: @(heightPx)px;"></span>
+                                            }
+                                        </span>
+                                    </div>
 
-                            <textarea id="chat-message"
-                                      class="form-control"
-                                      rows="4"
-                                      maxlength="3000"
-                                      placeholder="اكتب ما حدث معك…"
-                                      @bind="draft"
-                                      @bind:event="oninput"
-                                      disabled="@busy"
-                                      aria-describedby="message-help"></textarea>
+                                    <div class="recording-actions">
+                                        <button type="button"
+                                                class="btn btn-sm btn-success"
+                                                @onclick="() => StopVoiceRecordingAsync(true)">
+                                            <i class="bi bi-stop-circle" aria-hidden="true"></i>
+                                            إيقاف وإرفاق
+                                        </button>
+                                        <button type="button"
+                                                class="btn btn-sm btn-outline-secondary"
+                                                @onclick="() => StopVoiceRecordingAsync(false)">
+                                            إلغاء
+                                        </button>
+                                    </div>
+                                </div>
 
-                            <div class="composer-footer">
-                                <small id="message-help" class="muted">
-                                    @draft.Length / 3000
-                                </small>
+                                @if (!string.IsNullOrWhiteSpace(interimTranscript))
+                                {
+                                    <div class="recording-live-transcript">
+                                        <small class="text-muted d-block mb-1">تحويل تلقائي للنص:</small>
+                                        @interimTranscript
+                                    </div>
+                                }
+                                else if (isTranscribingSpeech)
+                                {
+                                    <small class="text-muted">تحدث بوضوح وسيُحوَّل كلامك تلقائيًا إلى نص داخل مربع الرسالة.</small>
+                                }
+                            </div>
+                        }
 
-                                <button type="submit"
-                                        class="btn btn-primary"
-                                        disabled="@(busy || string.IsNullOrWhiteSpace(draft))">
-                                    إرسال
-                                </button>
+                        @if (stagedImages.Count > 0 || stagedVoices.Count > 0)
+                        {
+                            <div class="staged-tray" aria-label="المرفقات الجاهزة للإرسال">
+                                <div class="staged-tray-head">
+                                    <span>
+                                        <i class="bi bi-paperclip" aria-hidden="true"></i>
+                                        مرفقات هذه الرسالة (@(stagedImages.Count + stagedVoices.Count))
+                                    </span>
+                                    @if (stagedImages.Count > 0)
+                                    {
+                                        <small class="text-muted">تُجهّز الصور للحفظ كأدلة عند تقديم البلاغ</small>
+                                    }
+                                </div>
+
+                                @if (stagedImages.Count > 0)
+                                {
+                                    <div class="staged-images-row">
+                                        @foreach (var img in stagedImages)
+                                        {
+                                            <div class="staged-image-chip" @key="img.Id">
+                                                <button type="button"
+                                                        class="staged-thumb-btn"
+                                                        title="معاينة الصورة"
+                                                        @onclick="() => OpenLightbox(img)">
+                                                    <img src="@img.PreviewDataUrl" alt="@img.FileName" />
+                                                </button>
+                                                <div class="staged-image-meta">
+                                                    <span class="staged-image-name" title="@img.FileName">@img.FileName</span>
+                                                    <span class="staged-image-size">@FormatFileSize(img.FileSizeBytes)</span>
+                                                </div>
+                                                <button type="button"
+                                                        class="staged-remove-btn"
+                                                        aria-label="إزالة الصورة @img.FileName"
+                                                        @onclick="() => RemoveStagedImage(img.Id)">
+                                                    <i class="bi bi-x" aria-hidden="true"></i>
+                                                </button>
+                                            </div>
+                                        }
+                                    </div>
+                                }
+
+                                @if (stagedVoices.Count > 0)
+                                {
+                                    <div class="staged-voices-row">
+                                        @foreach (var clip in stagedVoices)
+                                        {
+                                            <div class="staged-voice-chip" @key="clip.ClipId">
+                                                <span class="staged-voice-badge">
+                                                    <i class="bi bi-soundwave" aria-hidden="true"></i>
+                                                    تسجيل صوتي (@FormatDuration(clip.DurationSeconds))
+                                                </span>
+                                                <audio controls preload="metadata" src="@clip.ObjectUrl"></audio>
+                                                <button type="button"
+                                                        class="staged-voice-del"
+                                                        aria-label="حذف التسجيل الصوتي"
+                                                        @onclick="() => RemoveStagedVoiceAsync(clip.ClipId)">
+                                                    <i class="bi bi-trash3" aria-hidden="true"></i>
+                                                </button>
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+
+                        <form @onsubmit="SendMessage" @onsubmit:preventDefault>
+                            <InputFile @key="imageInputKey"
+                                       id="chat-image-input"
+                                       class="hidden-file-input"
+                                       accept=".png,.jpg,.jpeg,image/png,image/jpeg"
+                                       multiple
+                                       disabled="@(busy || isReadingImages)"
+                                       OnChange="HandleImageSelectionAsync" />
+
+                            <div class="composer-box">
+                                <label for="chat-message" class="visually-hidden">رسالتك للمساعد</label>
+                                <textarea id="chat-message"
+                                          class="composer-input"
+                                          rows="2"
+                                          maxlength="3000"
+                                          placeholder="اكتب ما حدث معك، أو ألصق لقطة شاشة (Ctrl+V)، أو اضغط على الميكروفون للتحدث…"
+                                          @bind="draft"
+                                          @bind:event="oninput"
+                                          disabled="@busy"
+                                          aria-describedby="message-help"></textarea>
+
+                                <div class="composer-toolbar">
+                                    <div class="composer-media-tools">
+                                        <label for="chat-image-input"
+                                               class="media-tool-btn @((busy || isReadingImages || sessionEvidenceImages.Count + stagedImages.Count >= MaximumSessionImages) ? "is-disabled" : string.Empty)"
+                                               title="إرفاق صور PNG أو JPG (حتى 10 ميغابايت)">
+                                            <i class="bi bi-image" aria-hidden="true"></i>
+                                            <span>@(isReadingImages ? "جارٍ قراءة الصور…" : "إرفاق صورة")</span>
+                                        </label>
+
+                                        <button type="button"
+                                                class="media-tool-btn @(isRecording ? "is-active" : string.Empty)"
+                                                disabled="@busy"
+                                                title="تسجيل رسالة صوتية مع تحويل تلقائي للعربية"
+                                                @onclick="ToggleVoiceRecordingAsync">
+                                            <i class="bi @(isRecording ? "bi-stop-fill" : "bi-mic-fill")" aria-hidden="true"></i>
+                                            <span>@(isRecording ? "إيقاف التسجيل" : "تسجيل صوتي")</span>
+                                        </button>
+                                    </div>
+
+                                    <div class="composer-send-group">
+                                        <small id="message-help" class="char-counter">
+                                            @draft.Length / 3000
+                                        </small>
+
+                                        <button type="submit"
+                                                class="send-btn"
+                                                disabled="@(busy || isRecording || isReadingImages || !CanSendCurrentTurn)">
+                                            <span>إرسال</span>
+                                            <i class="bi bi-send-fill" aria-hidden="true"></i>
+                                        </button>
+                                    </div>
+                                </div>
                             </div>
                         </form>
                     }
                 }
 
-                <p class="session-note">
-                    تُحفظ رسائلك وردود المساعد وتقييماته بعد تأكيد الحفظ.
-                    احتفظ برابط المحادثة للعودة إليها.
-                    لا تغلق الصفحة قبل تأكيد حفظ الرسالة.
-                </p>
+                <div class="chat-meta-row">
+                    <span>تُحفظ رسائلك وردود المساعد بعد تأكيد الحفظ. الصق الصور أو اسحبها مباشرة إلى المحادثة.</span>
+                    @if (activeConversationId.HasValue && !loading && !blocked)
+                    {
+                        <a href="@ConversationUrl"
+                           target="_blank"
+                           rel="noopener noreferrer">
+                            <i class="bi bi-box-arrow-up-left" aria-hidden="true"></i>
+                            فتح رابط المحادثة المحفوظة
+                        </a>
+                    }
+                </div>
             }
         </div>
     </section>
+
+    @if (lightboxImage is not null)
+    {
+        <div class="chat-lightbox"
+             role="dialog"
+             aria-modal="true"
+             aria-label="معاينة الصورة المرفقة"
+             @onclick="CloseLightbox">
+            <div class="chat-lightbox-card" @onclick:stopPropagation="true">
+                <div class="chat-lightbox-head">
+                    <span>@lightboxImage.FileName (@FormatFileSize(lightboxImage.FileSizeBytes))</span>
+                    <button type="button"
+                            class="chat-lightbox-close"
+                            aria-label="إغلاق المعاينة"
+                            @onclick="CloseLightbox">
+                        <i class="bi bi-x-lg" aria-hidden="true"></i>
+                    </button>
+                </div>
+                <div class="chat-lightbox-body">
+                    <img src="@lightboxImage.PreviewDataUrl" alt="@lightboxImage.FileName" />
+                </div>
+            </div>
+        </div>
+    }
 </main>
 
 @code {
+    private const long MaximumImageBytes = 10 * 1024 * 1024;
+    private const int MaximumSessionImages = 4;
+    private const int MaximumVoicesPerTurn = 2;
+
     [SupplyParameterFromQuery(Name = "conversation")]
     public string? ConversationKey { get; set; }
 
     private readonly List<IntakeChatMessage> messages = [];
+    private readonly Dictionary<int, MessageMediaBundle> turnMedia = new();
+    private readonly List<StagedImageItem> stagedImages = [];
+    private readonly List<StagedImageItem> sessionEvidenceImages = [];
+    private readonly List<StagedVoiceClip> stagedVoices = [];
+
     private readonly CancellationTokenSource lifetime = new();
     private CancellationTokenSource context = new();
+
+    private IJSObjectReference? mediaModule;
+    private DotNetObjectReference<CreateCase>? dotNetRef;
+    private bool helpersBound;
+    private bool shouldScrollToBottom;
 
     private string? loadedKey;
     private bool initialized;
@@ -325,6 +633,8 @@
 
     private string draft = string.Empty;
     private string error = string.Empty;
+    private string mediaNotice = string.Empty;
+    private string evidenceUploadSummary = string.Empty;
     private CaseRiskAssessment? assessment;
     private Guid? assessmentId;
     private bool busy;
@@ -334,12 +644,75 @@
     private bool offerDeclined;
     private bool disposed;
 
+    private bool isReadingImages;
+    private int imageInputKey;
+    private StagedImageItem? lightboxImage;
+
+    private bool isRecording;
+    private bool isTranscribingSpeech;
+    private int recordingSeconds;
+    private int voiceAudioLevel;
+    private string interimTranscript = string.Empty;
+
     private Guid? savedCaseId;
     private string savedCaseNumber = string.Empty;
+
+    private bool CanSendCurrentTurn =>
+        !string.IsNullOrWhiteSpace(draft) ||
+        stagedImages.Count > 0 ||
+        stagedVoices.Count > 0;
 
     private string ConversationUrl => activeConversationId is { } id
         ? $"/cases/new?conversation={id:D}"
         : "/cases/new";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (disposed) return;
+
+        if (firstRender)
+        {
+            try
+            {
+                mediaModule = await JS.InvokeAsync<IJSObjectReference>(
+                    "import",
+                    "./js/wathiq-chat-media.js?v=wathiq7");
+                dotNetRef = DotNetObjectReference.Create(this);
+            }
+            catch
+            {
+                // Graceful fallback if JS module isn't available yet.
+            }
+        }
+
+        if (mediaModule is not null && !helpersBound && !loading && !blocked && !savedCaseId.HasValue && !reviewing && !pendingReply)
+        {
+            try
+            {
+                await mediaModule.InvokeVoidAsync(
+                    "initChatHelpers",
+                    "#wathiq-chat-shell",
+                    "chat-image-input",
+                    "chat-message",
+                    dotNetRef);
+                helpersBound = true;
+            }
+            catch
+            {
+                // Ignore if DOM element isn't rendered yet.
+            }
+        }
+
+        if (shouldScrollToBottom && mediaModule is not null)
+        {
+            shouldScrollToBottom = false;
+            try
+            {
+                await mediaModule.InvokeVoidAsync("scrollToBottom", "#wathiq-chat-history");
+            }
+            catch { }
+        }
+    }
 
     protected override async Task OnParametersSetAsync()
     {
@@ -363,8 +736,14 @@
         var token = context.Token;
 
         messages.Clear();
+        turnMedia.Clear();
+        stagedImages.Clear();
+        sessionEvidenceImages.Clear();
+        stagedVoices.Clear();
         draft = string.Empty;
         error = string.Empty;
+        mediaNotice = string.Empty;
+        evidenceUploadSummary = string.Empty;
         savedCaseNumber = string.Empty;
         activeConversationId = null;
         savedCaseId = null;
@@ -378,6 +757,8 @@
         offerDeclined = false;
         blocked = false;
         loading = false;
+        helpersBound = false;
+        lightboxImage = null;
         pendingOperationId = Guid.Empty;
 
         if (key.Length == 0)
@@ -395,6 +776,7 @@
         try
         {
             await RestoreConversationAsync(id, version, token);
+            shouldScrollToBottom = true;
         }
         catch (OperationCanceledException)
             when (token.IsCancellationRequested)
@@ -424,6 +806,256 @@
                 loading = false;
         }
     }
+
+    private void UsePrompt(string starter)
+    {
+        if (busy || loading || blocked || savedCaseId.HasValue) return;
+        draft = starter;
+        mediaNotice = string.Empty;
+        error = string.Empty;
+    }
+
+    private async Task HandleImageSelectionAsync(InputFileChangeEventArgs e)
+    {
+        if (busy || loading || blocked || savedCaseId.HasValue || disposed) return;
+
+        mediaNotice = string.Empty;
+        error = string.Empty;
+        isReadingImages = true;
+
+        try
+        {
+            var files = e.GetMultipleFiles(MaximumSessionImages);
+            foreach (var file in files)
+            {
+                if (sessionEvidenceImages.Count + stagedImages.Count >= MaximumSessionImages)
+                {
+                    mediaNotice = $"الحد الأقصى للصور في هذه المحادثة هو {MaximumSessionImages} صور (ويمكنك إضافة المزيد بعد تقديم البلاغ).";
+                    break;
+                }
+
+                var safeName = Path.GetFileName(file.Name);
+                var ext = Path.GetExtension(safeName).ToLowerInvariant();
+                if (ext is not (".png" or ".jpg" or ".jpeg"))
+                {
+                    mediaNotice = "يُسمح بإرفاق الصور بصيغ PNG أو JPG فقط.";
+                    continue;
+                }
+
+                if (file.Size <= 0 || file.Size > MaximumImageBytes)
+                {
+                    mediaNotice = $"الصورة «{safeName}» فارغة أو تتجاوز الحد الأقصى (10 ميغابايت).";
+                    continue;
+                }
+
+                byte[] rawBytes;
+                await using (var stream = file.OpenReadStream(MaximumImageBytes, context.Token))
+                using (var ms = new MemoryStream((int)Math.Min(file.Size, MaximumImageBytes)))
+                {
+                    await stream.CopyToAsync(ms, context.Token);
+                    rawBytes = ms.ToArray();
+                }
+
+                var detectedMime = DetectImageMime(rawBytes, ext);
+                if (detectedMime is null)
+                {
+                    mediaNotice = $"الملف «{safeName}» ليس صورة PNG أو JPG صالحة.";
+                    continue;
+                }
+
+                string previewDataUrl;
+                try
+                {
+                    var previewFile = await file.RequestImageFileAsync("image/jpeg", 720, 720);
+                    await using var previewStream = previewFile.OpenReadStream(1024 * 1024, context.Token);
+                    using var previewMs = new MemoryStream();
+                    await previewStream.CopyToAsync(previewMs, context.Token);
+                    previewDataUrl = $"data:image/jpeg;base64,{Convert.ToBase64String(previewMs.ToArray())}";
+                }
+                catch
+                {
+                    // Fallback to direct data URL only for compact images (< 1 MB)
+                    previewDataUrl = rawBytes.Length <= 1024 * 1024
+                        ? $"data:{detectedMime};base64,{Convert.ToBase64String(rawBytes)}"
+                        : string.Empty;
+                }
+
+                if (string.IsNullOrEmpty(previewDataUrl))
+                {
+                    mediaNotice = $"تعذر إنشاء معاينة للصورة «{safeName}». حاول بصورة أخرى.";
+                    continue;
+                }
+
+                stagedImages.Add(new StagedImageItem(
+                    Guid.NewGuid(),
+                    safeName,
+                    detectedMime,
+                    rawBytes.LongLength,
+                    rawBytes,
+                    previewDataUrl));
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning("Chat image staging failed. Category: {Category}", ex.GetType().Name);
+            mediaNotice = "تعذر قراءة إحدى الصور. تأكد أنها بصيغة PNG أو JPG وبحجم لا يتجاوز 10 ميغابايت.";
+        }
+        finally
+        {
+            isReadingImages = false;
+            imageInputKey++;
+            helpersBound = false;
+        }
+    }
+
+    private void RemoveStagedImage(Guid id)
+    {
+        var item = stagedImages.FirstOrDefault(x => x.Id == id);
+        if (item is not null)
+        {
+            stagedImages.Remove(item);
+            if (lightboxImage?.Id == id) lightboxImage = null;
+        }
+    }
+
+    private async Task ToggleVoiceRecordingAsync()
+    {
+        if (isRecording)
+        {
+            await StopVoiceRecordingAsync(true);
+            return;
+        }
+
+        if (busy || loading || blocked || savedCaseId.HasValue || disposed) return;
+
+        mediaNotice = string.Empty;
+        error = string.Empty;
+
+        if (stagedVoices.Count >= MaximumVoicesPerTurn)
+        {
+            mediaNotice = $"يمكنك إرفاق حتى {MaximumVoicesPerTurn} تسجيلات صوتية في الرسالة الواحدة.";
+            return;
+        }
+
+        if (mediaModule is null)
+        {
+            mediaNotice = "جارٍ تهيئة أداة التسجيل الصوتي، حاول مجددًا بعد لحظة.";
+            return;
+        }
+
+        try
+        {
+            var result = await mediaModule.InvokeAsync<VoiceStartResult>("startVoiceRecording", dotNetRef);
+            if (!result.Started)
+            {
+                mediaNotice = string.IsNullOrWhiteSpace(result.Error)
+                    ? "تعذر بدء التسجيل الصوتي."
+                    : result.Error;
+                return;
+            }
+
+            isRecording = true;
+            isTranscribingSpeech = result.Transcribing;
+            recordingSeconds = 0;
+            voiceAudioLevel = 15;
+            interimTranscript = string.Empty;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning("Voice recording start failed. Category: {Category}", ex.GetType().Name);
+            mediaNotice = "تعذر تشغيل الميكروفون في المتصفح الحالي.";
+        }
+    }
+
+    private async Task StopVoiceRecordingAsync(bool save)
+    {
+        if (!isRecording) return;
+
+        isRecording = false;
+        isTranscribingSpeech = false;
+        voiceAudioLevel = 0;
+        interimTranscript = string.Empty;
+
+        if (mediaModule is not null)
+        {
+            try
+            {
+                await mediaModule.InvokeVoidAsync("stopVoiceRecording", save);
+            }
+            catch { }
+        }
+    }
+
+    private async Task RemoveStagedVoiceAsync(string clipId)
+    {
+        var clip = stagedVoices.FirstOrDefault(x => x.ClipId == clipId);
+        if (clip is null) return;
+
+        stagedVoices.Remove(clip);
+        if (mediaModule is not null)
+        {
+            try { await mediaModule.InvokeVoidAsync("revokeClip", clipId); }
+            catch { }
+        }
+    }
+
+    [JSInvokable]
+    public Task OnVoiceRecordingTick(int elapsedSeconds)
+    {
+        if (disposed || !isRecording) return Task.CompletedTask;
+        recordingSeconds = elapsedSeconds;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnVoiceAudioLevel(int level)
+    {
+        if (disposed || !isRecording) return Task.CompletedTask;
+        voiceAudioLevel = Math.Clamp(level, 0, 100);
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnVoiceTranscript(string finalText, string interimText)
+    {
+        if (disposed || !isRecording) return Task.CompletedTask;
+
+        if (!string.IsNullOrWhiteSpace(finalText))
+        {
+            var combined = string.IsNullOrWhiteSpace(draft)
+                ? finalText.Trim()
+                : $"{draft.TrimEnd()} {finalText.Trim()}";
+
+            draft = combined.Length > 3000 ? combined[..3000] : combined;
+        }
+
+        interimTranscript = interimText ?? string.Empty;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnVoiceRecordingCompleted(string clipId, string objectUrl, int durationSeconds, string mimeType)
+    {
+        if (disposed || string.IsNullOrWhiteSpace(clipId) || string.IsNullOrWhiteSpace(objectUrl))
+            return Task.CompletedTask;
+
+        isRecording = false;
+        isTranscribingSpeech = false;
+        interimTranscript = string.Empty;
+
+        if (stagedVoices.Count < MaximumVoicesPerTurn)
+        {
+            stagedVoices.Add(new StagedVoiceClip(clipId, objectUrl, Math.Max(1, durationSeconds), mimeType));
+        }
+
+        return InvokeAsync(StateHasChanged);
+    }
+
+    private void OpenLightbox(StagedImageItem image) => lightboxImage = image;
+    private void CloseLightbox() => lightboxImage = null;
 
     private async Task RestoreConversationAsync(
         Guid id,
@@ -561,6 +1193,7 @@
 
         reviewing = false;
         consent = false;
+        shouldScrollToBottom = true;
 
         if (blocked)
         {
@@ -579,6 +1212,8 @@
             blocked ||
             pendingReply ||
             reviewing ||
+            isRecording ||
+            isReadingImages ||
             savedCaseId.HasValue ||
             disposed)
         {
@@ -587,10 +1222,31 @@
 
         var content = draft.Trim();
         error = string.Empty;
+        mediaNotice = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            if (stagedImages.Count > 0 && stagedVoices.Count > 0)
+            {
+                content = $"أرفقت {stagedImages.Count} صورة وتسجيلاً صوتياً يوضّح تفاصيل الواقعة.";
+            }
+            else if (stagedImages.Count == 1)
+            {
+                content = $"أرفقت صورة توثّق الواقعة ({stagedImages[0].FileName}).";
+            }
+            else if (stagedImages.Count > 1)
+            {
+                content = $"أرفقت {stagedImages.Count} صور توثّق الواقعة.";
+            }
+            else if (stagedVoices.Count > 0)
+            {
+                content = "أرفقت تسجيلاً صوتياً يوضّح تفاصيل الواقعة.";
+            }
+        }
 
         if (content.Length is < 2 or > 3000)
         {
-            error = "اكتب رسالة بين حرفين و3000 حرف.";
+            error = "اكتب رسالة بين حرفين و3000 حرف، أو أرفق صورة أو تسجيلاً صوتياً.";
             return;
         }
 
@@ -609,14 +1265,40 @@
         offerDeclined = false;
         consent = false;
 
+        var messageIndex = messages.Count;
         messages.Add(new IntakeChatMessage(
             IntakeChatRole.User,
             content));
+
+        if (stagedImages.Count > 0 || stagedVoices.Count > 0)
+        {
+            turnMedia[messageIndex] = new MessageMediaBundle(
+                stagedImages.ToList(),
+                stagedVoices.ToList());
+
+            foreach (var img in stagedImages)
+            {
+                if (sessionEvidenceImages.Count < MaximumSessionImages)
+                {
+                    sessionEvidenceImages.Add(img);
+                }
+            }
+
+            stagedImages.Clear();
+            stagedVoices.Clear();
+        }
 
         draft = string.Empty;
         pendingOperationId = Guid.NewGuid();
         pendingSaved = false;
         pendingReply = true;
+        shouldScrollToBottom = true;
+
+        if (mediaModule is not null)
+        {
+            try { await mediaModule.InvokeVoidAsync("resetTextareaHeight", "chat-message"); }
+            catch { }
+        }
 
         await RequestReply();
     }
@@ -741,7 +1423,11 @@
         finally
         {
             if (IsCurrent(version))
+            {
                 busy = false;
+                helpersBound = false;
+                shouldScrollToBottom = true;
+            }
         }
     }
 
@@ -759,6 +1445,7 @@
         assessment = null;
         assessmentId = null;
         error = string.Empty;
+        helpersBound = false;
     }
 
     private void ReviewReport()
@@ -802,6 +1489,7 @@
         reviewing = false;
         consent = false;
         error = string.Empty;
+        helpersBound = false;
     }
 
     private async Task SubmitReport()
@@ -820,6 +1508,7 @@
         var token = context.Token;
         busy = true;
         error = string.Empty;
+        evidenceUploadSummary = string.Empty;
 
         try
         {
@@ -851,6 +1540,8 @@
             pendingOperationId = Guid.Empty;
             assessment = null;
             assessmentId = null;
+
+            await UploadSessionImagesAsEvidenceAsync(result.CaseId);
         }
         catch (OperationCanceledException)
             when (token.IsCancellationRequested)
@@ -879,7 +1570,85 @@
         }
     }
 
-    public void Dispose()
+    private async Task UploadSessionImagesAsEvidenceAsync(Guid caseId)
+    {
+        var imagesToUpload = sessionEvidenceImages.Concat(stagedImages).ToList();
+        if (imagesToUpload.Count == 0) return;
+
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        var userIdClaim = authState.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        if (!Guid.TryParse(userIdClaim, out var reporterId) || reporterId == Guid.Empty)
+            return;
+
+        int uploaded = 0;
+        foreach (var img in imagesToUpload)
+        {
+            try
+            {
+                using var stream = new MemoryStream(img.RawBytes, writable: false);
+                var uploadRequest = new EvidenceUploadRequest
+                {
+                    CyberCaseId = caseId,
+                    OriginalFileName = img.FileName,
+                    ContentType = img.ContentType,
+                    FileSizeBytes = img.FileSizeBytes,
+                    Content = stream,
+                    IsRestricted = true
+                };
+                await EvidenceService.UploadAsync(uploadRequest, reporterId);
+                uploaded++;
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning("Auto-upload of chat image failed. Category: {Category}", ex.GetType().Name);
+            }
+        }
+
+        sessionEvidenceImages.Clear();
+        stagedImages.Clear();
+
+        if (uploaded == imagesToUpload.Count)
+        {
+            evidenceUploadSummary = $"تم حفظ {uploaded} صورة مرفقة تلقائيًا كأدلة مقيدة ضمن البلاغ (يمكنك إتاحتها للموظف من صفحة تفاصيل البلاغ).";
+        }
+        else if (uploaded > 0)
+        {
+            evidenceUploadSummary = $"تم حفظ {uploaded} من أصل {imagesToUpload.Count} صورة كأدلة مقيدة. يمكنك رفع بقية الصور من صفحة تفاصيل البلاغ.";
+        }
+        else
+        {
+            evidenceUploadSummary = "تم تسجيل البلاغ بنجاح، ويمكنك رفع الصور المرفقة مباشرة من صفحة تفاصيل البلاغ.";
+        }
+    }
+
+    private static string? DetectImageMime(byte[] bytes, string extension)
+    {
+        bool isPng = bytes.Length >= 8
+            && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47
+            && bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A;
+
+        bool isJpeg = bytes.Length >= 3
+            && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF;
+
+        if (extension == ".png" && isPng) return "image/png";
+        if ((extension == ".jpg" || extension == ".jpeg") && isJpeg) return "image/jpeg";
+        return null;
+    }
+
+    private static string FormatDuration(int totalSeconds)
+    {
+        var safe = Math.Max(0, totalSeconds);
+        return $"{safe / 60:D2}:{safe % 60:D2}";
+    }
+
+    private static string FormatFileSize(long bytes)
+    {
+        if (bytes >= 1024 * 1024)
+            return $"{bytes / (1024.0 * 1024.0):0.0} MB";
+        return $"{Math.Max(1, bytes / 1024)} KB";
+    }
+
+    public async ValueTask DisposeAsync()
     {
         if (disposed)
             return;
@@ -889,5 +1658,42 @@
         context.Cancel();
         context.Dispose();
         lifetime.Dispose();
+
+        if (mediaModule is not null)
+        {
+            try
+            {
+                await mediaModule.InvokeVoidAsync("disposeChatHelpers");
+                await mediaModule.DisposeAsync();
+            }
+            catch { }
+        }
+
+        dotNetRef?.Dispose();
+    }
+
+    private sealed record StagedImageItem(
+        Guid Id,
+        string FileName,
+        string ContentType,
+        long FileSizeBytes,
+        byte[] RawBytes,
+        string PreviewDataUrl);
+
+    private sealed record StagedVoiceClip(
+        string ClipId,
+        string ObjectUrl,
+        int DurationSeconds,
+        string MimeType);
+
+    private sealed record MessageMediaBundle(
+        List<StagedImageItem> Images,
+        List<StagedVoiceClip> Voices);
+
+    private sealed class VoiceStartResult
+    {
+        public bool Started { get; set; }
+        public bool Transcribing { get; set; }
+        public string Error { get; set; } = string.Empty;
     }
 }
