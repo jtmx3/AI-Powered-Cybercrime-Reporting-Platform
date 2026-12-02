@@ -10,83 +10,90 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0F1D32" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=wathiq5" />
+    <meta name="theme-color" content="#0A1E34" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=wathiq6" />
     <meta name="referrer" content="no-referrer" />
     <title>التحقق بخطوتين | وَثيق</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/wathiq-auth.css?v=wathiq5" />
+    <link rel="stylesheet" href="/wathiq-auth.css?v=wathiq6" />
 </head>
 <body>
     <header class="auth-topbar">
         <div class="auth-topbar-inner">
             <a href="/" class="auth-brand" aria-label="وَثيق — الصفحة الرئيسية">
-                <svg width="26" height="26" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-                    <path d="M32 4L9 13V30.5C9 45.8 18.8 57.5 32 61C45.2 57.5 55 45.8 55 30.5V13L32 4Z" fill="#0F1D32" />
-                    <path d="M22.5 33L29 39.5L42.5 25" stroke="#14B86E" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round" />
+                <svg width="28" height="28" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                    <path d="M32 4L9 13V30.5C9 45.8 18.8 57.5 32 61C45.2 57.5 55 45.8 55 30.5V13L32 4Z" fill="#0A1E34" />
+                    <path d="M32 8.5L13 16V30.5C13 43.2 21.1 53.2 32 56.3C42.9 53.2 51 43.2 51 30.5V16L32 8.5Z" stroke="#2DD4BF" stroke-opacity="0.35" stroke-width="1.8" />
+                    <path d="M22.5 33L29 39.5L42.5 25" stroke="#2DD4BF" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round" />
                 </svg>
                 <span>وَثيق</span>
             </a>
-            <a href="/" class="auth-back">الرئيسية</a>
+            <a href="/" class="auth-back">العودة للرئيسية</a>
         </div>
     </header>
 
     <main class="auth-main">
         <section class="auth-card" aria-labelledby="verify-title">
-            <span class="auth-eyebrow">التحقق الثنائي</span>
-            <h1 id="verify-title">أدخل رمز التحقق</h1>
-            <div asp-validation-summary="All" role="alert"></div>
+            <div class="auth-card-head">
+                <span class="auth-eyebrow">التحقق الثنائي</span>
+                <h1 id="verify-title">أدخل رمز التحقق</h1>
+                <p class="auth-desc">أدخل الرمز المكون من 6 أرقام من تطبيق المصادقة لإكمال الدخول.</p>
+            </div>
 
-            @if (Model.ChallengeAvailable)
-            {
-                <p class="auth-desc">أدخل الرمز المكون من 6 أرقام من تطبيق المصادقة.</p>
-                <form method="post" asp-page="/Account/LoginTwoFactor" asp-antiforgery="true">
-                    <input type="hidden" name="returnUrl" value="@Model.ReturnUrl" />
-                    <input type="hidden" name="Input.UseRecoveryCode" value="false" />
-                    <div class="auth-field">
-                        <label for="authenticator-code" class="auth-label">رمز تطبيق المصادقة</label>
-                        <input id="authenticator-code" name="Input.Code" type="text" dir="ltr" class="auth-input auth-input--code"
-                               inputmode="numeric" autocomplete="one-time-code" minlength="6" maxlength="12"
-                               pattern="[0-9 -]{6,12}" required autofocus />
-                    </div>
-                    <button type="submit" class="auth-btn auth-btn--emerald">دخول</button>
-                </form>
+            <div class="auth-card-body">
+                <div asp-validation-summary="All" role="alert"></div>
 
-                @if (Model.CanUseRecoveryCodes)
+                @if (Model.ChallengeAvailable)
                 {
-                    <details class="auth-details" open="@Model.Input.UseRecoveryCode">
-                        <summary>استخدام رمز استرداد</summary>
-                        <form method="post" asp-page="/Account/LoginTwoFactor" asp-antiforgery="true">
-                            <input type="hidden" name="returnUrl" value="@Model.ReturnUrl" />
-                            <input type="hidden" name="Input.UseRecoveryCode" value="true" />
-                            <div class="auth-field">
-                                <label for="recovery-code" class="auth-label">رمز الاسترداد</label>
-                                <input id="recovery-code" name="Input.RecoveryCode" type="password" dir="ltr" class="auth-input"
-                                       maxlength="128" autocomplete="off" spellcheck="false" required />
-                            </div>
-                            <button type="submit" class="auth-btn auth-btn--secondary">دخول برمز الاسترداد</button>
-                        </form>
-                    </details>
-                }
-            }
-            else
-            {
-                <p class="auth-desc">انتهت جلسة التحقق أو الحساب مقفل مؤقتًا. أعد تسجيل الدخول.</p>
-            }
+                    <form method="post" asp-page="/Account/LoginTwoFactor" asp-antiforgery="true">
+                        <input type="hidden" name="returnUrl" value="@Model.ReturnUrl" />
+                        <input type="hidden" name="Input.UseRecoveryCode" value="false" />
+                        <div class="auth-field">
+                            <label for="authenticator-code" class="auth-label">رمز تطبيق المصادقة</label>
+                            <input id="authenticator-code" name="Input.Code" type="text" dir="ltr" class="auth-input auth-input--code"
+                                   inputmode="numeric" autocomplete="one-time-code" minlength="6" maxlength="12"
+                                   pattern="[0-9 -]{6,12}" required autofocus />
+                            <p class="auth-help">استخدم الرمز الحالي الظاهر في تطبيق المصادقة.</p>
+                        </div>
+                        <button type="submit" class="auth-btn auth-btn--teal">تأكيد الدخول</button>
+                    </form>
 
-            <form method="post" asp-page="/Account/LoginTwoFactor" asp-page-handler="Cancel"
-                  asp-antiforgery="true" style="margin-top: 0.75rem;">
-                <input type="hidden" name="returnUrl" value="@Model.ReturnUrl" />
-                <button type="submit" class="auth-btn auth-btn--ghost">العودة إلى تسجيل الدخول</button>
-            </form>
+                    @if (Model.CanUseRecoveryCodes)
+                    {
+                        <details class="auth-details" open="@Model.Input.UseRecoveryCode">
+                            <summary>استخدام رمز استرداد بدلًا من التطبيق</summary>
+                            <form method="post" asp-page="/Account/LoginTwoFactor" asp-antiforgery="true">
+                                <input type="hidden" name="returnUrl" value="@Model.ReturnUrl" />
+                                <input type="hidden" name="Input.UseRecoveryCode" value="true" />
+                                <div class="auth-field">
+                                    <label for="recovery-code" class="auth-label">رمز الاسترداد</label>
+                                    <input id="recovery-code" name="Input.RecoveryCode" type="password" dir="ltr" class="auth-input"
+                                           maxlength="128" autocomplete="off" spellcheck="false" required />
+                                </div>
+                                <button type="submit" class="auth-btn auth-btn--secondary">دخول برمز الاسترداد</button>
+                            </form>
+                        </details>
+                    }
+                }
+                else
+                {
+                    <p class="auth-desc">انتهت جلسة التحقق أو الحساب مقفل مؤقتًا. أعد تسجيل الدخول.</p>
+                }
+
+                <form method="post" asp-page="/Account/LoginTwoFactor" asp-page-handler="Cancel"
+                      asp-antiforgery="true" style="margin-top: 0.8rem;">
+                    <input type="hidden" name="returnUrl" value="@Model.ReturnUrl" />
+                    <button type="submit" class="auth-btn auth-btn--ghost">العودة إلى تسجيل الدخول</button>
+                </form>
+            </div>
         </section>
     </main>
 
     <footer class="auth-footer">
         <div class="auth-footer-inner">
-            <span>منصة وثيق للإبلاغ عن الجرائم الإلكترونية</span>
+            <span>منصة وَثيق للإبلاغ عن الجرائم الإلكترونية</span>
             <span dir="ltr">© @DateTime.UtcNow.Year</span>
         </div>
     </footer>

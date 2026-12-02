@@ -13,9 +13,10 @@
 <div class="wathiq-nav-wrap">
     <div class="wathiq-nav-start">
         <a href="" class="wathiq-brand" aria-label="وَثيق — الصفحة الرئيسية">
-            <svg class="wathiq-brand-icon" width="26" height="26" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-                <path d="M32 4L9 13V30.5C9 45.8 18.8 57.5 32 61C45.2 57.5 55 45.8 55 30.5V13L32 4Z" fill="#0F1D32" />
-                <path d="M22.5 33L29 39.5L42.5 25" stroke="#14B86E" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round" />
+            <svg class="wathiq-brand-icon" width="28" height="28" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                <path d="M32 4L9 13V30.5C9 45.8 18.8 57.5 32 61C45.2 57.5 55 45.8 55 30.5V13L32 4Z" fill="#0A1E34" />
+                <path d="M32 8.5L13 16V30.5C13 43.2 21.1 53.2 32 56.3C42.9 53.2 51 43.2 51 30.5V16L32 8.5Z" stroke="#2DD4BF" stroke-opacity="0.35" stroke-width="1.8" />
+                <path d="M22.5 33L29 39.5L42.5 25" stroke="#2DD4BF" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
             <span class="wathiq-brand-name">وَثيق</span>
         </a>
@@ -40,7 +41,7 @@
             <AuthorizeView Roles="ADMIN" Context="adminRoleState">
                 <Authorized>
                     <NavLink class="wathiq-nav-link" href="/admin/employees" Match="NavLinkMatch.Prefix">الموظفون</NavLink>
-                    <NavLink class="wathiq-nav-link" href="/admin/workload" Match="NavLinkMatch.Prefix">التوزيع</NavLink>
+                    <NavLink class="wathiq-nav-link" href="/admin/workload" Match="NavLinkMatch.Prefix">توزيع القضايا</NavLink>
                     <NavLink class="wathiq-nav-link" href="/admin/staff-requests" Match="NavLinkMatch.Prefix">الطلبات</NavLink>
                     <NavLink class="wathiq-nav-link" href="/admin/case-reopening" Match="NavLinkMatch.Prefix">إعادة الفتح</NavLink>
                     <NavLink class="wathiq-nav-link" href="/admin/audit-logs" Match="NavLinkMatch.Prefix">التدقيق</NavLink>
@@ -61,16 +62,20 @@
                 </NavLink>
 
                 <span class="wathiq-user-chip" title="@(authState.User.Identity?.Name ?? string.Empty)">
-                    <span class="wathiq-user-role">@GetRoleTitle(authState.User)</span>
+                    <i class="bi bi-person-check" aria-hidden="true"></i>
+                    <span>@GetRoleTitle(authState.User)</span>
                 </span>
 
                 <form action="/logout" method="post" class="wathiq-logout-form">
                     <AntiforgeryToken />
-                    <button type="submit" class="wathiq-logout-btn">خروج</button>
+                    <button type="submit" class="wathiq-logout-btn">
+                        <i class="bi bi-box-arrow-right" aria-hidden="true"></i>
+                        <span>خروج</span>
+                    </button>
                 </form>
             </Authorized>
             <NotAuthorized>
-                <a href="/register" class="wathiq-guest-link">حساب جديد</a>
+                <a href="/register" class="wathiq-guest-link">إنشاء حساب</a>
                 <a href="/login" data-enhance-nav="false" class="wathiq-login-btn">تسجيل الدخول</a>
             </NotAuthorized>
         </AuthorizeView>
@@ -126,7 +131,7 @@
 
     private static string GetRoleTitle(ClaimsPrincipal user)
     {
-        if (user.IsInRole("ADMIN")) return "المدير";
+        if (user.IsInRole("ADMIN")) return "إدارة النظام";
         if (user.IsInRole("OFFICER")) return "محقق";
         if (user.IsInRole("USER")) return "مستخدم";
         return "حساب";

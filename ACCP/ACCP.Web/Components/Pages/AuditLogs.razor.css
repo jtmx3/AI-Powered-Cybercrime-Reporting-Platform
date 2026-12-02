@@ -1,113 +1,122 @@
-/* WATHIQ */
-/* صفحة سجل التدقيق */
+/* WATHIQ — Admin Security Audit Logs */
 .container-fluid {
-    max-width: 1500px;
+    max-width: 100%;
     margin: 0 auto !important;
-    padding: 32px 12px 48px !important;
-    color: #182C4A;
+    padding: 0 !important;
+    color: #0F2A47;
 }
 
-/* رأس الصفحة */
+/* Header */
 .container-fluid > .d-flex:first-child {
-    gap: 20px !important;
-    margin-bottom: 26px !important;
+    gap: 1rem !important;
+    margin-bottom: 1.5rem !important;
+    padding-bottom: 1.05rem;
+    border-bottom: 1px solid #E2E8F0;
 }
 
 .container-fluid h1 {
-    margin: 0 0 12px !important;
-    font-size: clamp(1.6rem, 3vw, 2rem);
+    margin: 0 0 0.3rem !important;
+    color: #0A1E34;
+    font-size: clamp(1.35rem, 2.3vw, 1.65rem);
     font-weight: 750;
-    line-height: 1.5;
+    line-height: 1.4;
 }
 
 .container-fluid > .d-flex:first-child p {
-    color: #0F1D32 !important;
-    font-size: .87rem;
-    line-height: 1.9;
+    color: #475569 !important;
+    font-size: 0.87rem;
+    line-height: 1.8;
 }
 
-/* البطاقات */
+/* Cards */
 .container-fluid .card {
     min-width: 0;
     border: 1px solid #E2E8F0 !important;
-    border-radius: 14px;
-    background: #FFFFFF;
-    box-shadow: none !important;
+    border-radius: 12px !important;
+    background: #FFFFFF !important;
+    box-shadow: 0 2px 10px rgba(10, 30, 52, 0.04) !important;
 }
 
 .container-fluid .card-body {
     min-width: 0;
-    padding: 24px;
+    padding: 1.25rem 1.35rem;
 }
 
-/* نموذج البحث */
+/* Filter Form */
 .container-fluid .form-label {
     display: block;
-    margin-bottom: 9px;
-    color: #182C4A;
-    font-size: .81rem;
-    font-weight: 650;
+    margin-bottom: 0.4rem;
+    color: #0F2A47;
+    font-size: 0.81rem;
+    font-weight: 600;
 }
 
 .container-fluid .form-control,
 .container-fluid .form-select {
-    min-height: 45px;
-    padding: 11px 12px;
-    border: 1px solid #E2E8F0;
+    min-height: 43px;
+    padding: 0.54rem 0.78rem;
+    border: 1px solid #CBD5E1;
     border-radius: 9px;
     background-color: #FFFFFF;
-    color: #182C4A;
+    color: #0F2A47;
     font: inherit;
-    font-size: .84rem;
+    font-size: 0.85rem;
+    transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .container-fluid .form-control::placeholder {
-    color: #182C4A;
-    font-size: .78rem;
+    color: #64748B;
+    font-size: 0.8rem;
 }
 
 .container-fluid .form-control:focus,
 .container-fluid .form-select:focus {
-    border-color: #182C4A;
+    border-color: #0D9488;
     outline: 0;
-    box-shadow: 0 0 0 3px #E2E8F0;
+    box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.14);
 }
 
-/* إحصائيات نتائج البحث */
+/* KPI Summary Cards */
 .container-fluid > .row {
-    margin-bottom: 24px !important;
+    margin-bottom: 1.35rem !important;
+}
+
+.container-fluid > .row .card {
+    border-top: 3px solid #0F2A47 !important;
+}
+
+.container-fluid > .row > div:nth-child(2) .card {
+    border-top-color: #0F766E !important;
+}
+
+.container-fluid > .row > div:nth-child(3) .card {
+    border-top-color: #B91C1C !important;
 }
 
 .container-fluid > .row .card-body {
-    padding: 23px;
+    padding: 1.15rem 1.25rem;
 }
 
 .container-fluid > .row .small {
-    color: #0F1D32 !important;
-    font-size: .82rem;
-    line-height: 1.8;
+    color: #475569 !important;
+    font-size: 0.82rem;
+    font-weight: 600;
+    line-height: 1.6;
 }
 
 .container-fluid > .row .fs-3 {
-    margin-top: 13px;
-    color: #182C4A;
-    font-size: 1.95rem !important;
+    margin-top: 0.5rem;
+    color: #0A1E34;
+    font-size: 1.75rem !important;
+    font-variant-numeric: tabular-nums;
     line-height: 1.2;
 }
 
-.container-fluid .text-success {
-    color: #182C4A !important;
-}
+.container-fluid .text-success { color: #0F766E !important; }
+.container-fluid .text-danger  { color: #B91C1C !important; }
+.container-fluid .text-muted   { color: #475569 !important; }
 
-.container-fluid .text-danger {
-    color: #182C4A !important;
-}
-
-.container-fluid .text-muted {
-    color: #0F1D32 !important;
-}
-
-/* جدول التدقيق */
+/* Audit Table Card */
 .container-fluid > .card:last-child {
     overflow: hidden;
 }
@@ -117,32 +126,32 @@
 }
 
 .container-fluid .table-responsive {
-    border-radius: 13px;
+    border-radius: 12px;
     scrollbar-width: thin;
-    scrollbar-color: #E2E8F0 #F8FAFC;
+    scrollbar-color: #CBD5E1 #F5F8FB;
 }
 
 .container-fluid .table {
-    min-width: 1120px;
+    min-width: 1080px;
     margin-bottom: 0;
     border-color: #E2E8F0;
-    color: #182C4A;
-    font-size: .81rem;
+    color: #0F2A47;
+    font-size: 0.82rem;
 }
 
 .container-fluid .table th {
-    padding: 17px 16px;
-    background-color: #F1F5F9;
-    color: #182C4A;
-    font-size: .77rem;
+    padding: 0.88rem 0.9rem;
+    background-color: #F5F8FB !important;
+    color: #475569 !important;
+    font-size: 0.77rem;
     font-weight: 700;
     white-space: nowrap;
 }
 
 .container-fluid .table td {
-    padding: 18px 16px;
+    padding: 0.95rem 0.9rem;
     vertical-align: top;
-    line-height: 1.9;
+    line-height: 1.75;
     overflow-wrap: anywhere;
 }
 
@@ -151,203 +160,182 @@
 }
 
 .container-fluid .table-hover tbody tr:hover > td {
-    --bs-table-accent-bg: #F8FAFC;
-    --bs-table-hover-bg: #F8FAFC;
-    --bs-table-hover-color: #182C4A;
+    --bs-table-accent-bg: #F8FCFB;
+    --bs-table-hover-bg: #F8FCFB;
+    --bs-table-hover-color: #0F2A47;
 }
 
 .container-fluid .table td:first-child {
-    min-width: 165px;
-    color: #0F1D32;
+    min-width: 160px;
+    color: #475569;
     direction: ltr;
     text-align: right;
     unicode-bidi: isolate;
-    font-size: .76rem;
+    font-size: 0.77rem;
+    font-variant-numeric: tabular-nums;
 }
 
-.container-fluid .table td:nth-child(3) {
-    min-width: 140px;
-}
-
-.container-fluid .table td:nth-child(4) {
-    min-width: 180px;
-    max-width: 260px;
-}
-
-.container-fluid .table td:nth-child(4) > div {
-    overflow-wrap: anywhere;
-    unicode-bidi: plaintext;
-}
-
-.container-fluid .table td:nth-child(4) > small {
-    display: block;
-    margin-top: 6px;
-    font-size: .72rem;
-}
-
-.container-fluid .table td:nth-child(5) {
-    min-width: 135px;
-}
-
-.container-fluid .table td:nth-child(6) {
-    max-width: 420px;
-}
-
-.container-fluid .table td:nth-child(7) {
-    min-width: 120px;
-}
+.container-fluid .table td:nth-child(3) { min-width: 140px; }
+.container-fluid .table td:nth-child(4) { min-width: 180px; max-width: 260px; }
+.container-fluid .table td:nth-child(4) > div { overflow-wrap: anywhere; unicode-bidi: plaintext; }
+.container-fluid .table td:nth-child(4) > small { display: block; margin-top: 0.25rem; font-size: 0.73rem; }
+.container-fluid .table td:nth-child(5) { min-width: 135px; }
+.container-fluid .table td:nth-child(6) { max-width: 420px; }
+.container-fluid .table td:nth-child(7) { min-width: 120px; }
 
 .container-fluid .fw-semibold {
-    color: #182C4A;
-    font-weight: 650 !important;
+    color: #0A1E34;
+    font-weight: 700 !important;
 }
 
 .container-fluid .table .small {
-    font-size: .73rem;
-    line-height: 1.9;
+    font-size: 0.74rem;
+    line-height: 1.75;
 }
 
-/* المعرّفات */
+/* Short IDs */
 .container-fluid code {
     display: inline-block;
     max-width: 100%;
-    margin-top: 5px;
-    padding: 3px 8px;
+    margin-top: 0.25rem;
+    padding: 0.16rem 0.48rem;
     border: 1px solid #E2E8F0;
     border-radius: 6px;
-    background-color: #F1F5F9;
-    color: #182C4A;
+    background-color: #F5F8FB;
+    color: #0F2A47;
     direction: ltr;
     unicode-bidi: isolate;
-    font-size: .73rem;
+    font-size: 0.73rem;
     overflow-wrap: anywhere;
 }
 
-/* نتيجة العملية */
+/* Outcome Badges */
 .container-fluid .badge {
-    padding: 6px 11px;
-    border-radius: 7px;
-    font-size: .72rem;
+    padding: 0.26rem 0.68rem;
+    border-radius: 999px;
+    font-size: 0.73rem;
     font-weight: 700;
-    line-height: 1.6;
+    line-height: 1.4;
 }
 
 .container-fluid .badge.bg-success {
-    color: #182C4A !important;
-    background-color: #F1F5F9 !important;
+    color: #0F766E !important;
+    background-color: #F0FDFA !important;
+    border: 1px solid #99DCD4;
 }
 
 .container-fluid .badge.bg-danger {
-    color: #182C4A !important;
-    background-color: #F1F5F9 !important;
+    color: #B91C1C !important;
+    background-color: #FEF2F2 !important;
+    border: 1px solid #FECACA;
 }
 
-/* الأزرار */
+/* Buttons */
 .container-fluid .btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 7px;
-    min-height: 43px;
-    padding: 10px 15px;
+    gap: 0.4rem;
+    min-height: 41px;
+    padding: 0.5rem 0.95rem;
     border-radius: 9px;
-    font-size: .81rem;
-    font-weight: 650;
-    line-height: 1.6;
+    font-size: 0.83rem;
+    font-weight: 700;
+    line-height: 1.5;
     text-decoration: none;
+    transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
 
 .container-fluid .btn-primary {
     color: #FFFFFF;
-    background-color: #182C4A;
-    border-color: #182C4A;
+    background-color: #0F2A47;
+    border-color: #0F2A47;
 }
 
 .container-fluid .btn-primary:hover:not(:disabled) {
     color: #FFFFFF;
-    background-color: #182C4A;
-    border-color: #182C4A;
+    background-color: #17385C;
+    border-color: #17385C;
 }
 
 .container-fluid .btn-outline-primary {
-    color: #182C4A;
+    color: #0F766E;
     background-color: #FFFFFF;
-    border-color: #E2E8F0;
+    border-color: #99DCD4;
 }
 
-.container-fluid .btn-outline-primary:hover {
-    color: #182C4A;
-    background-color: #F1F5F9;
-    border-color: #182C4A;
+.container-fluid .btn-outline-primary:hover:not(:disabled) {
+    color: #0A1E34;
+    background-color: #F0FDFA;
+    border-color: #0F766E;
 }
 
 .container-fluid .btn-outline-secondary {
-    color: #182C4A;
+    color: #0F2A47;
     background-color: #FFFFFF;
-    border-color: #E2E8F0;
+    border-color: #CBD5E1;
 }
 
 .container-fluid .btn-outline-secondary:hover:not(:disabled) {
-    color: #182C4A;
-    background-color: #F1F5F9;
-    border-color: #E2E8F0;
+    color: #0A1E34;
+    background-color: #F5F8FB;
+    border-color: #0F2A47;
 }
 
 .container-fluid .btn-sm {
-    min-height: 36px;
-    padding: 7px 11px;
-    font-size: .73rem;
+    min-height: 34px;
+    padding: 0.34rem 0.7rem;
+    font-size: 0.74rem;
     white-space: nowrap;
 }
 
 .container-fluid .btn:disabled {
-    opacity: .5;
+    opacity: 0.52;
     cursor: not-allowed;
 }
 
 .container-fluid .btn:focus-visible {
-    outline: 3px solid #14B86E;
-    outline-offset: 3px;
+    outline: 2.5px solid #0D9488;
+    outline-offset: 2px;
     box-shadow: none;
 }
 
-/* التنبيهات */
+/* Alerts */
 .container-fluid .alert {
-    padding: 16px 19px;
+    padding: 0.85rem 1.05rem;
     border: 1px solid;
     border-radius: 10px;
-    font-size: .84rem;
-    line-height: 1.95;
+    font-size: 0.85rem;
+    line-height: 1.8;
 }
 
 .container-fluid .alert-danger {
-    color: #182C4A;
-    background-color: #F8FAFC;
-    border-color: #F1F5F9;
+    color: #B91C1C;
+    background-color: #FEF2F2;
+    border-color: #FECACA;
+    border-inline-start: 4px solid #B91C1C;
 }
 
 .container-fluid .alert-info {
-    color: #182C4A;
-    background-color: #F1F5F9;
-    border-color: #E2E8F0;
+    color: #0F2A47;
+    background-color: #F0FDFA;
+    border-color: #CCFBF1;
+    border-inline-start: 4px solid #0F2A47;
 }
 
 .container-fluid .alert-secondary {
-    color: #182C4A;
-    background-color: #F1F5F9;
+    color: #475569;
+    background-color: #FFFFFF;
     border-color: #E2E8F0;
+    border-inline-start: 4px solid #475569;
 }
 
-/* الجوال */
+/* Mobile */
 @media (max-width: 640px) {
-    .container-fluid {
-        padding: 20px 0 32px !important;
-    }
-
     .container-fluid > .d-flex:first-child {
         align-items: flex-start !important;
         flex-direction: column;
-        gap: 16px !important;
+        gap: 0.85rem !important;
     }
 
     .container-fluid > .d-flex:first-child > button {
@@ -355,32 +343,28 @@
     }
 
     .container-fluid .card-body {
-        padding: 18px;
+        padding: 1.05rem;
     }
 
     .container-fluid > .row .card-body {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 15px;
-        padding: 18px;
+        gap: 0.85rem;
+        padding: 1rem 1.1rem;
     }
 
     .container-fluid > .row .fs-3 {
         margin-top: 0;
-        font-size: 1.65rem !important;
+        font-size: 1.55rem !important;
     }
 
     .container-fluid .table th,
     .container-fluid .table td {
-        padding: 14px 12px;
+        padding: 0.75rem 0.7rem;
     }
 
     .container-fluid .btn {
-        min-height: 44px;
-    }
-
-    .container-fluid .table .btn-sm {
-        min-height: 38px;
+        min-height: 43px;
     }
 }

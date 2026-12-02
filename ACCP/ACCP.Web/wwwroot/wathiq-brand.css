@@ -1,3 +1,3 @@
-.brand { display: inline-flex; align-items: center; gap: .5rem; }
-.brand::before { content: ""; display: block; width: 26px; height: 26px; flex: 0 0 auto; background: url("/wathiq-emblem.svg") center / contain no-repeat; }
-.brand:hover { color: var(--w-navy-900, #0F1D32); }
+.brand { display: inline-flex; align-items: center; gap: .55rem; }
+.brand::before { content: ""; display: block; width: 28px; height: 28px; flex: 0 0 auto; background: url("/wathiq-emblem.svg") center / contain no-repeat; }
+.brand:hover { color: var(--w-navy-deep, #0A1E34); }

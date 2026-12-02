@@ -3,8 +3,8 @@
     min-height: 100dvh;
     display: flex;
     flex-direction: column;
-    background-color: var(--w-canvas, #F6F8FA);
-    color: var(--w-text, #0F1D32);
+    background-color: var(--w-bg, #F5F8FB);
+    color: var(--w-text, #0F2A47);
 }
 
 .wathiq-topbar {
@@ -13,14 +13,15 @@
     z-index: 100;
     background-color: #FFFFFF;
     border-bottom: 1px solid var(--w-border, #E2E8F0);
+    box-shadow: 0 1px 6px rgba(10, 30, 52, 0.04);
 }
 
 .wathiq-main {
     flex: 1;
     width: 100%;
-    max-width: 1060px;
+    max-width: 1120px;
     margin: 0 auto;
-    padding: 2rem 1.25rem 3rem;
+    padding: 2rem 1.25rem 3.25rem;
 }
 
 .wathiq-footer {
@@ -29,24 +30,24 @@
 }
 
 .wathiq-footer-inner {
-    max-width: 1060px;
+    max-width: 1120px;
     margin: 0 auto;
-    padding: 0.95rem 1.25rem;
+    padding: 1rem 1.25rem;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
-    font-size: 0.78rem;
-    color: var(--w-text-muted, #64748B);
+    font-size: 0.8rem;
+    color: var(--w-text-muted, #475569);
 }
 
 @media (max-width: 768px) {
     .wathiq-main {
-        padding: 1.25rem 0.95rem 2.25rem;
+        padding: 1.35rem 0.95rem 2.5rem;
     }
 
     .wathiq-footer-inner {
-        padding: 0.85rem 0.95rem;
+        padding: 0.9rem 0.95rem;
     }
 }

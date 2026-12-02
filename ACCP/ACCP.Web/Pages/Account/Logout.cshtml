@@ -18,21 +18,22 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0F1D32" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=wathiq5" />
+    <meta name="theme-color" content="#0A1E34" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=wathiq6" />
     <title>تسجيل الخروج | وَثيق</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/wathiq-auth.css?v=wathiq5" />
+    <link rel="stylesheet" href="/wathiq-auth.css?v=wathiq6" />
 </head>
 <body>
     <header class="auth-topbar">
         <div class="auth-topbar-inner">
             <a href="/" class="auth-brand" aria-label="وَثيق — الصفحة الرئيسية">
-                <svg width="26" height="26" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-                    <path d="M32 4L9 13V30.5C9 45.8 18.8 57.5 32 61C45.2 57.5 55 45.8 55 30.5V13L32 4Z" fill="#0F1D32" />
-                    <path d="M22.5 33L29 39.5L42.5 25" stroke="#14B86E" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round" />
+                <svg width="28" height="28" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                    <path d="M32 4L9 13V30.5C9 45.8 18.8 57.5 32 61C45.2 57.5 55 45.8 55 30.5V13L32 4Z" fill="#0A1E34" />
+                    <path d="M32 8.5L13 16V30.5C13 43.2 21.1 53.2 32 56.3C42.9 53.2 51 43.2 51 30.5V16L32 8.5Z" stroke="#2DD4BF" stroke-opacity="0.35" stroke-width="1.8" />
+                    <path d="M22.5 33L29 39.5L42.5 25" stroke="#2DD4BF" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round" />
                 </svg>
                 <span>وَثيق</span>
             </a>
@@ -41,29 +42,33 @@
     </header>
 
     <main class="auth-main">
-        <section class="auth-card auth-card--center" aria-labelledby="logout-title">
-            <div class="auth-icon-circle auth-icon-circle--navy" aria-hidden="true">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M9 5H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4" />
-                    <path d="M13 8l4 4-4 4M17 12H8" />
-                </svg>
+        <section class="auth-card" aria-labelledby="logout-title">
+            <div class="auth-card-head auth-card-head--center">
+                <div class="auth-icon-box" aria-hidden="true">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M9 5H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4" />
+                        <path d="M13 8l4 4-4 4M17 12H8" />
+                    </svg>
+                </div>
+                <h1 id="logout-title">تسجيل الخروج</h1>
+                <p class="auth-desc">هل تريد إنهاء جلستك الحالية في وَثيق؟</p>
             </div>
 
-            <h1 id="logout-title">تسجيل الخروج</h1>
-            <p class="auth-desc">سيتم إنهاء جلستك الحالية مع حفظ جميع بياناتك.</p>
-
-            <div class="auth-actions">
-                <form method="post" asp-page="/Account/Logout" asp-antiforgery="true">
-                    <button type="submit" class="auth-btn auth-btn--danger">تأكيد تسجيل الخروج</button>
-                </form>
-                <a href="@returnUrl" class="auth-btn auth-btn--secondary">إلغاء</a>
+            <div class="auth-card-body auth-card-body--center">
+                <p class="auth-desc">تبقى جميع بياناتك وبلاغاتك محفوظة، وستحتاج لتسجيل الدخول مجددًا للمتابعة.</p>
+                <div class="auth-actions">
+                    <form method="post" asp-page="/Account/Logout" asp-antiforgery="true">
+                        <button type="submit" class="auth-btn auth-btn--danger">تأكيد تسجيل الخروج</button>
+                    </form>
+                    <a href="@returnUrl" class="auth-btn auth-btn--secondary">إلغاء والعودة</a>
+                </div>
             </div>
         </section>
     </main>
 
     <footer class="auth-footer">
         <div class="auth-footer-inner">
-            <span>منصة وثيق للإبلاغ عن الجرائم الإلكترونية</span>
+            <span>منصة وَثيق للإبلاغ عن الجرائم الإلكترونية</span>
             <span dir="ltr">© @DateTime.UtcNow.Year</span>
         </div>
     </footer>

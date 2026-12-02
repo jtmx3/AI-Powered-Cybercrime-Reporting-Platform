@@ -11,153 +11,162 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0F1D32" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=wathiq5" />
+    <meta name="theme-color" content="#0A1E34" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=wathiq6" />
     <meta name="referrer" content="no-referrer" />
     <title>حماية الحساب | وَثيق</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/wathiq-auth.css?v=wathiq5" />
+    <link rel="stylesheet" href="/wathiq-auth.css?v=wathiq6" />
 </head>
 <body>
     <header class="auth-topbar">
         <div class="auth-topbar-inner">
             <a href="/" class="auth-brand" aria-label="وَثيق — الصفحة الرئيسية">
-                <svg width="26" height="26" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-                    <path d="M32 4L9 13V30.5C9 45.8 18.8 57.5 32 61C45.2 57.5 55 45.8 55 30.5V13L32 4Z" fill="#0F1D32" />
-                    <path d="M22.5 33L29 39.5L42.5 25" stroke="#14B86E" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round" />
+                <svg width="28" height="28" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                    <path d="M32 4L9 13V30.5C9 45.8 18.8 57.5 32 61C45.2 57.5 55 45.8 55 30.5V13L32 4Z" fill="#0A1E34" />
+                    <path d="M32 8.5L13 16V30.5C13 43.2 21.1 53.2 32 56.3C42.9 53.2 51 43.2 51 30.5V16L32 8.5Z" stroke="#2DD4BF" stroke-opacity="0.35" stroke-width="1.8" />
+                    <path d="M22.5 33L29 39.5L42.5 25" stroke="#2DD4BF" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round" />
                 </svg>
                 <span>وَثيق</span>
             </a>
             <a href="@(Model.EnrollmentCompleted ? "/login" : "/")" class="auth-back">
-                @(Model.EnrollmentCompleted ? "تسجيل الدخول" : "الرئيسية")
+                @(Model.EnrollmentCompleted ? "تسجيل الدخول" : "العودة للرئيسية")
             </a>
         </div>
     </header>
 
     <main class="auth-main">
         <section class="auth-card auth-card--wide" aria-labelledby="section-title">
-            <div class="auth-account-bar">
-                <span class="auth-account-email" dir="ltr">@Model.AccountEmail</span>
-                @if (Model.TwoFactorEnabled)
-                {
-                    <span class="auth-pill">الحماية مفعّلة</span>
-                }
+            <div class="auth-card-head">
+                <span class="auth-eyebrow">إعدادات أمان الحساب</span>
+                <h1 id="section-title">المصادقة الثنائية</h1>
+                <p class="auth-desc">اربط حسابك بتطبيق مصادقة لتأكيد تسجيل الدخول برمز متجدد.</p>
             </div>
 
-            <ol class="auth-steps-inline" aria-label="خطوات التفعيل">
-                <li class="@(currentStep >= 1 ? "active" : "")">1. تأكيد الحساب</li>
-                <li class="@(currentStep >= 2 ? "active" : "")">2. ربط التطبيق</li>
-                <li class="@(currentStep >= 3 ? "active" : "")">3. التفعيل</li>
-            </ol>
-
-            <div asp-validation-summary="All" class="auth-alert" role="alert"></div>
-
-            @if (Model.EnrollmentCompleted)
-            {
-                <div class="auth-icon-circle" aria-hidden="true">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6" /></svg>
-                </div>
-                <h1 id="section-title">تم تفعيل المصادقة الثنائية</h1>
-
-                @if (Model.RecoveryCodes.Count > 0)
-                {
-                    <p class="auth-desc">احفظ رموز الاسترداد في مكان آمن. تظهر مرة واحدة فقط.</p>
-                    <ul class="auth-recovery-codes" id="recovery-codes" dir="ltr" aria-label="رموز الاسترداد">
-                        @foreach (var code in Model.RecoveryCodes)
-                        {
-                            <li><code>@code</code></li>
-                        }
-                    </ul>
-
-                    <div class="auth-actions">
-                        <button type="button" class="auth-btn auth-btn--secondary" id="download-recovery" hidden>حفظ الرموز في ملف</button>
-                        @if (Model.SignedInAfterEnrollment)
-                        {
-                            <a href="@Model.ContinueUrl" class="auth-btn auth-btn--emerald">متابعة إلى لوحة الإدارة</a>
-                        }
-                        else
-                        {
-                            <a href="/login" class="auth-btn auth-btn--emerald">تسجيل الدخول</a>
-                        }
-                    </div>
-                    <p id="download-status" class="auth-copy-status" role="status" aria-live="polite"></p>
-                }
-                else
-                {
-                    <p class="auth-desc">تم ربط الحساب بتطبيق المصادقة بنجاح.</p>
-                    @if (Model.SignedInAfterEnrollment)
+            <div class="auth-card-body">
+                <div class="auth-account-bar">
+                    <span class="auth-account-email" dir="ltr">@Model.AccountEmail</span>
+                    @if (Model.TwoFactorEnabled)
                     {
-                        <a href="@Model.ContinueUrl" class="auth-btn auth-btn--emerald">متابعة إلى لوحة الموظف</a>
+                        <span class="auth-pill">الحماية مفعّلة</span>
+                    }
+                </div>
+
+                <ol class="auth-steps-inline" aria-label="خطوات التفعيل">
+                    <li class="@(currentStep >= 1 ? "active" : "")">01. تأكيد الحساب</li>
+                    <li class="@(currentStep >= 2 ? "active" : "")">02. ربط التطبيق</li>
+                    <li class="@(currentStep >= 3 ? "active" : "")">03. التفعيل</li>
+                </ol>
+
+                <div asp-validation-summary="All" class="auth-alert" role="alert"></div>
+
+                @if (Model.EnrollmentCompleted)
+                {
+                    <div class="auth-icon-circle" aria-hidden="true">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6" /></svg>
+                    </div>
+                    <h2>تم تفعيل المصادقة الثنائية</h2>
+
+                    @if (Model.RecoveryCodes.Count > 0)
+                    {
+                        <p class="auth-desc">احفظ رموز الاسترداد التالية في مكان آمن؛ تظهر مرة واحدة فقط.</p>
+                        <ul class="auth-recovery-codes" id="recovery-codes" dir="ltr" aria-label="رموز الاسترداد">
+                            @foreach (var code in Model.RecoveryCodes)
+                            {
+                                <li><code>@code</code></li>
+                            }
+                        </ul>
+
+                        <div class="auth-actions">
+                            <button type="button" class="auth-btn auth-btn--secondary" id="download-recovery" hidden>حفظ الرموز في ملف</button>
+                            @if (Model.SignedInAfterEnrollment)
+                            {
+                                <a href="@Model.ContinueUrl" class="auth-btn auth-btn--teal">متابعة إلى لوحة الإدارة</a>
+                            }
+                            else
+                            {
+                                <a href="/login" class="auth-btn auth-btn--teal">تسجيل الدخول</a>
+                            }
+                        </div>
+                        <p id="download-status" class="auth-copy-status" role="status" aria-live="polite"></p>
                     }
                     else
                     {
-                        <a href="/login" class="auth-btn auth-btn--emerald">تسجيل الدخول</a>
+                        <p class="auth-desc">تم ربط الحساب بتطبيق المصادقة بنجاح.</p>
+                        @if (Model.SignedInAfterEnrollment)
+                        {
+                            <a href="@Model.ContinueUrl" class="auth-btn auth-btn--teal">متابعة إلى لوحة الموظف</a>
+                        }
+                        else
+                        {
+                            <a href="/login" class="auth-btn auth-btn--teal">تسجيل الدخول</a>
+                        }
                     }
                 }
-            }
-            else if (Model.TwoFactorEnabled)
-            {
-                <div class="auth-icon-circle" aria-hidden="true">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6" /></svg>
-                </div>
-                <h1 id="section-title">المصادقة الثنائية مفعّلة</h1>
-                <p class="auth-desc">حسابك محمي بتطبيق المصادقة.</p>
-                <a href="/" class="auth-btn auth-btn--navy">العودة إلى المنصة</a>
-            }
-            else if (Model.EnrollmentPending)
-            {
-                <h1 id="section-title">اربط تطبيق المصادقة</h1>
-                <ol class="auth-list">
-                    <li>أضف حسابًا يدويًا في تطبيق المصادقة باسم <strong>وَثيق</strong>.</li>
-                    <li>انسخ المفتاح أدناه وأدخله في التطبيق.</li>
-                    <li>أدخل رمز الـ 6 أرقام للتأكيد.</li>
-                </ol>
-
-                <div class="auth-key-box">
-                    <label for="setup-key" class="auth-label">مفتاح الإعداد اليدوي</label>
-                    <input id="setup-key" type="text" class="auth-input auth-input--mono" dir="ltr" readonly
-                           value="@Model.SharedKey" autocomplete="off" spellcheck="false" />
-                    <div class="auth-key-actions">
-                        <button type="button" class="auth-btn auth-btn--secondary auth-btn--auto" id="copy-key" hidden>نسخ المفتاح</button>
-                        <span id="copy-status" class="auth-copy-status" role="status" aria-live="polite"></span>
+                else if (Model.TwoFactorEnabled)
+                {
+                    <div class="auth-icon-circle" aria-hidden="true">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6" /></svg>
                     </div>
-                </div>
+                    <h2>المصادقة الثنائية مفعّلة</h2>
+                    <p class="auth-desc">حسابك محمي حاليًا بتطبيق المصادقة.</p>
+                    <a href="/" class="auth-btn auth-btn--navy">العودة إلى المنصة</a>
+                }
+                else if (Model.EnrollmentPending)
+                {
+                    <h2>اربط تطبيق المصادقة</h2>
+                    <ol class="auth-list">
+                        <li>أضف حسابًا يدويًا في تطبيق المصادقة باسم <strong>وَثيق</strong>.</li>
+                        <li>انسخ المفتاح أدناه وأدخله في التطبيق.</li>
+                        <li>أدخل رمز الـ 6 أرقام لتأكيد الربط.</li>
+                    </ol>
 
-                <form method="post" asp-page="/Account/EnableTwoFactor" asp-page-handler="Confirm" asp-antiforgery="true">
-                    <div class="auth-field">
-                        <label for="confirm-code" class="auth-label">رمز تطبيق المصادقة</label>
-                        <input id="confirm-code" name="Input.Code" type="text" dir="ltr" class="auth-input auth-input--code"
-                               inputmode="numeric" autocomplete="one-time-code" minlength="6" maxlength="12"
-                               pattern="[0-9 -]{6,12}" required />
+                    <div class="auth-key-box">
+                        <label for="setup-key" class="auth-label">مفتاح الإعداد اليدوي</label>
+                        <input id="setup-key" type="text" class="auth-input auth-input--mono" dir="ltr" readonly
+                               value="@Model.SharedKey" autocomplete="off" spellcheck="false" />
+                        <div class="auth-key-actions">
+                            <button type="button" class="auth-btn auth-btn--secondary auth-btn--auto" id="copy-key" hidden>نسخ المفتاح</button>
+                            <span id="copy-status" class="auth-copy-status" role="status" aria-live="polite"></span>
+                        </div>
                     </div>
-                    <button type="submit" class="auth-btn auth-btn--emerald">تأكيد وتفعيل الحماية</button>
-                </form>
 
-                <form method="post" asp-page="/Account/EnableTwoFactor" asp-page-handler="Cancel" asp-antiforgery="true" style="margin-top: 0.5rem;">
-                    <button type="submit" class="auth-btn auth-btn--ghost">إلغاء الربط</button>
-                </form>
-            }
-            else
-            {
-                <h1 id="section-title">تفعيل المصادقة الثنائية</h1>
-                <p class="auth-desc">أدخل كلمة مرورك الحالية لبدء ربط تطبيق المصادقة.</p>
-                <form method="post" asp-page="/Account/EnableTwoFactor" asp-page-handler="Begin" asp-antiforgery="true">
-                    <div class="auth-field">
-                        <label for="current-password" class="auth-label">كلمة المرور الحالية</label>
-                        <input id="current-password" name="Input.Password" type="password" dir="ltr" class="auth-input"
-                               autocomplete="current-password" maxlength="128" required />
-                    </div>
-                    <button type="submit" class="auth-btn auth-btn--navy">متابعة</button>
-                </form>
-            }
+                    <form method="post" asp-page="/Account/EnableTwoFactor" asp-page-handler="Confirm" asp-antiforgery="true">
+                        <div class="auth-field">
+                            <label for="confirm-code" class="auth-label">رمز تطبيق المصادقة</label>
+                            <input id="confirm-code" name="Input.Code" type="text" dir="ltr" class="auth-input auth-input--code"
+                                   inputmode="numeric" autocomplete="one-time-code" minlength="6" maxlength="12"
+                                   pattern="[0-9 -]{6,12}" required />
+                        </div>
+                        <button type="submit" class="auth-btn auth-btn--teal">تأكيد وتفعيل الحماية</button>
+                    </form>
+
+                    <form method="post" asp-page="/Account/EnableTwoFactor" asp-page-handler="Cancel" asp-antiforgery="true" style="margin-top: 0.5rem;">
+                        <button type="submit" class="auth-btn auth-btn--ghost">إلغاء الربط</button>
+                    </form>
+                }
+                else
+                {
+                    <h2>تأكيد كلمة المرور</h2>
+                    <p class="auth-desc">أدخل كلمة مرورك الحالية لإظهار مفتاح ربط تطبيق المصادقة.</p>
+                    <form method="post" asp-page="/Account/EnableTwoFactor" asp-page-handler="Begin" asp-antiforgery="true">
+                        <div class="auth-field">
+                            <label for="current-password" class="auth-label">كلمة المرور الحالية</label>
+                            <input id="current-password" name="Input.Password" type="password" dir="ltr" class="auth-input"
+                                   autocomplete="current-password" maxlength="128" required />
+                        </div>
+                        <button type="submit" class="auth-btn auth-btn--navy">متابعة لربط التطبيق</button>
+                    </form>
+                }
+            </div>
         </section>
     </main>
 
     <footer class="auth-footer">
         <div class="auth-footer-inner">
-            <span>منصة وثيق للإبلاغ عن الجرائم الإلكترونية</span>
+            <span>منصة وَثيق للإبلاغ عن الجرائم الإلكترونية</span>
             <span dir="ltr">© @DateTime.UtcNow.Year</span>
         </div>
     </footer>

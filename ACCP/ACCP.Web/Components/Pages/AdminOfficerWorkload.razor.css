@@ -1,183 +1,195 @@
-/* WATHIQ */
-/* صفحة متابعة توزيع القضايا */
+/* WATHIQ — Admin Officer Workload Distribution */
 .container {
-    max-width: 1280px;
+    max-width: 100%;
     margin-inline: auto;
-    padding: 32px 12px 48px !important;
-    color: #182C4A;
+    padding: 0 !important;
+    color: #0F2A47;
 }
 
-/* رأس الصفحة */
+/* Header */
 .container > header {
-    gap: 20px !important;
-    margin-bottom: 26px !important;
+    gap: 1rem !important;
+    margin-bottom: 1.5rem !important;
+    padding-bottom: 1.05rem;
+    border-bottom: 1px solid #E2E8F0;
 }
 
 .container > header > div:first-child {
-    flex: 1 1 360px;
+    flex: 1 1 320px;
 }
 
 .container > header > div:last-child {
     flex-wrap: wrap;
-    gap: 10px !important;
+    gap: 0.55rem !important;
 }
 
 .container h1 {
-    margin: 0 0 12px;
-    font-size: clamp(1.6rem, 3vw, 2rem);
+    margin: 0 0 0.3rem;
+    color: #0A1E34;
+    font-size: clamp(1.35rem, 2.3vw, 1.65rem);
     font-weight: 750;
-    line-height: 1.5;
+    line-height: 1.4;
 }
 
 .container > header p {
-    color: #0F1D32 !important;
-    font-size: .87rem;
-    line-height: 1.9;
+    color: #475569 !important;
+    font-size: 0.87rem;
+    line-height: 1.8;
 }
 
-/* بطاقات الإحصائيات */
+/* KPI Summary Cards */
 .container > .row {
-    margin-bottom: 24px !important;
+    margin-bottom: 1.4rem !important;
 }
 
 .container > .row .card {
-    min-height: 140px;
-    padding: 23px;
-    border: 1px solid #E2E8F0;
-    border-radius: 14px;
-    background: #FFFFFF;
+    min-height: 122px;
+    padding: 1.15rem 1.25rem;
+    border: 1px solid #E2E8F0 !important;
+    border-top: 3px solid #0F2A47 !important;
+    border-radius: 12px !important;
+    background: #FFFFFF !important;
+    box-shadow: 0 2px 10px rgba(10, 30, 52, 0.04) !important;
+}
+
+.container > .row > div:nth-child(2) .card {
+    border-top-color: #0F766E !important;
 }
 
 .container > .row .card > span {
     display: block;
-    color: #0F1D32;
-    font-size: .83rem;
-    line-height: 1.8;
+    color: #475569;
+    font-size: 0.82rem;
+    font-weight: 600;
+    line-height: 1.6;
 }
 
 .container > .row .card > strong {
     display: block;
-    margin-top: 16px;
-    color: #182C4A;
-    font-size: 1.95rem !important;
+    margin-top: 0.65rem;
+    color: #0A1E34;
+    font-size: 1.75rem !important;
+    font-variant-numeric: tabular-nums;
     line-height: 1.2;
 }
 
 .container > .row > div:nth-child(2) strong {
-    color: #182C4A;
+    color: #0F766E;
 }
 
 .container > .row .card.border-warning {
-    border-color: #F1F5F9 !important;
-    background: #FFFFFF;
+    border-color: #FDE68A !important;
+    border-top: 3px solid #D97706 !important;
+    background: #FFFBEB !important;
+}
+
+.container > .row .card.border-warning > span {
+    color: #78350F;
 }
 
 .container > .row .card.border-warning > strong {
-    color: #182C4A;
+    color: #78350F;
 }
 
-/* أقسام الموظفين والقضايا */
+/* Sections */
 .container > section.card {
     min-width: 0;
-    border: 1px solid #E2E8F0;
-    border-radius: 14px;
-    background: #FFFFFF;
-    box-shadow: none !important;
+    border: 1px solid #E2E8F0 !important;
+    border-radius: 12px !important;
+    background: #FFFFFF !important;
+    box-shadow: 0 2px 10px rgba(10, 30, 52, 0.04) !important;
 }
 
 .container > section.card > .card-body {
     min-width: 0;
-    padding: 25px;
+    padding: 1.35rem;
 }
 
 .container h2 {
-    margin: 0 0 20px;
-    color: #182C4A;
-    font-size: 1.08rem;
-    font-weight: 750;
-    line-height: 1.8;
+    margin: 0 0 1rem;
+    color: #0A1E34;
+    font-size: 1.05rem;
+    font-weight: 700;
+    line-height: 1.55;
 }
 
-#officers-heading {
-    padding-bottom: 17px;
-    border-bottom: 1px solid #E2E8F0;
-}
-
+#officers-heading,
 #cases-heading {
-    padding-bottom: 17px;
+    padding-bottom: 0.85rem;
     border-bottom: 1px solid #E2E8F0;
     overflow-wrap: anywhere;
 }
 
-/* البحث والتصفية */
+/* Filter Inputs */
 .container .form-label {
     display: block;
-    margin-bottom: 9px;
-    color: #182C4A;
-    font-size: .81rem;
-    font-weight: 650;
+    margin-bottom: 0.4rem;
+    color: #0F2A47;
+    font-size: 0.82rem;
+    font-weight: 600;
 }
 
 .container .form-control,
 .container .form-select {
-    min-height: 45px;
-    padding: 11px 13px;
-    border: 1px solid #E2E8F0;
+    min-height: 43px;
+    padding: 0.54rem 0.82rem;
+    border: 1px solid #CBD5E1;
     border-radius: 9px;
     background-color: #FFFFFF;
-    color: #182C4A;
+    color: #0F2A47;
     font: inherit;
-    font-size: .85rem;
+    font-size: 0.86rem;
+    transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .container .form-control:focus,
 .container .form-select:focus {
-    border-color: #182C4A;
+    border-color: #0D9488;
     outline: 0;
-    box-shadow: 0 0 0 3px #E2E8F0;
+    box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.14);
 }
 
 .container .form-control:disabled,
 .container .form-select:disabled {
-    color: #0F1D32;
-    background-color: #F1F5F9;
+    color: #475569;
+    background-color: #F5F8FB;
     cursor: not-allowed;
 }
 
 .container .card-body > .row {
-    margin-bottom: 24px !important;
+    margin-bottom: 1.15rem !important;
 }
 
-/* الجداول */
+/* Tables */
 .container .table-responsive {
-    margin-top: 10px;
+    margin-top: 0.6rem;
     border: 1px solid #E2E8F0;
     border-radius: 10px;
     scrollbar-width: thin;
-    scrollbar-color: #E2E8F0 #F8FAFC;
+    scrollbar-color: #CBD5E1 #F5F8FB;
 }
 
 .container .table {
-    min-width: 660px;
+    min-width: 640px;
     margin-bottom: 0;
     border-color: #E2E8F0;
-    color: #182C4A;
-    font-size: .83rem;
+    color: #0F2A47;
+    font-size: 0.84rem;
 }
 
 .container .table th {
-    padding: 15px 17px;
-    background-color: #F1F5F9;
-    color: #182C4A;
-    font-size: .77rem;
-    font-weight: 650;
+    padding: 0.85rem 0.95rem;
+    background-color: #F5F8FB !important;
+    color: #475569 !important;
+    font-size: 0.77rem;
+    font-weight: 700;
     white-space: nowrap;
 }
 
 .container .table td {
-    padding: 18px 17px;
+    padding: 0.95rem;
     vertical-align: middle;
-    line-height: 1.9;
+    line-height: 1.75;
     overflow-wrap: anywhere;
 }
 
@@ -187,23 +199,23 @@
 
 .container .table td > strong {
     display: inline-block;
-    margin-bottom: 5px;
-    color: #182C4A;
-    font-size: .87rem;
+    margin-bottom: 0.2rem;
+    color: #0A1E34;
+    font-size: 0.88rem;
 }
 
 .container .table td > bdi {
-    color: #0F1D32;
-    font-size: .77rem;
+    color: #475569;
+    font-size: 0.78rem;
     unicode-bidi: isolate;
 }
 
 .container .table caption {
-    padding: 14px 17px;
+    padding: 0.75rem 0.95rem;
     border-top: 1px solid #E2E8F0;
-    color: #0F1D32;
-    font-size: .75rem;
-    line-height: 1.9;
+    color: #475569;
+    font-size: 0.76rem;
+    line-height: 1.7;
 }
 
 .container .table tbody tr:last-child td {
@@ -211,183 +223,191 @@
 }
 
 .container .table tbody tr:hover > td {
-    background-color: #F8FAFC;
+    background-color: #F8FCFB;
 }
 
 .container .table-striped > tbody > tr:nth-of-type(odd) > * {
-    --bs-table-striped-bg: #F8FAFC;
-    --bs-table-striped-color: #182C4A;
+    --bs-table-striped-bg: #FAFDFE;
+    --bs-table-striped-color: #0F2A47;
 }
 
-/* الموظف المحدد */
+/* Selected Officer Row */
 .container .table-primary {
-    --bs-table-bg: #F1F5F9;
-    --bs-table-color: #182C4A;
-    --bs-table-border-color: #E2E8F0;
-    --bs-table-striped-bg: #F1F5F9;
-    --bs-table-striped-color: #182C4A;
+    --bs-table-bg: #F0FDFA;
+    --bs-table-color: #0A1E34;
+    --bs-table-border-color: #99DCD4;
+    --bs-table-striped-bg: #F0FDFA;
+    --bs-table-striped-color: #0A1E34;
     --bs-table-accent-bg: transparent;
 }
 
 .container .table-primary > td:first-child {
-    border-inline-start: 3px solid #182C4A;
+    border-inline-start: 3.5px solid #0F766E;
 }
 
 .container .table-primary > td > strong {
-    color: #182C4A;
+    color: #0F766E;
 }
 
-/* حالة الحساب */
+/* Account Status Badges */
 .container .badge {
-    display: inline-block;
-    padding: 6px 11px;
-    border-radius: 7px;
-    font-size: .73rem;
+    display: inline-flex;
+    align-items: center;
+    padding: 0.26rem 0.7rem;
+    border-radius: 999px;
+    font-size: 0.74rem;
     font-weight: 700;
-    line-height: 1.6;
+    line-height: 1.4;
 }
 
 .container .badge.bg-success {
-    color: #182C4A !important;
-    background-color: #F1F5F9 !important;
+    color: #0F766E !important;
+    background-color: #F0FDFA !important;
+    border: 1px solid #99DCD4;
 }
 
 .container .badge.bg-danger {
-    color: #182C4A !important;
-    background-color: #F1F5F9 !important;
+    color: #B91C1C !important;
+    background-color: #FEF2F2 !important;
+    border: 1px solid #FECACA;
 }
 
-/* الأزرار */
+/* Buttons */
 .container .btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 7px;
-    min-height: 42px;
-    padding: 10px 16px;
+    gap: 0.4rem;
+    min-height: 40px;
+    padding: 0.5rem 1rem;
     border-radius: 9px;
-    font-size: .81rem;
-    font-weight: 650;
-    line-height: 1.6;
+    font-size: 0.84rem;
+    font-weight: 700;
+    line-height: 1.5;
     text-decoration: none;
+    transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.16s ease;
 }
 
 .container .btn-primary {
     color: #FFFFFF;
-    background-color: #182C4A;
-    border-color: #182C4A;
+    background-color: #0F2A47;
+    border-color: #0F2A47;
 }
 
 .container .btn-primary:hover:not(:disabled) {
     color: #FFFFFF;
-    background-color: #182C4A;
-    border-color: #182C4A;
+    background-color: #17385C;
+    border-color: #17385C;
+    transform: translateY(-1px);
 }
 
 .container .btn-outline-primary {
-    color: #182C4A;
+    color: #0F766E;
     background-color: #FFFFFF;
-    border-color: #E2E8F0;
+    border-color: #99DCD4;
 }
 
 .container .btn-outline-primary:hover:not(:disabled) {
-    color: #182C4A;
-    background-color: #F1F5F9;
-    border-color: #182C4A;
+    color: #0A1E34;
+    background-color: #F0FDFA;
+    border-color: #0F766E;
 }
 
 .container .btn-outline-secondary {
-    color: #182C4A;
+    color: #0F2A47;
     background-color: #FFFFFF;
-    border-color: #E2E8F0;
+    border-color: #CBD5E1;
 }
 
 .container .btn-outline-secondary:hover:not(:disabled) {
-    color: #182C4A;
-    background-color: #F1F5F9;
-    border-color: #E2E8F0;
+    color: #0A1E34;
+    background-color: #F5F8FB;
+    border-color: #0F2A47;
 }
 
 .container .btn-outline-danger {
-    color: #182C4A;
+    color: #B91C1C;
     background-color: #FFFFFF;
-    border-color: #F1F5F9;
+    border-color: #FECACA;
 }
 
-.container .btn-outline-danger:hover {
-    color: #182C4A;
-    background-color: #F8FAFC;
-    border-color: #E2E8F0;
+.container .btn-outline-danger:hover:not(:disabled) {
+    color: #B91C1C;
+    background-color: #FEF2F2;
+    border-color: #B91C1C;
 }
 
 .container .btn-sm {
-    min-height: 37px;
-    padding: 8px 13px;
-    font-size: .76rem;
+    min-height: 35px;
+    padding: 0.36rem 0.78rem;
+    font-size: 0.77rem;
     white-space: nowrap;
 }
 
 .container .btn:disabled {
-    opacity: .5;
+    opacity: 0.52;
     cursor: not-allowed;
 }
 
 .container .btn:focus-visible {
-    outline: 3px solid #14B86E;
-    outline-offset: 3px;
+    outline: 2.5px solid #0D9488;
+    outline-offset: 2px;
     box-shadow: none;
 }
 
-/* التنبيهات وحالات التحميل */
+/* Alerts & Loading */
 .container .alert {
-    padding: 15px 18px;
+    padding: 0.85rem 1.05rem;
     border: 1px solid;
     border-radius: 10px;
-    font-size: .84rem;
-    line-height: 1.95;
+    font-size: 0.85rem;
+    line-height: 1.8;
 }
 
 .container .alert-danger {
-    color: #182C4A;
-    background-color: #F8FAFC;
-    border-color: #F1F5F9;
+    color: #B91C1C;
+    background-color: #FEF2F2;
+    border-color: #FECACA;
+    border-inline-start: 4px solid #B91C1C;
 }
 
 .container .alert-warning {
-    color: #182C4A;
-    background-color: #F8FAFC;
-    border-color: #F1F5F9;
+    color: #78350F;
+    background-color: #FFFBEB;
+    border-color: #FDE68A;
+    border-inline-start: 4px solid #D97706;
 }
 
 .container p[role="status"] {
-    padding: 24px;
+    padding: 1.5rem;
     border: 1px solid #E2E8F0;
     border-radius: 10px;
-    background: #F8FAFC;
-    color: #0F1D32;
-    font-size: .87rem;
-    line-height: 1.9;
+    background: #FFFFFF;
+    color: #475569;
+    font-size: 0.87rem;
+    line-height: 1.8;
     text-align: center;
 }
 
 .container .text-muted {
-    color: #0F1D32 !important;
+    color: #475569 !important;
 }
 
-/* التنقل بين صفحات قضايا الموظف */
+/* Pagination */
 .container nav[aria-label="صفحات قضايا الموظف"] {
     justify-content: space-between !important;
-    margin-top: 20px;
-    padding-top: 19px;
+    margin-top: 1.15rem;
+    padding-top: 1rem;
     border-top: 1px solid #E2E8F0;
 }
 
 .container nav[aria-label="صفحات قضايا الموظف"] > span {
-    color: #0F1D32;
-    font-size: .81rem;
+    color: #475569;
+    font-size: 0.82rem;
+    font-weight: 600;
 }
 
-/* الشاشات المتوسطة */
+/* Tablet */
 @media (max-width: 1000px) {
     .container > header {
         align-items: flex-start !important;
@@ -398,12 +418,8 @@
     }
 }
 
-/* الجوال */
+/* Mobile */
 @media (max-width: 640px) {
-    .container {
-        padding: 20px 0 32px !important;
-    }
-
     .container > header > div:last-child {
         display: grid !important;
         grid-template-columns: 1fr;
@@ -419,39 +435,31 @@
         flex-direction: row;
         align-items: center;
         justify-content: space-between;
-        gap: 15px;
-        min-height: 88px;
-        padding: 18px;
+        gap: 0.85rem;
+        min-height: 80px;
+        padding: 1rem 1.1rem;
     }
 
     .container > .row .card > span {
         max-width: 75%;
-        font-size: .79rem;
+        font-size: 0.8rem;
     }
 
     .container > .row .card > strong {
         margin-top: 0;
-        font-size: 1.7rem !important;
+        font-size: 1.55rem !important;
     }
 
     .container > section.card > .card-body {
-        padding: 18px;
+        padding: 1.05rem;
     }
 
     .container .table th,
     .container .table td {
-        padding: 14px 12px;
+        padding: 0.75rem 0.7rem;
     }
 
     .container .btn {
-        min-height: 44px;
-    }
-
-    .container nav[aria-label="صفحات قضايا الموظف"] {
-        gap: 10px !important;
-    }
-
-    .container nav[aria-label="صفحات قضايا الموظف"] .btn {
-        padding: 9px 12px;
+        min-height: 43px;
     }
 }

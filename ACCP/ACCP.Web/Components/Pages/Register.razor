@@ -14,78 +14,86 @@
 
 <main class="register-page" dir="rtl">
     <section class="register-card" aria-labelledby="register-title">
-        <span class="eyebrow">منصة وَثيق</span>
-        <h1 id="register-title">إنشاء حساب جديد</h1>
-        <p class="register-sub">أنشئ حسابك لتوثيق البلاغات ومتابعتها بأمان.</p>
+        <div class="register-card-head">
+            <span class="register-head-eyebrow">
+                <i class="bi bi-shield-check" aria-hidden="true"></i>
+                منصة وَثيق
+            </span>
+            <h1 id="register-title">إنشاء حساب جديد</h1>
+            <p>أنشئ حسابك لتوثيق البلاغات ومتابعتها بسهولة وأمان.</p>
+        </div>
 
-        @if (!string.IsNullOrWhiteSpace(successMessage))
-        {
-            <div class="register-success" role="status" aria-live="polite">
-                <span class="register-success-icon" aria-hidden="true"><i class="bi bi-check-lg"></i></span>
-                <h2>حسابك جاهز</h2>
-                <p>@successMessage</p>
-                <a href="/login" data-enhance-nav="false" class="register-primary-link">تسجيل الدخول</a>
-            </div>
-        }
-        else
-        {
-            @if (errorMessages.Count > 0)
+        <div class="register-card-body">
+            @if (!string.IsNullOrWhiteSpace(successMessage))
             {
-                <div class="register-errors" role="alert">
-                    <strong>تعذر إكمال التسجيل</strong>
-                    <ul>
-                        @foreach (string message in errorMessages)
-                        {
-                            <li>@message</li>
-                        }
-                    </ul>
+                <div class="register-success" role="status" aria-live="polite">
+                    <span class="register-success-icon" aria-hidden="true"><i class="bi bi-check-lg"></i></span>
+                    <h2>حسابك جاهز</h2>
+                    <p>@successMessage</p>
+                    <a href="/login" data-enhance-nav="false" class="register-primary-link">تسجيل الدخول</a>
                 </div>
             }
-
-            <EditForm EditContext="@editContext" OnValidSubmit="@RegisterUser" FormName="register-user">
-                <DataAnnotationsValidator />
-                <fieldset class="register-fields" disabled="@isSubmitting">
-                    <div class="register-field">
-                        <label class="form-label" for="register-full-name">الاسم الكامل</label>
-                        <InputText id="register-full-name" class="form-control" autocomplete="name"
-                                   maxlength="100" dir="auto" aria-describedby="register-full-name-error"
-                                   @bind-Value="registerModel.FullName" />
-                        <ValidationMessage id="register-full-name-error" For="@(() => registerModel.FullName)" />
+            else
+            {
+                @if (errorMessages.Count > 0)
+                {
+                    <div class="register-errors" role="alert">
+                        <strong>تعذر إكمال التسجيل</strong>
+                        <ul>
+                            @foreach (string message in errorMessages)
+                            {
+                                <li>@message</li>
+                            }
+                        </ul>
                     </div>
+                }
 
-                    <div class="register-field">
-                        <label class="form-label" for="register-email">البريد الإلكتروني</label>
-                        <InputText id="register-email" class="form-control" type="email" dir="ltr"
-                                   autocomplete="email" inputmode="email" autocapitalize="none" spellcheck="false"
-                                   aria-describedby="register-email-error" @bind-Value="registerModel.Email" />
-                        <ValidationMessage id="register-email-error" For="@(() => registerModel.Email)" />
-                    </div>
+                <EditForm EditContext="@editContext" OnValidSubmit="@RegisterUser" FormName="register-user">
+                    <DataAnnotationsValidator />
+                    <fieldset class="register-fields" disabled="@isSubmitting">
+                        <div class="register-field">
+                            <label class="form-label" for="register-full-name">الاسم الكامل</label>
+                            <InputText id="register-full-name" class="form-control" autocomplete="name"
+                                       maxlength="100" dir="auto" aria-describedby="register-full-name-error"
+                                       @bind-Value="registerModel.FullName" />
+                            <ValidationMessage id="register-full-name-error" For="@(() => registerModel.FullName)" />
+                        </div>
 
-                    <div class="register-field">
-                        <label class="form-label" for="register-password">كلمة المرور</label>
-                        <InputText id="register-password" class="form-control" type="password" dir="ltr"
-                                   autocomplete="new-password" aria-describedby="register-password-help register-password-error"
-                                   @bind-Value="registerModel.Password" />
-                        <ValidationMessage id="register-password-error" For="@(() => registerModel.Password)" />
-                        <p id="register-password-help" class="register-field-help">8 أحرف على الأقل: حرف كبير وصغير ورقم ورمز.</p>
-                    </div>
+                        <div class="register-field">
+                            <label class="form-label" for="register-email">البريد الإلكتروني</label>
+                            <InputText id="register-email" class="form-control" type="email" dir="ltr"
+                                       autocomplete="email" inputmode="email" autocapitalize="none" spellcheck="false"
+                                       aria-describedby="register-email-error" @bind-Value="registerModel.Email" />
+                            <ValidationMessage id="register-email-error" For="@(() => registerModel.Email)" />
+                        </div>
 
-                    <div class="register-field">
-                        <label class="form-label" for="register-password-confirm">تأكيد كلمة المرور</label>
-                        <InputText id="register-password-confirm" class="form-control" type="password" dir="ltr"
-                                   autocomplete="new-password" aria-describedby="register-confirm-error"
-                                   @bind-Value="registerModel.ConfirmPassword" />
-                        <ValidationMessage id="register-confirm-error" For="@(() => registerModel.ConfirmPassword)" />
-                    </div>
+                        <div class="register-field">
+                            <label class="form-label" for="register-password">كلمة المرور</label>
+                            <InputText id="register-password" class="form-control" type="password" dir="ltr"
+                                       autocomplete="new-password" aria-describedby="register-password-help register-password-error"
+                                       @bind-Value="registerModel.Password" />
+                            <ValidationMessage id="register-password-error" For="@(() => registerModel.Password)" />
+                            <p id="register-password-help" class="register-field-help">8 أحرف على الأقل: حرف كبير وصغير ورقم ورمز.</p>
+                        </div>
 
-                    <button type="submit" class="register-submit" disabled="@isSubmitting">
-                        @(isSubmitting ? "جارٍ إنشاء الحساب..." : "إنشاء الحساب")
-                    </button>
-                </fieldset>
-            </EditForm>
-        }
+                        <div class="register-field">
+                            <label class="form-label" for="register-password-confirm">تأكيد كلمة المرور</label>
+                            <InputText id="register-password-confirm" class="form-control" type="password" dir="ltr"
+                                       autocomplete="new-password" aria-describedby="register-confirm-error"
+                                       @bind-Value="registerModel.ConfirmPassword" />
+                            <ValidationMessage id="register-confirm-error" For="@(() => registerModel.ConfirmPassword)" />
+                        </div>
 
-        <p class="register-footer-link">لديك حساب بالفعل؟ <a href="/login" data-enhance-nav="false">تسجيل الدخول</a></p>
+                        <button type="submit" class="register-submit" disabled="@isSubmitting">
+                            <i class="bi bi-person-plus" aria-hidden="true"></i>
+                            @(isSubmitting ? "جارٍ إنشاء الحساب..." : "إنشاء الحساب")
+                        </button>
+                    </fieldset>
+                </EditForm>
+            }
+
+            <p class="register-footer-link">لديك حساب بالفعل؟ <a href="/login" data-enhance-nav="false">تسجيل الدخول</a></p>
+        </div>
     </section>
 </main>
 

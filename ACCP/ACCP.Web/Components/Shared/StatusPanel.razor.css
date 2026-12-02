@@ -1,12 +1,13 @@
 .status-panel {
-    max-width: 480px;
-    margin: 1.5rem auto;
-    padding: 1.85rem;
+    max-width: 500px;
+    margin: 2rem auto;
+    padding: 2rem;
     border: 1px solid var(--w-border, #E2E8F0);
+    border-top: 4px solid var(--w-teal, #0F766E);
     border-radius: 14px;
     background: #FFFFFF;
-    color: var(--w-navy-900, #0F1D32);
-    box-shadow: 0 8px 24px rgba(15, 29, 50, 0.05);
+    color: var(--w-navy, #0F2A47);
+    box-shadow: 0 10px 28px rgba(10, 30, 52, 0.06);
     text-align: center;
 }
 
@@ -14,34 +15,34 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 3rem;
-    padding: 0.2rem 0.7rem;
-    margin: 0 0 0.75rem;
-    border: 1px solid var(--w-emerald-200, #A7F3D0);
+    min-width: 3.2rem;
+    padding: 0.25rem 0.8rem;
+    margin: 0 0 0.85rem;
+    border: 1px solid #99DCD4;
     border-radius: 999px;
-    background: var(--w-emerald-50, #ECFDF5);
-    color: var(--w-emerald-700, #0F8F54);
+    background: #F0FDFA;
+    color: #0F766E;
     font-size: 0.78rem;
     font-weight: 700;
 }
 
 .status-panel h1 {
     margin: 0 0 0.45rem;
-    color: var(--w-navy-900, #0F1D32);
-    font-size: 1.35rem;
+    color: #0A1E34;
+    font-size: 1.38rem;
     line-height: 1.45;
 }
 
 .status-panel-description {
-    margin: 0 auto 0.9rem;
-    color: var(--w-text-muted, #64748B);
-    font-size: 0.86rem;
-    line-height: 1.75;
+    margin: 0 auto 0.95rem;
+    color: #475569;
+    font-size: 0.88rem;
+    line-height: 1.8;
 }
 
 .status-panel-content {
-    color: var(--w-text-secondary, #334155);
-    font-size: 0.85rem;
+    color: #475569;
+    font-size: 0.86rem;
     line-height: 1.75;
 }
 
@@ -49,43 +50,46 @@
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 0.6rem;
-    margin-top: 1.25rem;
+    gap: 0.65rem;
+    margin-top: 1.35rem;
 }
 
 .status-panel-content ::deep .status-link {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 40px;
-    padding: 0.5rem 1.15rem;
-    border: 1px solid var(--w-navy-900, #0F1D32);
-    border-radius: 8px;
-    background: var(--w-navy-900, #0F1D32);
+    min-height: 42px;
+    padding: 0.55rem 1.25rem;
+    border: 1px solid #0F2A47;
+    border-radius: 9px;
+    background: #0F2A47;
     color: #FFFFFF;
-    font-size: 0.85rem;
-    font-weight: 600;
+    font-size: 0.86rem;
+    font-weight: 700;
     text-decoration: none;
+    transition: background-color 0.16s ease, border-color 0.16s ease;
 }
 
 .status-panel-content ::deep .status-link:hover {
-    background: var(--w-navy-800, #182C4A);
-    border-color: var(--w-navy-800, #182C4A);
+    background: #0F766E;
+    border-color: #0F766E;
     color: #FFFFFF;
 }
 
 .status-panel-content ::deep .status-link.secondary {
-    border-color: var(--w-border-strong, #CBD5E1);
+    border-color: #CBD5E1;
     background: #FFFFFF;
-    color: var(--w-navy-900, #0F1D32);
+    color: #0F2A47;
 }
 
 .status-panel-content ::deep .status-link.secondary:hover {
-    background: var(--w-subtle, #F1F5F9);
+    background: #F0FDFA;
+    border-color: #99DCD4;
+    color: #0F766E;
 }
 
 @media (max-width: 480px) {
-    .status-panel { padding: 1.35rem; }
+    .status-panel { padding: 1.45rem; }
     .status-panel-content ::deep .status-actions { flex-direction: column; }
     .status-panel-content ::deep .status-link { width: 100%; }
 }

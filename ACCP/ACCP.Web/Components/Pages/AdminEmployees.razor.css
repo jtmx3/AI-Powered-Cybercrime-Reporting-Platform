@@ -1,175 +1,199 @@
-/* WATHIQ */
-/* صفحة إدارة الموظفين */
+/* WATHIQ — Admin Employee Management */
 .employee-admin {
-    --ea-navy: #182C4A;
-    --ea-teal: #182C4A;
+    --ea-navy-deep: #0A1E34;
+    --ea-navy: #0F2A47;
+    --ea-navy-2: #17385C;
+    --ea-teal: #0F766E;
+    --ea-teal-hover: #0D9488;
+    --ea-teal-bg: #F0FDFA;
+    --ea-teal-border: #99DCD4;
 
     width: 100%;
-    max-width: 1320px;
+    max-width: 100%;
     margin: 0 auto;
-    padding: 32px 12px 48px;
-    border-radius: 0;
-    background: transparent;
     color: var(--ea-navy);
 }
 
-/* رأس الصفحة */
+/* Header */
 .ea-header {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     flex-wrap: wrap;
-    gap: 12px;
-    margin-bottom: 26px;
+    gap: 0.9rem;
+    margin-bottom: 1.5rem;
+    padding-bottom: 1.05rem;
+    border-bottom: 1px solid #E2E8F0;
 }
 
 .ea-header > div {
-    flex: 1 1 360px;
-}
-
-.employee-admin h1 {
-    margin: 10px 0;
-    font-size: clamp(1.6rem, 3vw, 2rem);
-    font-weight: 750;
-    line-height: 1.5;
+    flex: 1 1 320px;
 }
 
 .ea-eyebrow {
+    display: inline-block;
     color: var(--ea-teal);
-    font-size: .8rem;
+    font-size: 0.76rem;
     font-weight: 700;
+    margin-bottom: 0.25rem;
+}
+
+.employee-admin h1 {
+    margin: 0 0 0.25rem;
+    color: var(--ea-navy-deep);
+    font-size: clamp(1.35rem, 2.3vw, 1.65rem);
+    font-weight: 750;
+    line-height: 1.4;
 }
 
 .ea-header p {
     margin: 0;
-    color: #0F1D32;
-    font-size: .87rem;
-    line-height: 1.9;
+    color: #475569;
+    font-size: 0.87rem;
+    line-height: 1.8;
 }
 
 .employee-admin h2 {
-    margin: 0 0 12px;
-    font-size: 1.08rem;
-    font-weight: 750;
-    line-height: 1.7;
+    margin: 0 0 0.75rem;
+    color: var(--ea-navy-deep);
+    font-size: 1.05rem;
+    font-weight: 700;
+    line-height: 1.5;
 }
 
 .ea-muted {
-    color: #0F1D32;
-    font-size: .8rem;
-    line-height: 1.9;
+    color: #475569;
+    font-size: 0.81rem;
+    line-height: 1.75;
 }
 
-/* الإحصائيات */
+/* KPI Strip */
 .ea-stats {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 15px;
-    margin-bottom: 22px;
+    gap: 0.9rem;
+    margin-bottom: 1.35rem;
 }
 
 .ea-stat {
     display: block;
-    padding: 22px;
+    padding: 1.15rem 1.25rem;
     border: 1px solid #E2E8F0;
-    border-radius: 14px;
+    border-top: 3px solid var(--ea-navy);
+    border-radius: 12px;
     background: #FFFFFF;
-    box-shadow: none;
+    box-shadow: 0 2px 10px rgba(10, 30, 52, 0.04);
+}
+
+.ea-stat:nth-child(2) {
+    border-top-color: var(--ea-teal);
+}
+
+.ea-stat:nth-child(3) {
+    border-top-color: #D97706;
 }
 
 .ea-stat span {
     display: block;
-    color: #0F1D32;
-    font-size: .83rem;
-    line-height: 1.8;
+    color: #475569;
+    font-size: 0.82rem;
+    font-weight: 600;
+    line-height: 1.6;
 }
 
 .ea-stat strong {
     display: block;
-    margin-top: 13px;
-    color: #182C4A;
-    font-size: 1.9rem;
+    margin-top: 0.5rem;
+    color: var(--ea-navy-deep);
+    font-size: 1.75rem;
+    font-variant-numeric: tabular-nums;
     line-height: 1.2;
 }
 
 .ea-stat:nth-child(2) strong {
-    color: #182C4A;
+    color: var(--ea-teal);
 }
 
 .ea-stat:nth-child(3) strong {
-    color: #182C4A;
+    color: #78350F;
 }
 
-/* نموذج الإضافة وقائمة الموظفين */
+/* Main Grid: Create Panel + Directory */
 .ea-grid {
     display: grid;
-    grid-template-columns: minmax(280px, 310px) minmax(0, 1fr);
+    grid-template-columns: minmax(275px, 325px) minmax(0, 1fr);
     align-items: start;
-    gap: 22px;
+    gap: 1.25rem;
 }
 
 .ea-panel {
     min-width: 0;
-    padding: 24px;
+    padding: 1.35rem;
     border: 1px solid #E2E8F0;
-    border-radius: 14px;
+    border-radius: 12px;
     background: #FFFFFF;
-    box-shadow: none;
+    box-shadow: 0 2px 10px rgba(10, 30, 52, 0.04);
 }
 
 .ea-grid > aside {
-    border-top: 3px solid #182C4A;
+    border-top: 3px solid var(--ea-navy);
 }
 
 .ea-grid > aside > p {
-    margin-bottom: 24px;
+    margin-bottom: 1.15rem;
+}
+
+.ea-directory {
+    border-top: 3px solid var(--ea-teal);
 }
 
 .ea-directory > h2 {
-    padding-bottom: 17px;
+    padding-bottom: 0.85rem;
     border-bottom: 1px solid #E2E8F0;
 }
 
-/* البحث والتصفية */
+/* Filters */
 .ea-filters {
     display: grid;
-    grid-template-columns: minmax(0, 2fr) minmax(145px, 1fr);
-    gap: 14px;
-    margin: 22px 0;
+    grid-template-columns: minmax(0, 2fr) minmax(150px, 1fr);
+    gap: 0.85rem;
+    margin: 1rem 0 1.15rem;
 }
 
 .employee-admin .form-label {
     display: block;
-    margin-bottom: 9px;
-    color: #182C4A;
-    font-size: .81rem;
-    font-weight: 650;
+    margin-bottom: 0.4rem;
+    color: var(--ea-navy);
+    font-size: 0.82rem;
+    font-weight: 600;
 }
 
 .employee-admin ::deep .form-control,
 .employee-admin ::deep .form-select {
     width: 100%;
-    min-height: 45px;
-    padding: 11px 12px;
-    border: 1px solid #E2E8F0;
+    min-height: 43px;
+    padding: 0.54rem 0.82rem;
+    border: 1px solid #CBD5E1;
     border-radius: 9px;
     background-color: #FFFFFF;
-    color: #182C4A;
+    color: var(--ea-navy);
     font: inherit;
-    font-size: .85rem;
+    font-size: 0.86rem;
+    transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .employee-admin ::deep .form-control:focus,
 .employee-admin ::deep .form-select:focus {
-    border-color: #182C4A;
+    border-color: var(--ea-teal-hover);
     outline: 0;
-    box-shadow: 0 0 0 3px #E2E8F0;
+    box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.14);
 }
 
 .employee-admin ::deep .form-control:disabled,
 .employee-admin ::deep .form-select:disabled,
 .employee-admin ::deep fieldset:disabled .form-control {
-    color: #0F1D32;
-    background-color: #F1F5F9;
+    color: #475569;
+    background-color: #F5F8FB;
     cursor: not-allowed;
 }
 
@@ -185,154 +209,166 @@
 }
 
 .ea-help {
-    margin: 10px 0 0;
-    color: #0F1D32;
-    font-size: .75rem;
-    line-height: 1.95;
+    margin: 0.45rem 0 0;
+    color: #475569;
+    font-size: 0.76rem;
+    line-height: 1.7;
 }
 
 .employee-admin ::deep .validation-message {
-    margin-top: 7px;
-    color: #182C4A;
-    font-size: .77rem;
-    line-height: 1.8;
+    margin-top: 0.35rem;
+    color: #B91C1C;
+    font-size: 0.77rem;
+    line-height: 1.6;
 }
 
 .employee-admin ::deep .form-control.invalid {
-    border-color: #E2E8F0;
+    border-color: #B91C1C;
 }
 
-/* الأزرار */
+/* Buttons */
 .employee-admin ::deep .btn {
     display: inline-flex;
     justify-content: center;
     align-items: center;
-    gap: 7px;
-    min-height: 42px;
-    padding: 10px 16px;
+    gap: 0.4rem;
+    min-height: 40px;
+    padding: 0.5rem 1rem;
     border-radius: 9px;
-    font-size: .81rem;
-    font-weight: 650;
-    line-height: 1.6;
+    font-size: 0.84rem;
+    font-weight: 700;
+    line-height: 1.5;
     text-decoration: none;
     white-space: normal;
+    transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.16s ease;
 }
 
-.employee-admin ::deep .btn-primary,
+.employee-admin ::deep .btn-primary {
+    color: #FFFFFF;
+    background-color: var(--ea-navy);
+    border-color: var(--ea-navy);
+}
+
+.employee-admin ::deep .btn-primary:hover:not(:disabled) {
+    color: #FFFFFF;
+    background-color: var(--ea-navy-2);
+    border-color: var(--ea-navy-2);
+    transform: translateY(-1px);
+}
+
 .employee-admin ::deep .btn-success {
     color: #FFFFFF;
-    background-color: #182C4A;
-    border-color: #182C4A;
+    background-color: var(--ea-teal);
+    border-color: var(--ea-teal);
 }
 
-.employee-admin ::deep .btn-primary:hover:not(:disabled),
 .employee-admin ::deep .btn-success:hover:not(:disabled) {
     color: #FFFFFF;
-    background-color: #182C4A;
-    border-color: #182C4A;
+    background-color: var(--ea-teal-hover);
+    border-color: var(--ea-teal-hover);
 }
 
 .employee-admin ::deep .btn-outline-primary,
 .employee-admin ::deep .btn-outline-success {
-    color: #182C4A;
+    color: var(--ea-teal);
     background-color: #FFFFFF;
-    border-color: #E2E8F0;
+    border-color: var(--ea-teal-border);
 }
 
 .employee-admin ::deep .btn-outline-primary:hover:not(:disabled),
 .employee-admin ::deep .btn-outline-success:hover:not(:disabled) {
-    color: #182C4A;
-    background-color: #F1F5F9;
-    border-color: #182C4A;
+    color: var(--ea-navy-deep);
+    background-color: var(--ea-teal-bg);
+    border-color: var(--ea-teal);
 }
 
 .employee-admin ::deep .btn-outline-secondary {
-    color: #182C4A;
+    color: var(--ea-navy);
     background-color: #FFFFFF;
-    border-color: #E2E8F0;
+    border-color: #CBD5E1;
 }
 
 .employee-admin ::deep .btn-outline-secondary:hover:not(:disabled) {
-    color: #182C4A;
-    background-color: #F1F5F9;
-    border-color: #E2E8F0;
+    color: var(--ea-navy-deep);
+    background-color: #F5F8FB;
+    border-color: var(--ea-navy);
 }
 
 .employee-admin ::deep .btn-outline-warning {
-    color: #182C4A;
-    background-color: #FFFFFF;
-    border-color: #F1F5F9;
+    color: #78350F;
+    background-color: #FFFBEB;
+    border-color: #FDE68A;
 }
 
-.employee-admin ::deep .btn-outline-warning:hover {
-    color: #0F1D32;
-    background-color: #F8FAFC;
-    border-color: #182C4A;
+.employee-admin ::deep .btn-outline-warning:hover:not(:disabled) {
+    color: #78350F;
+    background-color: #FEF3C7;
+    border-color: #D97706;
 }
 
 .employee-admin ::deep .btn-outline-danger {
-    color: #182C4A;
+    color: #B91C1C;
     background-color: #FFFFFF;
-    border-color: #F1F5F9;
+    border-color: #FECACA;
 }
 
 .employee-admin ::deep .btn-outline-danger:hover:not(:disabled) {
-    color: #182C4A;
-    background-color: #F8FAFC;
-    border-color: #E2E8F0;
+    color: #B91C1C;
+    background-color: #FEF2F2;
+    border-color: #B91C1C;
 }
 
 .employee-admin ::deep .btn-danger {
     color: #FFFFFF;
-    background-color: #182C4A;
-    border-color: #182C4A;
+    background-color: #B91C1C;
+    border-color: #B91C1C;
 }
 
 .employee-admin ::deep .btn-danger:hover:not(:disabled) {
-    background-color: #182C4A;
-    border-color: #182C4A;
+    background-color: #991B1B;
+    border-color: #991B1B;
 }
 
 .employee-admin ::deep .btn:disabled {
-    opacity: .5;
+    opacity: 0.52;
     cursor: not-allowed;
 }
 
 .employee-admin ::deep .btn:focus-visible {
-    outline: 3px solid #14B86E;
-    outline-offset: 3px;
+    outline: 2.5px solid var(--ea-teal-hover);
+    outline-offset: 2px;
     box-shadow: none;
 }
 
-/* جدول الموظفين */
+/* Employee Directory Table */
 .employee-admin .table-responsive {
     border: 1px solid #E2E8F0;
     border-radius: 10px;
     scrollbar-width: thin;
-    scrollbar-color: #E2E8F0 #F8FAFC;
+    scrollbar-color: #CBD5E1 #F5F8FB;
 }
 
 .ea-table {
     min-width: 650px;
     margin-bottom: 0;
-    color: #182C4A;
-    font-size: .82rem;
+    color: var(--ea-navy);
+    font-size: 0.84rem;
     border-color: #E2E8F0;
 }
 
 .ea-table th {
-    padding: 15px 13px;
-    color: #182C4A;
-    background: #F1F5F9;
-    font-size: .77rem;
-    font-weight: 650;
+    padding: 0.85rem 0.9rem;
+    color: #475569;
+    background: #F5F8FB;
+    font-size: 0.77rem;
+    font-weight: 700;
     white-space: nowrap;
 }
 
 .ea-table td {
-    padding: 18px 13px;
+    padding: 0.95rem 0.9rem;
     vertical-align: middle;
-    line-height: 1.9;
+    line-height: 1.75;
 }
 
 .ea-table td:first-child {
@@ -342,13 +378,13 @@
 
 .ea-table td > strong {
     display: block;
-    color: #182C4A;
-    font-size: .87rem;
+    color: var(--ea-navy-deep);
+    font-size: 0.88rem;
     overflow-wrap: anywhere;
 }
 
 .ea-table tbody tr:hover {
-    background-color: #F8FAFC;
+    background-color: #F8FCFB;
 }
 
 .ea-table tbody tr:last-child td {
@@ -356,18 +392,18 @@
 }
 
 .ea-table caption {
-    padding: 13px;
+    padding: 0.75rem 0.9rem;
     border-top: 1px solid #E2E8F0;
-    color: #0F1D32;
-    font-size: .74rem;
-    line-height: 1.8;
+    color: #475569;
+    font-size: 0.75rem;
+    line-height: 1.7;
 }
 
 .ea-email {
     display: block;
-    margin-top: 5px;
-    color: #0F1D32;
-    font-size: .75rem;
+    margin-top: 0.2rem;
+    color: #475569;
+    font-size: 0.77rem;
     overflow-wrap: anywhere;
 }
 
@@ -377,65 +413,72 @@
 
 .ea-table small.ea-muted {
     display: block;
-    margin-top: 6px;
-    font-size: .72rem;
+    margin-top: 0.3rem;
+    font-size: 0.73rem;
+    color: var(--ea-teal);
+    font-weight: 600;
 }
 
-/* حالة الحساب */
+/* Account Status Badges */
 .ea-badge {
-    display: inline-block;
-    padding: 5px 11px;
-    border-radius: 7px;
-    font-size: .73rem;
+    display: inline-flex;
+    align-items: center;
+    padding: 0.24rem 0.7rem;
+    border-radius: 999px;
+    font-size: 0.74rem;
     font-weight: 700;
     white-space: nowrap;
 }
 
 .ea-active {
-    color: #182C4A;
-    background: #F1F5F9;
+    color: var(--ea-teal);
+    background: var(--ea-teal-bg);
+    border: 1px solid var(--ea-teal-border);
 }
 
 .ea-inactive {
-    color: #182C4A;
-    background: #F1F5F9;
+    color: #B91C1C;
+    background: #FEF2F2;
+    border: 1px solid #FECACA;
 }
 
-/* إجراءات كل حساب */
+/* Row Actions */
 .ea-row-actions {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-    min-width: 230px;
+    gap: 0.45rem;
+    min-width: 235px;
 }
 
 .employee-admin .ea-row-actions .btn {
-    min-height: 37px;
-    padding: 7px 9px;
-    font-size: .72rem;
+    min-height: 35px;
+    padding: 0.36rem 0.6rem;
+    font-size: 0.74rem;
     white-space: normal;
 }
 
-/* تأكيد تفعيل الحساب أو تعطيله */
+/* Confirm Disable/Enable Box */
 .ea-confirm {
-    margin-bottom: 22px;
-    padding: 20px;
-    border: 1px solid #F1F5F9;
-    border-inline-start: 4px solid #182C4A;
-    border-radius: 11px;
-    background: #F8FAFC;
-    color: #182C4A;
+    margin-bottom: 1.15rem;
+    padding: 1.1rem 1.2rem;
+    border: 1px solid #FDE68A;
+    border-inline-start: 4px solid #D97706;
+    border-radius: 10px;
+    background: #FFFBEB;
+    color: #78350F;
 }
 
 .ea-confirm > strong {
     display: block;
-    font-size: .95rem;
+    font-size: 0.94rem;
+    color: #78350F;
 }
 
 .ea-confirm p {
-    margin: 12px 0;
-    font-size: .82rem;
-    line-height: 1.95;
+    margin: 0.55rem 0;
+    color: #78350F;
+    font-size: 0.83rem;
+    line-height: 1.8;
     overflow-wrap: anywhere;
 }
 
@@ -443,99 +486,96 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
-    margin-top: 16px;
+    gap: 0.6rem;
+    margin-top: 0.9rem;
 }
 
-/* نموذج تعديل البريد وكلمة المرور */
+/* Inline Email/Password Edit Box */
 .ea-edit {
-    margin-bottom: 22px;
-    padding: 22px;
-    border: 1px solid #E2E8F0;
-    border-inline-start: 4px solid #182C4A;
-    border-radius: 11px;
-    background: #F1F5F9;
+    margin-bottom: 1.15rem;
+    padding: 1.2rem 1.25rem;
+    border: 1px solid var(--ea-teal-border);
+    border-inline-start: 4px solid var(--ea-teal);
+    border-radius: 10px;
+    background: var(--ea-teal-bg);
 }
 
 .ea-edit h3 {
-    margin: 0 0 12px;
-    color: #182C4A;
-    font-size: 1rem;
-    font-weight: 750;
-    line-height: 1.7;
+    margin: 0 0 0.5rem;
+    color: var(--ea-navy-deep);
+    font-size: 0.98rem;
+    font-weight: 700;
+    line-height: 1.5;
 }
 
 .ea-edit-target {
-    margin-bottom: 10px;
-    color: #182C4A;
-    font-size: .82rem;
-    line-height: 1.9;
+    margin-bottom: 0.45rem;
+    color: var(--ea-navy);
+    font-size: 0.83rem;
+    line-height: 1.75;
     overflow-wrap: anywhere;
 }
 
 .ea-edit ::deep form {
-    margin-top: 22px;
+    margin-top: 1rem;
 }
 
-/* رسائل النجاح والخطأ */
+/* Alerts */
 .employee-admin .alert {
-    margin-bottom: 22px;
-    padding: 15px 18px;
+    margin-bottom: 1.15rem;
+    padding: 0.85rem 1.05rem;
     border: 1px solid;
     border-radius: 10px;
-    font-size: .84rem;
-    line-height: 1.95;
+    font-size: 0.85rem;
+    line-height: 1.8;
 }
 
 .employee-admin .alert-success {
-    color: #182C4A;
-    background-color: #F1F5F9;
-    border-color: #E2E8F0;
+    color: var(--ea-teal);
+    background-color: var(--ea-teal-bg);
+    border-color: var(--ea-teal-border);
+    border-inline-start: 4px solid var(--ea-teal);
 }
 
 .employee-admin .alert-warning {
-    color: #182C4A;
-    background-color: #F8FAFC;
-    border-color: #F1F5F9;
+    color: #78350F;
+    background-color: #FFFBEB;
+    border-color: #FDE68A;
+    border-inline-start: 4px solid #D97706;
 }
 
 .employee-admin .alert-danger {
-    color: #182C4A;
-    background-color: #F8FAFC;
-    border-color: #F1F5F9;
+    color: #B91C1C;
+    background-color: #FEF2F2;
+    border-color: #FECACA;
+    border-inline-start: 4px solid #B91C1C;
 }
 
 .ea-empty {
-    padding: 36px 20px;
-    color: #0F1D32;
-    font-size: .87rem;
-    line-height: 1.9;
+    padding: 2rem 1.2rem;
+    color: #475569;
+    font-size: 0.87rem;
+    line-height: 1.8;
     text-align: center;
 }
 
-/* الشاشات المتوسطة */
-@media (max-width: 1150px) {
+/* Tablet */
+@media (max-width: 1100px) {
     .ea-grid {
         grid-template-columns: minmax(0, 1fr);
     }
 }
 
-/* الجوال */
+/* Mobile */
 @media (max-width: 640px) {
-    .employee-admin {
-        margin: 0;
-        padding: 20px 0 32px;
-    }
-
     .ea-header {
         align-items: stretch;
         flex-direction: column;
-        gap: 12px;
+        gap: 0.75rem;
     }
 
     .ea-header > div {
         flex: auto;
-        margin-bottom: 4px;
     }
 
     .ea-header > .btn {
@@ -544,34 +584,34 @@
 
     .ea-stats {
         grid-template-columns: 1fr;
-        gap: 10px;
+        gap: 0.65rem;
     }
 
     .ea-stat {
         display: flex;
         justify-content: space-between;
         align-items: center;
-        gap: 14px;
-        padding: 17px 18px;
+        gap: 0.85rem;
+        padding: 1rem 1.1rem;
     }
 
     .ea-stat strong {
         margin: 0;
-        font-size: 1.6rem;
+        font-size: 1.5rem;
     }
 
     .ea-panel {
-        padding: 18px;
+        padding: 1.05rem;
     }
 
     .ea-filters {
         grid-template-columns: 1fr;
-        gap: 15px;
+        gap: 0.75rem;
     }
 
     .ea-edit,
     .ea-confirm {
-        padding: 17px;
+        padding: 1rem;
     }
 
     .ea-confirm-actions {
@@ -584,10 +624,10 @@
     }
 
     .employee-admin ::deep .btn {
-        min-height: 44px;
+        min-height: 43px;
     }
 
     .employee-admin .ea-row-actions .btn {
-        min-height: 40px;
+        min-height: 38px;
     }
 }
