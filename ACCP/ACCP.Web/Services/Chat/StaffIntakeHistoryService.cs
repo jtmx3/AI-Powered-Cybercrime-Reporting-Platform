@@ -10,6 +10,8 @@ using ACCP.Domain.Enums;
 using ACCP.Infrastructure.Data;
 using ACCP.Infrastructure.Identity;
 using ACCP.Web.Security;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -19,13 +21,19 @@ public sealed class StaffIntakeHistoryService : IStaffIntakeHistoryService
 {
     private readonly IServiceScopeFactory _scopes;
     private readonly CaseAuthorizationService _authorization;
+    private readonly IHttpContextAccessor _httpContextAccessor;
+    private readonly IWebHostEnvironment _environment;
 
     public StaffIntakeHistoryService(
         IServiceScopeFactory scopes,
-        CaseAuthorizationService authorization)
+        CaseAuthorizationService authorization,
+        IHttpContextAccessor httpContextAccessor,
+        IWebHostEnvironment environment)
     {
         _scopes = scopes;
         _authorization = authorization;
+        _httpContextAccessor = httpContextAccessor;
+        _environment = environment;
     }
 
     public async Task<StaffIntakeHistory?> GetForCaseAsync(
@@ -74,10 +82,28 @@ public sealed class StaffIntakeHistoryService : IStaffIntakeHistoryService
                         (_, role) => role.Name)
                     .ToListAsync(cancellationToken);
 
+                // GetCurrentActorAsync already revalidated MFA or the narrowly
+                // scoped local Admin exemption against current account state.
+                // A Blazor circuit may have no live HttpContext; in that case
+                // the returned actor is the authoritative validated principal.
+                var currentContext = _httpContextAccessor.HttpContext;
+                var hasLocalAdminExemption =
+                    roles.Contains(IdentityRoles.Admin) &&
+                    actor.HasRole(IdentityRoles.Admin) &&
+                    (currentContext is null ||
+                     LocalDevelopmentMfaExemption
+                         .HasValidPrincipalClaim(
+                             currentContext.User,
+                             _environment,
+                             account?.Email,
+                             hasAdminRole: true) &&
+                     LocalDevelopmentMfaExemption.IsLoopbackRequest(
+                         currentContext));
+
                 if (account is null ||
                     !account.IsActive ||
                     (!account.TwoFactorEnabled &&
-                     !roles.Contains(IdentityRoles.Admin)) ||
+                     !hasLocalAdminExemption) ||
                     !roles.Contains("OFFICER") ||
                     (account.LockoutEnabled &&
                      account.LockoutEnd > DateTimeOffset.UtcNow))
