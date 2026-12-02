@@ -35,7 +35,7 @@
         <div class="drag-overlay" aria-hidden="true">
             <div class="drag-overlay-card">
                 <i class="bi bi-paperclip"></i>
-                <strong>أفلت الصور أو الملفات هنا</strong>
+                <strong>أفلت الصور أو الملفات الصوتية هنا</strong>
             </div>
         </div>
 
@@ -97,15 +97,15 @@
                                 @if (isUser && media is not null && media.Attachments.Count > 0)
                                 {
                                     <div class="bubble-media-grid">
-                                        @foreach (var item in media.Attachments)
+                                        @foreach (var item in media.Attachments.Where(x => x.Kind != AttachmentKind.Audio))
                                         {
-                                            @if (item.IsImage)
+                                            @if (item.Kind == AttachmentKind.Image && !string.IsNullOrEmpty(item.PreviewUrl))
                                             {
                                                 <button type="button"
                                                         class="bubble-img-btn"
                                                         title="@item.FileName"
                                                         @onclick="() => OpenLightbox(item)">
-                                                    <img src="@item.PreviewDataUrl" alt="@item.FileName" />
+                                                    <img src="@item.PreviewUrl" alt="@item.FileName" />
                                                 </button>
                                             }
                                             else
@@ -117,6 +117,25 @@
                                             }
                                         }
                                     </div>
+
+                                    @if (media.Attachments.Any(x => x.Kind == AttachmentKind.Audio))
+                                    {
+                                        <div class="bubble-voice-list">
+                                            @foreach (var audioFile in media.Attachments.Where(x => x.Kind == AttachmentKind.Audio))
+                                            {
+                                                <div class="bubble-voice-card">
+                                                    <span class="bubble-voice-meta" title="@audioFile.FileName">
+                                                        <i class="bi bi-file-earmark-music-fill" aria-hidden="true"></i>
+                                                        <span>@ShortName(audioFile.FileName)</span>
+                                                    </span>
+                                                    @if (!string.IsNullOrEmpty(audioFile.PreviewUrl))
+                                                    {
+                                                        <audio controls preload="metadata" src="@audioFile.PreviewUrl"></audio>
+                                                    }
+                                                </div>
+                                            }
+                                        </div>
+                                    }
                                 }
 
                                 @if (isUser && media is not null && media.Voices.Count > 0)
@@ -217,7 +236,7 @@
                         {
                             <div class="staged-evidence-notice">
                                 <i class="bi bi-paperclip" aria-hidden="true"></i>
-                                <span>سيُحفظ (@sessionEvidenceFiles.Count) من المرفقات تلقائيًا كأدلة مقيدة ضمن البلاغ.</span>
+                                <span>سيُحفظ (@sessionEvidenceFiles.Count) من الصور/الملفات الصوتية المرفقة تلقائيًا كأدلة مقيدة ضمن البلاغ.</span>
                             </div>
                         }
 
@@ -338,30 +357,52 @@
                             <div class="staged-strip" aria-label="المرفقات">
                                 @foreach (var item in stagedAttachments)
                                 {
-                                    <div class="staged-chip" @key="item.Id">
-                                        @if (item.IsImage)
-                                        {
-                                            <button type="button" class="staged-thumb-btn" @onclick="() => OpenLightbox(item)">
-                                                <img src="@item.PreviewDataUrl" alt="@item.FileName" />
-                                            </button>
-                                        }
-                                        else
-                                        {
-                                            <span class="staged-file-icon" aria-hidden="true">
-                                                <i class="bi bi-file-earmark-pdf"></i>
+                                    @if (item.Kind == AttachmentKind.Audio)
+                                    {
+                                        <div class="staged-voice-pill" @key="item.Id">
+                                            <span class="staged-voice-dur" title="@item.FileName">
+                                                <i class="bi bi-file-earmark-music-fill" aria-hidden="true"></i>
+                                                @ShortName(item.FileName)
                                             </span>
-                                        }
-                                        <div class="staged-chip-meta">
-                                            <span class="staged-chip-name" title="@item.FileName">@item.FileName</span>
-                                            <span class="staged-chip-size">@FormatFileSize(item.FileSizeBytes)</span>
+                                            @if (!string.IsNullOrEmpty(item.PreviewUrl))
+                                            {
+                                                <audio controls preload="metadata" src="@item.PreviewUrl"></audio>
+                                            }
+                                            <button type="button"
+                                                    class="staged-voice-del"
+                                                    aria-label="إزالة @item.FileName"
+                                                    @onclick="() => RemoveStagedAttachmentAsync(item.Id)">
+                                                <i class="bi bi-x-lg" aria-hidden="true"></i>
+                                            </button>
                                         </div>
-                                        <button type="button"
-                                                class="staged-remove-btn"
-                                                aria-label="إزالة @item.FileName"
-                                                @onclick="() => RemoveStagedAttachment(item.Id)">
-                                            <i class="bi bi-x" aria-hidden="true"></i>
-                                        </button>
-                                    </div>
+                                    }
+                                    else
+                                    {
+                                        <div class="staged-chip" @key="item.Id">
+                                            @if (item.Kind == AttachmentKind.Image && !string.IsNullOrEmpty(item.PreviewUrl))
+                                            {
+                                                <button type="button" class="staged-thumb-btn" @onclick="() => OpenLightbox(item)">
+                                                    <img src="@item.PreviewUrl" alt="@item.FileName" />
+                                                </button>
+                                            }
+                                            else
+                                            {
+                                                <span class="staged-file-icon" aria-hidden="true">
+                                                    <i class="bi bi-file-earmark-pdf"></i>
+                                                </span>
+                                            }
+                                            <div class="staged-chip-meta">
+                                                <span class="staged-chip-name" title="@item.FileName">@item.FileName</span>
+                                                <span class="staged-chip-size">@FormatFileSize(item.FileSizeBytes)</span>
+                                            </div>
+                                            <button type="button"
+                                                    class="staged-remove-btn"
+                                                    aria-label="إزالة @item.FileName"
+                                                    @onclick="() => RemoveStagedAttachmentAsync(item.Id)">
+                                                <i class="bi bi-x" aria-hidden="true"></i>
+                                            </button>
+                                        </div>
+                                    }
                                 }
 
                                 @foreach (var clip in stagedVoices)
@@ -384,17 +425,22 @@
                         }
 
                         <form class="composer-dock" @onsubmit="SendMessage" @onsubmit:preventDefault>
-                            <InputFile @key="imageInputKey"
-                                       id="chat-image-input"
-                                       class="d-none"
-                                       accept=".png,.jpg,.jpeg,image/png,image/jpeg"
+                            <InputFile id="chat-image-input"
+                                       style="position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;"
+                                       accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
                                        multiple
                                        disabled="@(busy || isReadingFiles)"
                                        OnChange="HandleImageSelectionAsync" />
 
-                            <InputFile @key="pdfInputKey"
-                                       id="chat-pdf-input"
-                                       class="d-none"
+                            <InputFile id="chat-audio-input"
+                                       style="position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;"
+                                       accept=".mp3,.wav,.m4a,.ogg,.oga,.webm,audio/*"
+                                       multiple
+                                       disabled="@(busy || isReadingFiles)"
+                                       OnChange="HandleAudioSelectionAsync" />
+
+                            <InputFile id="chat-pdf-input"
+                                       style="position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;"
                                        accept=".pdf,application/pdf"
                                        multiple
                                        disabled="@(busy || isReadingFiles)"
@@ -403,29 +449,41 @@
                             @if (attachMenuOpen)
                             {
                                 <div class="attach-backdrop" @onclick="CloseAttachMenu"></div>
-                                <div class="attach-popover" role="menu" aria-label="خيارات الإرفاق">
-                                    <label for="chat-image-input"
-                                           role="menuitem"
-                                           class="attach-option @(AtFileLimit ? "is-disabled" : string.Empty)"
-                                           @onclick="CloseAttachMenu">
+                                <div class="attach-popover" role="menu" aria-label="خيارات الإرفاق" @onclick="CloseAttachMenu">
+                                    <button type="button"
+                                            role="menuitem"
+                                            class="attach-option @(AtFileLimit ? "is-disabled" : string.Empty)"
+                                            disabled="@AtFileLimit"
+                                            onclick="(function(){var el=document.getElementById('chat-image-input');if(el){el.value='';el.click();}})()">
                                         <i class="bi bi-image" aria-hidden="true"></i>
-                                        <span>إرفاق صورة</span>
-                                    </label>
-
-                                    <label for="chat-pdf-input"
-                                           role="menuitem"
-                                           class="attach-option @(AtFileLimit ? "is-disabled" : string.Empty)"
-                                           @onclick="CloseAttachMenu">
-                                        <i class="bi bi-file-earmark-pdf" aria-hidden="true"></i>
-                                        <span>إرفاق ملف</span>
-                                    </label>
+                                        <span class="attach-option-text">
+                                            <strong>رفع صورة</strong>
+                                            <small>PNG / JPG / WEBP</small>
+                                        </span>
+                                    </button>
 
                                     <button type="button"
                                             role="menuitem"
-                                            class="attach-option"
-                                            @onclick="StartVoiceFromMenuAsync">
-                                        <i class="bi bi-mic-fill" aria-hidden="true"></i>
-                                        <span>تسجيل صوتي</span>
+                                            class="attach-option @(AtFileLimit ? "is-disabled" : string.Empty)"
+                                            disabled="@AtFileLimit"
+                                            onclick="(function(){var el=document.getElementById('chat-audio-input');if(el){el.value='';el.click();}})()">
+                                        <i class="bi bi-file-earmark-music" aria-hidden="true"></i>
+                                        <span class="attach-option-text">
+                                            <strong>رفع ملف صوتي</strong>
+                                            <small>MP3 / WAV / M4A / OGG</small>
+                                        </span>
+                                    </button>
+
+                                    <button type="button"
+                                            role="menuitem"
+                                            class="attach-option @(AtFileLimit ? "is-disabled" : string.Empty)"
+                                            disabled="@AtFileLimit"
+                                            onclick="(function(){var el=document.getElementById('chat-pdf-input');if(el){el.value='';el.click();}})()">
+                                        <i class="bi bi-file-earmark-pdf" aria-hidden="true"></i>
+                                        <span class="attach-option-text">
+                                            <strong>رفع ملف PDF</strong>
+                                            <small>مستند حتى 10 MB</small>
+                                        </span>
                                     </button>
                                 </div>
                             }
@@ -433,10 +491,10 @@
                             <div class="composer-pill">
                                 <button type="button"
                                         class="pill-icon-btn @(attachMenuOpen ? "is-open" : string.Empty)"
-                                        aria-label="إرفاق ملف أو صورة أو صوت"
+                                        aria-label="رفع صورة أو ملف صوتي"
                                         aria-expanded="@attachMenuOpen.ToString().ToLowerInvariant()"
                                         disabled="@(busy || isReadingFiles)"
-                                        title="إرفاق"
+                                        title="رفع صورة أو ملف صوتي"
                                         @onclick="ToggleAttachMenu">
                                     <i class="bi bi-plus-lg" aria-hidden="true"></i>
                                 </button>
@@ -446,7 +504,7 @@
                                           class="pill-input"
                                           rows="1"
                                           maxlength="3000"
-                                          placeholder="@(isReadingFiles ? "جارٍ تحميل المرفق…" : "اكتب رسالتك هنا…")"
+                                          placeholder="@(isReadingFiles ? "جارٍ تحميل الملف…" : "اكتب رسالتك هنا…")"
                                           @bind="draft"
                                           @bind:event="oninput"
                                           disabled="@busy"></textarea>
@@ -499,7 +557,7 @@
                     </button>
                 </div>
                 <div class="chat-lightbox-body">
-                    <img src="@lightboxItem.PreviewDataUrl" alt="@lightboxItem.FileName" />
+                    <img src="@lightboxItem.PreviewUrl" alt="@lightboxItem.FileName" />
                 </div>
             </div>
         </div>
@@ -508,7 +566,7 @@
 
 @code {
     private const long MaximumFileBytes = 10 * 1024 * 1024;
-    private const int MaximumSessionFiles = 4;
+    private const int MaximumSessionFiles = 5;
     private const int MaximumVoicesPerTurn = 2;
 
     [SupplyParameterFromQuery(Name = "conversation")]
@@ -552,8 +610,6 @@
 
     private bool attachMenuOpen;
     private bool isReadingFiles;
-    private int imageInputKey;
-    private int pdfInputKey;
     private StagedAttachmentItem? lightboxItem;
 
     private bool isRecording;
@@ -585,7 +641,7 @@
             {
                 mediaModule = await JS.InvokeAsync<IJSObjectReference>(
                     "import",
-                    "./js/wathiq-chat-media.js?v=wathiq8");
+                    "./js/wathiq-chat-media.js?v=wathiq9");
                 dotNetRef = DotNetObjectReference.Create(this);
             }
             catch { }
@@ -599,6 +655,7 @@
                     "initChatHelpers",
                     "#wathiq-chat-shell",
                     "chat-image-input",
+                    "chat-audio-input",
                     "chat-pdf-input",
                     "chat-message",
                     dotNetRef);
@@ -698,19 +755,16 @@
     private void ToggleAttachMenu() => attachMenuOpen = !attachMenuOpen;
     private void CloseAttachMenu() => attachMenuOpen = false;
 
-    private async Task StartVoiceFromMenuAsync()
-    {
-        attachMenuOpen = false;
-        if (!isRecording) await ToggleVoiceRecordingAsync();
-    }
-
     private Task HandleImageSelectionAsync(InputFileChangeEventArgs e) =>
-        HandleFilesAsync(e, allowImages: true, allowPdf: false);
+        HandleFilesAsync(e, AttachmentKind.Image, "chat-image-input");
+
+    private Task HandleAudioSelectionAsync(InputFileChangeEventArgs e) =>
+        HandleFilesAsync(e, AttachmentKind.Audio, "chat-audio-input");
 
     private Task HandlePdfSelectionAsync(InputFileChangeEventArgs e) =>
-        HandleFilesAsync(e, allowImages: false, allowPdf: true);
+        HandleFilesAsync(e, AttachmentKind.Document, "chat-pdf-input");
 
-    private async Task HandleFilesAsync(InputFileChangeEventArgs e, bool allowImages, bool allowPdf)
+    private async Task HandleFilesAsync(InputFileChangeEventArgs e, AttachmentKind expectedKind, string inputId)
     {
         if (busy || loading || blocked || savedCaseId.HasValue || disposed) return;
 
@@ -722,8 +776,9 @@
         try
         {
             var files = e.GetMultipleFiles(MaximumSessionFiles);
-            foreach (var file in files)
+            for (int index = 0; index < files.Count; index++)
             {
+                var file = files[index];
                 if (AtFileLimit)
                 {
                     mediaNotice = $"الحد الأقصى للمرفقات في هذه المحادثة هو {MaximumSessionFiles} ملفات.";
@@ -732,19 +787,25 @@
 
                 var safeName = Path.GetFileName(file.Name);
                 var ext = Path.GetExtension(safeName).ToLowerInvariant();
-                bool isAllowedExt = (allowImages && ext is ".png" or ".jpg" or ".jpeg") || (allowPdf && ext == ".pdf");
-                if (!isAllowedExt)
-                {
-                    mediaNotice = allowImages
-                        ? "يُسمح بالصور بصيغ PNG أو JPG فقط."
-                        : "يُسمح بملفات PDF فقط.";
-                    continue;
-                }
 
                 if (file.Size <= 0 || file.Size > MaximumFileBytes)
                 {
                     mediaNotice = $"الملف «{safeName}» فارغ أو يتجاوز 10 ميغابايت.";
                     continue;
+                }
+
+                // Capture client blob preview URL while input.files is still populated.
+                string clipId = string.Empty;
+                string previewUrl = string.Empty;
+                if (mediaModule is not null && expectedKind is AttachmentKind.Image or AttachmentKind.Audio)
+                {
+                    try
+                    {
+                        var blob = await mediaModule.InvokeAsync<FileBlobResult>("createFileObjectUrl", inputId, index);
+                        clipId = blob.ClipId;
+                        previewUrl = blob.ObjectUrl;
+                    }
+                    catch { }
                 }
 
                 byte[] rawBytes;
@@ -755,64 +816,65 @@
                     rawBytes = ms.ToArray();
                 }
 
-                var (isImage, detectedMime) = DetectAllowedMime(rawBytes, ext);
-                if (detectedMime is null || (isImage && !allowImages) || (!isImage && !allowPdf))
+                var (detectedKind, detectedMime) = DetectAllowedFile(rawBytes, ext);
+                if (detectedMime is null || detectedKind != expectedKind)
                 {
-                    mediaNotice = $"محتوى الملف «{safeName}» لا يطابق صيغته.";
+                    if (!string.IsNullOrEmpty(clipId) && mediaModule is not null)
+                    {
+                        try { await mediaModule.InvokeVoidAsync("revokeClip", clipId); }
+                        catch { }
+                    }
+
+                    mediaNotice = expectedKind switch
+                    {
+                        AttachmentKind.Image => $"الملف «{safeName}» ليس صورة PNG أو JPG أو WEBP صالحة.",
+                        AttachmentKind.Audio => $"الملف «{safeName}» ليس ملفًا صوتيًا صالحًا (MP3 / WAV / M4A / OGG / WEBM).",
+                        _ => $"الملف «{safeName}» ليس ملف PDF صالحًا."
+                    };
                     continue;
                 }
 
-                string previewDataUrl = string.Empty;
-                if (isImage)
+                // Fallback data URL for image if JS module didn't generate a blob URL.
+                if (expectedKind == AttachmentKind.Image && string.IsNullOrEmpty(previewUrl) && rawBytes.Length <= 1024 * 1024)
                 {
-                    try
-                    {
-                        var previewFile = await file.RequestImageFileAsync("image/jpeg", 720, 720);
-                        await using var previewStream = previewFile.OpenReadStream(1024 * 1024, context.Token);
-                        using var previewMs = new MemoryStream();
-                        await previewStream.CopyToAsync(previewMs, context.Token);
-                        previewDataUrl = $"data:image/jpeg;base64,{Convert.ToBase64String(previewMs.ToArray())}";
-                    }
-                    catch
-                    {
-                        previewDataUrl = rawBytes.Length <= 1024 * 1024
-                            ? $"data:{detectedMime};base64,{Convert.ToBase64String(rawBytes)}"
-                            : string.Empty;
-                    }
+                    previewUrl = $"data:{detectedMime};base64,{Convert.ToBase64String(rawBytes)}";
                 }
 
                 stagedAttachments.Add(new StagedAttachmentItem(
                     Guid.NewGuid(),
+                    clipId,
                     safeName,
                     detectedMime,
                     rawBytes.LongLength,
                     rawBytes,
-                    isImage && !string.IsNullOrEmpty(previewDataUrl),
-                    previewDataUrl));
+                    detectedKind,
+                    previewUrl));
             }
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            Logger.LogWarning("Chat file staging failed. Category: {Category}", ex.GetType().Name);
+            Logger.LogWarning("Chat attachment reading failed. Category: {Category}", ex.GetType().Name);
             mediaNotice = "تعذر قراءة الملف المرفق. تأكد من الصيغة والحجم (حتى 10 ميغابايت).";
         }
         finally
         {
             isReadingFiles = false;
-            if (allowImages) imageInputKey++;
-            if (allowPdf) pdfInputKey++;
-            helpersBound = false;
         }
     }
 
-    private void RemoveStagedAttachment(Guid id)
+    private async Task RemoveStagedAttachmentAsync(Guid id)
     {
         var item = stagedAttachments.FirstOrDefault(x => x.Id == id);
-        if (item is not null)
+        if (item is null) return;
+
+        stagedAttachments.Remove(item);
+        if (lightboxItem?.Id == id) lightboxItem = null;
+
+        if (!string.IsNullOrEmpty(item.ClipId) && mediaModule is not null)
         {
-            stagedAttachments.Remove(item);
-            if (lightboxItem?.Id == id) lightboxItem = null;
+            try { await mediaModule.InvokeVoidAsync("revokeClip", item.ClipId); }
+            catch { }
         }
     }
 
@@ -1036,15 +1098,26 @@
         if (string.IsNullOrWhiteSpace(content))
         {
             if (stagedAttachments.Count > 0 && stagedVoices.Count > 0)
+            {
                 content = $"أرفقت {stagedAttachments.Count} مرفق وتسجيلاً صوتياً.";
+            }
             else if (stagedAttachments.Count == 1)
-                content = stagedAttachments[0].IsImage
-                    ? $"أرفقت صورة ({stagedAttachments[0].FileName})."
-                    : $"أرفقت ملفاً ({stagedAttachments[0].FileName}).";
+            {
+                content = stagedAttachments[0].Kind switch
+                {
+                    AttachmentKind.Image => $"أرفقت صورة ({stagedAttachments[0].FileName}).",
+                    AttachmentKind.Audio => $"أرفقت ملفاً صوتياً ({stagedAttachments[0].FileName}).",
+                    _ => $"أرفقت ملفاً ({stagedAttachments[0].FileName})."
+                };
+            }
             else if (stagedAttachments.Count > 1)
+            {
                 content = $"أرفقت {stagedAttachments.Count} مرفقات.";
+            }
             else if (stagedVoices.Count > 0)
+            {
                 content = "أرفقت تسجيلاً صوتياً.";
+            }
         }
 
         if (content.Length is < 2 or > 3000)
@@ -1292,19 +1365,37 @@
             : "يمكنك رفع المرفقات من صفحة تفاصيل البلاغ.";
     }
 
-    private static (bool IsImage, string? Mime) DetectAllowedMime(byte[] bytes, string extension)
+    private static (AttachmentKind Kind, string? Mime) DetectAllowedFile(byte[] bytes, string extension)
     {
         bool isPng = bytes.Length >= 8
             && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47
             && bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A;
         bool isJpeg = bytes.Length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF;
+        bool isRiff = bytes.Length >= 12
+            && bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46;
+        bool isWebp = isRiff && bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50;
         bool isPdf = bytes.Length >= 4 && bytes[0] == 0x25 && bytes[1] == 0x50 && bytes[2] == 0x44 && bytes[3] == 0x46;
+        bool isMp3 = (bytes.Length >= 3 && bytes[0] == 0x49 && bytes[1] == 0x44 && bytes[2] == 0x33)
+            || (bytes.Length >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0);
+        bool isWav = isRiff && bytes[8] == 0x57 && bytes[9] == 0x41 && bytes[10] == 0x56 && bytes[11] == 0x45;
+        bool isOgg = bytes.Length >= 4 && bytes[0] == 0x4F && bytes[1] == 0x67 && bytes[2] == 0x67 && bytes[3] == 0x53;
+        bool isWebm = bytes.Length >= 4 && bytes[0] == 0x1A && bytes[1] == 0x45 && bytes[2] == 0xDF && bytes[3] == 0xA3;
+        bool isM4a = bytes.Length >= 8 && bytes[4] == 0x66 && bytes[5] == 0x74 && bytes[6] == 0x79 && bytes[7] == 0x70;
 
-        if (extension == ".png" && isPng) return (true, "image/png");
-        if ((extension == ".jpg" || extension == ".jpeg") && isJpeg) return (true, "image/jpeg");
-        if (extension == ".pdf" && isPdf) return (false, "application/pdf");
-        return (false, null);
+        if (extension == ".png" && isPng) return (AttachmentKind.Image, "image/png");
+        if ((extension == ".jpg" || extension == ".jpeg") && isJpeg) return (AttachmentKind.Image, "image/jpeg");
+        if (extension == ".webp" && isWebp) return (AttachmentKind.Image, "image/webp");
+        if (extension == ".pdf" && isPdf) return (AttachmentKind.Document, "application/pdf");
+        if (extension == ".mp3" && isMp3) return (AttachmentKind.Audio, "audio/mpeg");
+        if (extension == ".wav" && isWav) return (AttachmentKind.Audio, "audio/wav");
+        if ((extension == ".ogg" || extension == ".oga") && isOgg) return (AttachmentKind.Audio, "audio/ogg");
+        if (extension == ".webm" && isWebm) return (AttachmentKind.Audio, "audio/webm");
+        if (extension == ".m4a" && isM4a) return (AttachmentKind.Audio, "audio/mp4");
+        return (AttachmentKind.Document, null);
     }
+
+    private static string ShortName(string name) =>
+        name.Length <= 18 ? name : $"{name[..15]}…";
 
     private static string FormatDuration(int totalSeconds)
     {
@@ -1339,14 +1430,22 @@
         dotNetRef?.Dispose();
     }
 
+    private enum AttachmentKind
+    {
+        Image,
+        Audio,
+        Document
+    }
+
     private sealed record StagedAttachmentItem(
         Guid Id,
+        string ClipId,
         string FileName,
         string ContentType,
         long FileSizeBytes,
         byte[] RawBytes,
-        bool IsImage,
-        string PreviewDataUrl);
+        AttachmentKind Kind,
+        string PreviewUrl);
 
     private sealed record StagedVoiceClip(
         string ClipId,
@@ -1363,5 +1462,11 @@
         public bool Started { get; set; }
         public bool Transcribing { get; set; }
         public string Error { get; set; } = string.Empty;
+    }
+
+    private sealed class FileBlobResult
+    {
+        public string ClipId { get; set; } = string.Empty;
+        public string ObjectUrl { get; set; } = string.Empty;
     }
 }

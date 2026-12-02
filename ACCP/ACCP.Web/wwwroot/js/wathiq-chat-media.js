@@ -1,4 +1,4 @@
-// WATHIQ — Minimal Chatbot Media Helpers (Voice Recording, Arabic STT, Drag-Drop & Paste)
+// WATHIQ — Chatbot Media Helpers (Image/Audio/PDF Upload Previews, Voice Recording & Arabic STT)
 
 const state = {
     mediaRecorder: null,
@@ -34,50 +34,61 @@ function pickMimeType() {
     return "";
 }
 
-function forwardFiles(fileList, imageInputId, pdfInputId) {
+function forwardToInput(files, inputId, defaultPrefix) {
+    if (!files || files.length === 0) return false;
+    const input = document.getElementById(inputId);
+    if (!input) return false;
+
+    const dt = new DataTransfer();
+    for (const f of files) {
+        if (f.name) {
+            dt.items.add(f);
+        } else {
+            const ext = f.type === "image/png" ? "png" : f.type === "image/webp" ? "webp" : "jpg";
+            dt.items.add(new File([f], `${defaultPrefix}-${Date.now()}.${ext}`, { type: f.type || "image/png" }));
+        }
+    }
+    input.files = dt.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+}
+
+function forwardDroppedFiles(fileList, imageInputId, audioInputId, pdfInputId) {
     if (!fileList || fileList.length === 0) return false;
     const files = Array.from(fileList);
 
     const images = files.filter((f) =>
-        f && (f.type === "image/png" || f.type === "image/jpeg" || /\.(png|jpe?g)$/i.test(f.name || ""))
+        f && (f.type === "image/png" || f.type === "image/jpeg" || f.type === "image/webp" || /\.(png|jpe?g|webp)$/i.test(f.name || ""))
+    );
+    const audios = files.filter((f) =>
+        f && (f.type.startsWith("audio/") || /\.(mp3|wav|m4a|ogg|oga|webm)$/i.test(f.name || ""))
     );
     const pdfs = files.filter((f) =>
         f && (f.type === "application/pdf" || /\.pdf$/i.test(f.name || ""))
     );
 
-    let forwarded = false;
-
-    if (images.length > 0) {
-        const imgInput = document.getElementById(imageInputId);
-        if (imgInput) {
-            const dt = new DataTransfer();
-            for (const f of images) {
-                const named = f.name
-                    ? f
-                    : new File([f], `screenshot-${Date.now()}.${f.type === "image/png" ? "png" : "jpg"}`, { type: f.type || "image/png" });
-                dt.items.add(named);
-            }
-            imgInput.files = dt.files;
-            imgInput.dispatchEvent(new Event("change", { bubbles: true }));
-            forwarded = true;
-        }
-    }
-
-    if (pdfs.length > 0) {
-        const pdfInput = document.getElementById(pdfInputId);
-        if (pdfInput) {
-            const dt = new DataTransfer();
-            for (const f of pdfs) dt.items.add(f);
-            pdfInput.files = dt.files;
-            pdfInput.dispatchEvent(new Event("change", { bubbles: true }));
-            forwarded = true;
-        }
-    }
-
-    return forwarded;
+    let ok = false;
+    if (images.length > 0) ok = forwardToInput(images, imageInputId, "screenshot") || ok;
+    if (audios.length > 0) ok = forwardToInput(audios, audioInputId, "audio") || ok;
+    if (pdfs.length > 0) ok = forwardToInput(pdfs, pdfInputId, "document") || ok;
+    return ok;
 }
 
-export function initChatHelpers(dropZoneSelector, imageInputId, pdfInputId, textareaId, dotNetRef) {
+export function createFileObjectUrl(inputId, fileIndex) {
+    const input = document.getElementById(inputId);
+    if (!input || !input.files || fileIndex < 0 || fileIndex >= input.files.length) {
+        return { clipId: "", objectUrl: "" };
+    }
+    const file = input.files[fileIndex];
+    if (!file) return { clipId: "", objectUrl: "" };
+
+    const clipId = `file-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const objectUrl = URL.createObjectURL(file);
+    state.clips.set(clipId, objectUrl);
+    return { clipId, objectUrl };
+}
+
+export function initChatHelpers(dropZoneSelector, imageInputId, audioInputId, pdfInputId, textareaId, dotNetRef) {
     cleanupDomListeners();
     state.dotNetRef = dotNetRef;
 
@@ -105,7 +116,7 @@ export function initChatHelpers(dropZoneSelector, imageInputId, pdfInputId, text
             dragDepth = 0;
             dropZone.classList.remove("is-dragover");
             if (e.dataTransfer?.files?.length) {
-                forwardFiles(e.dataTransfer.files, imageInputId, pdfInputId);
+                forwardDroppedFiles(e.dataTransfer.files, imageInputId, audioInputId, pdfInputId);
             }
         };
 
@@ -130,7 +141,7 @@ export function initChatHelpers(dropZoneSelector, imageInputId, pdfInputId, text
         };
         const onPaste = (e) => {
             const items = e.clipboardData?.files;
-            if (items && items.length > 0 && forwardFiles(items, imageInputId, pdfInputId)) {
+            if (items && items.length > 0 && forwardDroppedFiles(items, imageInputId, audioInputId, pdfInputId)) {
                 e.preventDefault();
             }
         };

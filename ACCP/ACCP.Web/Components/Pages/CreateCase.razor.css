@@ -713,12 +713,12 @@
     align-items: center;
     gap: 0.65rem;
     width: 100%;
-    padding: 0.6rem 0.78rem;
+    padding: 0.58rem 0.78rem;
     border: 0;
     border-radius: 9px;
     background: transparent;
     color: #0F2A47;
-    font-size: 0.86rem;
+    font-size: 0.85rem;
     font-weight: 600;
     text-align: right;
     cursor: pointer;
@@ -726,25 +726,46 @@
     transition: background-color 0.14s ease, color 0.14s ease;
 }
 
+.attach-option-text {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.35;
+}
+
+.attach-option-text strong {
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: inherit;
+}
+
+.attach-option-text small {
+    font-size: 0.7rem;
+    font-weight: 500;
+    color: #475569;
+    direction: ltr;
+    text-align: right;
+}
+
 .attach-option i {
-    width: 28px;
-    height: 28px;
-    border-radius: 8px;
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
     background: #F0FDFA;
     color: #0F766E;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 0.95rem;
+    font-size: 1rem;
     flex-shrink: 0;
 }
 
-.attach-option:hover:not(.is-disabled) {
+.attach-option:hover:not(.is-disabled):not(:disabled) {
     background: #F0FDFA;
     color: #0F766E;
 }
 
-.attach-option.is-disabled {
+.attach-option.is-disabled,
+.attach-option:disabled {
     opacity: 0.45;
     pointer-events: none;
 }

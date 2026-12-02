@@ -593,31 +593,91 @@ public class EvidenceService : IEvidenceService
             fileBytes[0] == 0xFF &&
             fileBytes[1] == 0xD8 &&
             fileBytes[2] == 0xFF;
+        bool isRiff =
+            fileBytes.Length >= 12 &&
+            fileBytes[0] == 0x52 &&
+            fileBytes[1] == 0x49 &&
+            fileBytes[2] == 0x46 &&
+            fileBytes[3] == 0x46;
+        bool isWebp =
+            isRiff &&
+            fileBytes[8] == 0x57 &&
+            fileBytes[9] == 0x45 &&
+            fileBytes[10] == 0x42 &&
+            fileBytes[11] == 0x50;
         bool isPdf =
             fileBytes.Length >= 4 &&
             fileBytes[0] == 0x25 &&
             fileBytes[1] == 0x50 &&
             fileBytes[2] == 0x44 &&
             fileBytes[3] == 0x46;
+        bool isMp3 =
+            (fileBytes.Length >= 3 &&
+             fileBytes[0] == 0x49 &&
+             fileBytes[1] == 0x44 &&
+             fileBytes[2] == 0x33) ||
+            (fileBytes.Length >= 2 &&
+             fileBytes[0] == 0xFF &&
+             (fileBytes[1] & 0xE0) == 0xE0);
+        bool isWav =
+            isRiff &&
+            fileBytes[8] == 0x57 &&
+            fileBytes[9] == 0x41 &&
+            fileBytes[10] == 0x56 &&
+            fileBytes[11] == 0x45;
+        bool isOgg =
+            fileBytes.Length >= 4 &&
+            fileBytes[0] == 0x4F &&
+            fileBytes[1] == 0x67 &&
+            fileBytes[2] == 0x67 &&
+            fileBytes[3] == 0x53;
+        bool isWebm =
+            fileBytes.Length >= 4 &&
+            fileBytes[0] == 0x1A &&
+            fileBytes[1] == 0x45 &&
+            fileBytes[2] == 0xDF &&
+            fileBytes[3] == 0xA3;
+        bool isM4a =
+            fileBytes.Length >= 8 &&
+            fileBytes[4] == 0x66 &&
+            fileBytes[5] == 0x74 &&
+            fileBytes[6] == 0x79 &&
+            fileBytes[7] == 0x70;
         if (extension == ".png" && isPng)
         {
-            return (
-                EvidenceType.Image,
-                "image/png");
+            return (EvidenceType.Image, "image/png");
         }
-        if ((extension == ".jpg" ||
-             extension == ".jpeg") &&
-            isJpeg)
+        if ((extension == ".jpg" || extension == ".jpeg") && isJpeg)
         {
-            return (
-                EvidenceType.Image,
-                "image/jpeg");
+            return (EvidenceType.Image, "image/jpeg");
+        }
+        if (extension == ".webp" && isWebp)
+        {
+            return (EvidenceType.Image, "image/webp");
         }
         if (extension == ".pdf" && isPdf)
         {
-            return (
-                EvidenceType.Document,
-                "application/pdf");
+            return (EvidenceType.Document, "application/pdf");
+        }
+        if (extension == ".mp3" && isMp3)
+        {
+            return (EvidenceType.Audio, "audio/mpeg");
+        }
+        if (extension == ".wav" && isWav)
+        {
+            return (EvidenceType.Audio, "audio/wav");
+        }
+        if ((extension == ".ogg" || extension == ".oga") && isOgg)
+        {
+            return (EvidenceType.Audio, "audio/ogg");
+        }
+        if (extension == ".webm" && isWebm)
+        {
+            return (EvidenceType.Audio, "audio/webm");
+        }
+        if (extension == ".m4a" && isM4a)
+        {
+            return (EvidenceType.Audio, "audio/mp4");
         }
         throw new InvalidOperationException(
             "نوع الملف غير مسموح أو محتواه لا يطابق امتداده.");
