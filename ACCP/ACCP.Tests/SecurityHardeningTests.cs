@@ -631,6 +631,270 @@ public sealed class SecurityHardeningTests
         Assert.False(db.Database.HasPendingModelChanges());
     }
 
+    // --- Topic 2: Full CSP Enforcement, HashiCorp Vault KMS, and ClamAV INSTREAM ---
+
+    [Fact]
+    public void SecurityHeadersMiddleware_UpgradesAntiforgeryCspAndPreservesStrictSandbox()
+    {
+        // Blazor Antiforgery sets minimal "frame-ancestors 'self'" -> must be upgraded to full Zero-Trust CSP.
+        var upgraded = ACCP.Web.Security.SecurityHeadersMiddleware.ResolveEffectiveCsp("frame-ancestors 'self'");
+        Assert.Contains("default-src 'self'", upgraded);
+        Assert.Contains("script-src 'self'", upgraded);
+        Assert.Contains("frame-ancestors 'none'", upgraded);
+        Assert.Contains("media-src 'self' blob: data:", upgraded);
+
+        // Missing header -> full Zero-Trust CSP.
+        var fromEmpty = ACCP.Web.Security.SecurityHeadersMiddleware.ResolveEffectiveCsp(null);
+        Assert.Equal(upgraded, fromEmpty);
+
+        // Stricter endpoint-specific sandbox policy -> preserved verbatim.
+        var sandbox = "default-src 'none'; sandbox";
+        Assert.Equal(sandbox, ACCP.Web.Security.SecurityHeadersMiddleware.ResolveEffectiveCsp(sandbox));
+    }
+
+    [Fact]
+    public void HashiCorpVaultKeyProvider_LoadsKv2MasterKeyAndDerivesIsolatedSubkeys()
+    {
+        var rawMasterKey = RandomNumberGenerator.GetBytes(32);
+        var keyB64 = Convert.ToBase64String(rawMasterKey);
+        string? capturedToken = null;
+        Uri? capturedUri = null;
+
+        using var handler = new StubHttpMessageHandler(req =>
+        {
+            capturedUri = req.RequestUri;
+            capturedToken = req.Headers.TryGetValues("X-Vault-Token", out var vals)
+                ? vals.FirstOrDefault()
+                : null;
+
+            var payload = $$"""
+            {
+              "data": {
+                "data": { "master_key_base64": "{{keyB64}}" },
+                "metadata": { "version": 4 }
+              }
+            }
+            """;
+
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(payload, Encoding.UTF8, "application/json")
+            };
+        });
+
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Security:KeyManagement:Vault:Address"] = "http://vault.internal:8200",
+                ["Security:KeyManagement:Vault:Token"] = "test-vault-token-xyz",
+                ["Security:KeyManagement:Vault:Mount"] = "secret",
+                ["Security:KeyManagement:Vault:SecretPath"] = "wathiq/kms"
+            })
+            .Build();
+
+        using var vaultKms = new HashiCorpVaultKeyProvider(
+            config,
+            NullLogger<HashiCorpVaultKeyProvider>.Instance,
+            handler);
+
+        Assert.Equal("vault-v4", vaultKms.KeyVersion);
+        Assert.Equal("test-vault-token-xyz", capturedToken);
+        Assert.Equal("http://vault.internal:8200/v1/secret/data/wathiq/kms", capturedUri?.ToString());
+
+        var keyA = vaultKms.DeriveKey("db:cybercase:title", 32);
+        var keyB = vaultKms.DeriveKey("evidence-file-at-rest", 32);
+        Assert.Equal(32, keyA.Length);
+        Assert.NotEqual(keyA, keyB);
+
+        // Verify full AES-256-GCM round-trip using Vault-backed KMS provider.
+        var crypto = new AesGcmDataEncryptionService(vaultKms);
+        var cipher = crypto.EncryptString("بلاغ سري للغاية", "db:cybercase:title");
+        Assert.StartsWith("enc:v1:", cipher);
+        Assert.Equal("بلاغ سري للغاية", crypto.DecryptString(cipher, "db:cybercase:title"));
+    }
+
+    [Fact]
+    public void HashiCorpVaultKeyProvider_FailsClosedOnMissingTokenOrVaultError()
+    {
+        var missingTokenConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Security:KeyManagement:Vault:Address"] = "http://vault.internal:8200"
+            })
+            .Build();
+
+        Assert.Throws<InvalidOperationException>(() =>
+            new HashiCorpVaultKeyProvider(
+                missingTokenConfig,
+                NullLogger<HashiCorpVaultKeyProvider>.Instance));
+
+        using var forbiddenHandler = new StubHttpMessageHandler(_ =>
+            new HttpResponseMessage(System.Net.HttpStatusCode.Forbidden));
+
+        var validConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Security:KeyManagement:Vault:Address"] = "http://vault.internal:8200",
+                ["Security:KeyManagement:Vault:Token"] = "revoked-token"
+            })
+            .Build();
+
+        Assert.Throws<InvalidOperationException>(() =>
+            new HashiCorpVaultKeyProvider(
+                validConfig,
+                NullLogger<HashiCorpVaultKeyProvider>.Instance,
+                forbiddenHandler));
+    }
+
+    [Fact]
+    public void HashiCorpVaultKeyProvider_FailsClosedOnWeakKey()
+    {
+        var weakJson = """{"data":{"data":{"master_key_base64":"c2hvcnQ="},"metadata":{"version":1}}}""";
+        using var weakHandler = new StubHttpMessageHandler(_ =>
+            new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(weakJson, Encoding.UTF8, "application/json")
+            });
+
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Security:KeyManagement:Vault:Address"] = "http://vault.internal:8200",
+                ["Security:KeyManagement:Vault:Token"] = "valid-token"
+            })
+            .Build();
+
+        Assert.Throws<InvalidOperationException>(() =>
+            new HashiCorpVaultKeyProvider(
+                config,
+                NullLogger<HashiCorpVaultKeyProvider>.Instance,
+                weakHandler));
+    }
+
+    [Fact]
+    public async Task ClamAvScanner_StreamsInstreamProtocolAndDetectsInfectedPayload()
+    {
+        byte[]? capturedWireBytes = null;
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Security:Antivirus:ClamAv:Enabled"] = "true",
+                ["Security:Antivirus:ClamAv:FailClosed"] = "true"
+            })
+            .Build();
+
+        var scanner = new ClamAvEvidenceMalwareScanner(
+            new HeuristicEvidenceMalwareScanner(),
+            config,
+            NullLogger<ClamAvEvidenceMalwareScanner>.Instance,
+            _ => Task.FromResult<Stream>(new FakeClamdStream(
+                "stream: Win.Trojan.Generic-999 FOUND\0",
+                written => capturedWireBytes = written)));
+
+        byte[] benignLookingFile = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02];
+        var result = await scanner.ScanAsync(benignLookingFile, ".png");
+
+        Assert.False(result.IsClean);
+        Assert.Equal("Win.Trojan.Generic-999", result.ThreatName);
+        Assert.NotNull(capturedWireBytes);
+        Assert.StartsWith("zINSTREAM\0", Encoding.ASCII.GetString(capturedWireBytes!, 0, 10));
+        // Must end with 4-byte zero chunk terminator.
+        Assert.Equal([0, 0, 0, 0], capturedWireBytes![^4..]);
+    }
+
+    [Fact]
+    public async Task ClamAvScanner_AllowsCleanPayloadWhenClamdReturnsOk()
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Security:Antivirus:ClamAv:Enabled"] = "true",
+                ["Security:Antivirus:ClamAv:FailClosed"] = "true"
+            })
+            .Build();
+
+        var scanner = new ClamAvEvidenceMalwareScanner(
+            new HeuristicEvidenceMalwareScanner(),
+            config,
+            NullLogger<ClamAvEvidenceMalwareScanner>.Instance,
+            _ => Task.FromResult<Stream>(new FakeClamdStream("stream: OK\0", _ => { })));
+
+        byte[] cleanBytes = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x10, 0x20];
+        var result = await scanner.ScanAsync(cleanBytes, ".png");
+
+        Assert.True(result.IsClean);
+    }
+
+    [Fact]
+    public async Task ClamAvScanner_FailsClosedWhenDaemonIsUnreachable()
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Security:Antivirus:ClamAv:Enabled"] = "true",
+                ["Security:Antivirus:ClamAv:FailClosed"] = "true"
+            })
+            .Build();
+
+        var scanner = new ClamAvEvidenceMalwareScanner(
+            new HeuristicEvidenceMalwareScanner(),
+            config,
+            NullLogger<ClamAvEvidenceMalwareScanner>.Instance,
+            _ => throw new System.Net.Sockets.SocketException());
+
+        byte[] bytes = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        var result = await scanner.ScanAsync(bytes, ".png");
+
+        Assert.False(result.IsClean);
+        Assert.Equal("ClamAV-Unavailable", result.ThreatName);
+    }
+
+    private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responder)
+        : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(responder(request));
+
+        protected override HttpResponseMessage Send(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            responder(request);
+    }
+
+    private sealed class FakeClamdStream(string reply, Action<byte[]> onFlushed) : Stream
+    {
+        private readonly MemoryStream _written = new();
+        private readonly MemoryStream _replyStream = new(Encoding.ASCII.GetBytes(reply));
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => _replyStream.Length;
+        public override long Position { get => _replyStream.Position; set => throw new NotSupportedException(); }
+
+        public override void Flush() => onFlushed(_written.ToArray());
+        public override Task FlushAsync(CancellationToken cancellationToken)
+        {
+            onFlushed(_written.ToArray());
+            return Task.CompletedTask;
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => _replyStream.Read(buffer, offset, count);
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            _replyStream.ReadAsync(buffer, cancellationToken);
+        public override void Write(byte[] buffer, int offset, int count) => _written.Write(buffer, offset, count);
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            _written.Write(buffer.Span);
+            return ValueTask.CompletedTask;
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+    }
+
     private static byte[] BuildSyntheticWebpWithExif(string exifText, string xmpText)
     {
         using var ms = new MemoryStream();

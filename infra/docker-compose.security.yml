@@ -1,0 +1,160 @@
+# ==============================================================================
+# WATHIQ / ACCP — Zero-Trust Segmented VPC Security Stack
+# ==============================================================================
+# Network Architecture (Phase 1 — VPC Isolation):
+#   - public_edge      : ONLY nginx-waf is exposed to the outside world (80/443).
+#   - private_backend  : internal: true (NO internet routing, NO published ports!)
+#                        Hosts ACCP.Web, SQL Server, HashiCorp Vault, and ClamAV.
+#
+# Quick start:
+#   1. ./infra/nginx/generate-dev-cert.sh
+#   2. docker compose -f infra/docker-compose.security.yml up -d --build
+#   (Optional ClamAV antivirus daemon: add `--profile av`)
+# ==============================================================================
+
+services:
+  # ----------------------------------------------------------------------------
+  # 1. Edge WAF & TLS 1.3 Gateway (ONLY service exposed on public_edge)
+  # ----------------------------------------------------------------------------
+  nginx-waf:
+    image: nginx:1.27-alpine
+    container_name: wathiq-nginx-waf
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/wathiq-waf.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/certs:/etc/nginx/certs:ro
+    networks:
+      - public_edge
+      - private_backend
+    depends_on:
+      - wathiq-web
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+
+  # ----------------------------------------------------------------------------
+  # 2. HashiCorp Vault KMS (Phase 2 — Isolated Key Vault on private_backend ONLY)
+  # ----------------------------------------------------------------------------
+  vault:
+    image: hashicorp/vault:1.18
+    container_name: wathiq-vault-kms
+    restart: unless-stopped
+    environment:
+      VAULT_DEV_ROOT_TOKEN_ID: ${WATHIQ_VAULT_TOKEN:-wathiq-local-kms-token-change-me}
+      VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+    cap_add:
+      - IPC_LOCK
+    networks:
+      - private_backend
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+
+  vault-init:
+    image: hashicorp/vault:1.18
+    container_name: wathiq-vault-init
+    depends_on:
+      - vault
+    environment:
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: ${WATHIQ_VAULT_TOKEN:-wathiq-local-kms-token-change-me}
+      WATHIQ_MASTER_KEY_B64: ${ACCP_DATA_ENCRYPTION_KEY:-}
+    volumes:
+      - ./vault/init-vault.sh:/init-vault.sh:ro
+    entrypoint: ["/bin/sh", "/init-vault.sh"]
+    networks:
+      - private_backend
+    restart: "no"
+
+  # ----------------------------------------------------------------------------
+  # 3. SQL Server 2022 (Phase 1 & 2 — Strictly Isolated, ZERO Public Ports!)
+  # ----------------------------------------------------------------------------
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: wathiq-sqlserver
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "Express"
+      MSSQL_SA_PASSWORD: ${WATHIQ_SQL_PASSWORD:-Wathiq!StrongDbPass#2026}
+    volumes:
+      - wathiq_sql_data:/var/opt/mssql
+    networks:
+      - private_backend
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 2g
+
+  # ----------------------------------------------------------------------------
+  # 4. ClamAV Antivirus Daemon (Optional Phase 3 Profile: `--profile av`)
+  # ----------------------------------------------------------------------------
+  clamav:
+    image: clamav/clamav:1.4
+    container_name: wathiq-clamav
+    profiles: ["av"]
+    restart: unless-stopped
+    networks:
+      - private_backend
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 2g
+
+  # ----------------------------------------------------------------------------
+  # 5. WATHIQ / ACCP Application (Non-Root Container on private_backend ONLY)
+  # ----------------------------------------------------------------------------
+  wathiq-web:
+    build:
+      context: ../ACCP
+      dockerfile: Dockerfile
+    container_name: wathiq-web
+    restart: unless-stopped
+    depends_on:
+      vault-init:
+        condition: service_completed_successfully
+      sqlserver:
+        condition: service_started
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      AllowedHosts: ${WATHIQ_ALLOWED_HOSTS:-localhost;127.0.0.1}
+      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=ACCP_DB;User Id=sa;Password=${WATHIQ_SQL_PASSWORD:-Wathiq!StrongDbPass#2026};Encrypt=True;TrustServerCertificate=True;MultipleActiveResultSets=True"
+      Security__ForwardedHeaders__KnownNetworks__0: "172.28.0.0/24"
+      Security__KeyManagement__Provider: "HashiCorpVault"
+      Security__KeyManagement__Vault__Address: "http://vault:8200"
+      Security__KeyManagement__Vault__Mount: "secret"
+      Security__KeyManagement__Vault__SecretPath: "wathiq/kms"
+      Security__KeyManagement__Vault__KeyField: "master_key_base64"
+      VAULT_TOKEN: ${WATHIQ_VAULT_TOKEN:-wathiq-local-kms-token-change-me}
+      Security__Antivirus__ClamAv__Enabled: ${WATHIQ_CLAMAV_ENABLED:-false}
+      Security__Antivirus__ClamAv__Host: "clamav"
+      Security__Antivirus__ClamAv__Port: "3310"
+      Security__Antivirus__ClamAv__FailClosed: "true"
+      ACCP_ADMIN_EMAIL: ${ACCP_ADMIN_EMAIL:-}
+      ACCP_ADMIN_PASSWORD: ${ACCP_ADMIN_PASSWORD:-}
+    volumes:
+      - wathiq_evidence_data:/app/App_Data/Evidence
+      - wathiq_dp_keys:/app/App_Data/DataProtectionKeys
+    networks:
+      - private_backend
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+
+networks:
+  public_edge:
+    driver: bridge
+  private_backend:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+
+volumes:
+  wathiq_sql_data:
+  wathiq_evidence_data:
+  wathiq_dp_keys:

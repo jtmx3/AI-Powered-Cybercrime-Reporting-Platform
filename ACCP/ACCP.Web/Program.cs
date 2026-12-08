@@ -101,15 +101,45 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
             }
         }
     }
+
+    var configuredNetworks = builder.Configuration
+        .GetSection("Security:ForwardedHeaders:KnownNetworks")
+        .Get<string[]>();
+
+    if (configuredNetworks is { Length: > 0 })
+    {
+        foreach (var cidr in configuredNetworks)
+        {
+            if (!string.IsNullOrWhiteSpace(cidr) &&
+                System.Net.IPNetwork.TryParse(cidr.Trim(), out var network))
+            {
+                options.KnownIPNetworks.Add(network);
+            }
+        }
+    }
 });
 
 builder.Services.AddHttpContextAccessor();
 
-// المرحلة 2: إدارة المفاتيح (KMS)، التشفير AES-256-GCM، إخفاء PII، وفحص الأدلة.
-builder.Services.AddSingleton<ISecretKeyProvider, EnvironmentKeyManagementService>();
+// المرحلة 2: إدارة المفاتيح (KMS: Environment أو HashiCorp Vault)، التشفير AES-256-GCM، إخفاء PII، وفحص الأدلة (Heuristic + ClamAV).
+var kmsProvider = (builder.Configuration["Security:KeyManagement:Provider"] ?? "Environment").Trim();
+if (string.Equals(kmsProvider, "HashiCorpVault", StringComparison.OrdinalIgnoreCase))
+{
+    builder.Services.AddSingleton<ISecretKeyProvider, HashiCorpVaultKeyProvider>();
+}
+else
+{
+    builder.Services.AddSingleton<ISecretKeyProvider, EnvironmentKeyManagementService>();
+}
+
 builder.Services.AddSingleton<IDataEncryptionService, AesGcmDataEncryptionService>();
 builder.Services.AddSingleton<IPiiMaskingService, PiiMaskingService>();
-builder.Services.AddSingleton<IEvidenceMalwareScanner, HeuristicEvidenceMalwareScanner>();
+builder.Services.AddSingleton<HeuristicEvidenceMalwareScanner>();
+builder.Services.AddSingleton<IEvidenceMalwareScanner>(sp =>
+    new ClamAvEvidenceMalwareScanner(
+        sp.GetRequiredService<HeuristicEvidenceMalwareScanner>(),
+        sp.GetRequiredService<IConfiguration>(),
+        sp.GetRequiredService<ILogger<ClamAvEvidenceMalwareScanner>>()));
 
 var connectionString =
     builder.Configuration.GetConnectionString("DefaultConnection")

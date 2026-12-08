@@ -24,14 +24,15 @@ RepairBackups/
 SecurityFileBackups/
 
 # Sensitive runtime data & cryptographic keys (NEVER commit to Git)
-App_Data/Evidence/
-App_Data/DataProtectionKeys/
+**/App_Data/Evidence/
+**/App_Data/DataProtectionKeys/
 secrets.json
 appsettings.Production.json
 appsettings.Local.json
 *.pfx
 *.key
 *.pem
+infra/nginx/certs/
 .env
 .env.*
 

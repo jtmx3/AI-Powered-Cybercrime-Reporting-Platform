@@ -65,9 +65,11 @@ public static class SecurityHeadersMiddleware
                     headers["Cross-Origin-Resource-Policy"] = "same-origin";
                 }
 
-                if (!headers.ContainsKey("Content-Security-Policy"))
+                var existingCsp = headers["Content-Security-Policy"].ToString();
+                var effectiveCsp = ResolveEffectiveCsp(existingCsp);
+                if (!string.Equals(existingCsp, effectiveCsp, StringComparison.Ordinal))
                 {
-                    headers["Content-Security-Policy"] = DefaultCsp;
+                    headers["Content-Security-Policy"] = effectiveCsp;
                 }
 
                 return Task.CompletedTask;
@@ -75,5 +77,21 @@ public static class SecurityHeadersMiddleware
 
             await next(context);
         });
+    }
+
+    /// <summary>
+    /// Preserves stricter endpoint-specific policies (such as evidence sandbox "default-src 'none'")
+    /// while upgrading missing headers or ASP.NET Antiforgery's minimal "frame-ancestors 'self'"
+    /// default to the full Zero-Trust Content-Security-Policy.
+    /// </summary>
+    public static string ResolveEffectiveCsp(string? existingHeader)
+    {
+        if (!string.IsNullOrWhiteSpace(existingHeader) &&
+            existingHeader.Contains("default-src", StringComparison.OrdinalIgnoreCase))
+        {
+            return existingHeader;
+        }
+
+        return DefaultCsp;
     }
 }
