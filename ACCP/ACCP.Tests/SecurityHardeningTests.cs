@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
+using ACCP.Application.Auditing;
 using ACCP.Application.Chat;
 using ACCP.Application.EvidenceManagement;
 using ACCP.Application.Security;
@@ -847,6 +848,247 @@ public sealed class SecurityHardeningTests
 
         Assert.False(result.IsClean);
         Assert.Equal("ClamAV-Unavailable", result.ThreatName);
+    }
+
+    // --- Topic 3: Forensic AuditLog HMAC-SHA256 Hash Chain ---
+
+    [Fact]
+    public async Task AuditHashChain_SealsSequentialEntriesAndVerifiesIntactChain()
+    {
+        await using var conn = new SqliteConnection("Data Source=:memory:");
+        await conn.OpenAsync();
+        var options = new DbContextOptionsBuilder<AccpDbContext>().UseSqlite(conn).Options;
+        await using var db = new EncryptedSqliteTestContext(options, CreateTestCrypto(out var kms));
+        await db.Database.EnsureCreatedAsync();
+
+        var audit = new AuditService(db, new PiiMaskingService(), kms);
+        var e1 = await audit.WriteAsync(new AuditLogRequest
+        {
+            Action = AuditAction.UserLoggedIn,
+            ActorRole = "OFFICER",
+            EntityType = "ApplicationUser",
+            Description = "تسجيل دخول ضابط التحقيق.",
+            CorrelationId = "req-001"
+        });
+        var e2 = await audit.WriteAsync(new AuditLogRequest
+        {
+            Action = AuditAction.EvidenceUploaded,
+            ActorRole = "USER",
+            EntityType = "Evidence",
+            Description = "رفع دليل جديد.",
+            CorrelationId = "req-002"
+        });
+        var e3 = await audit.WriteAsync(new AuditLogRequest
+        {
+            Action = AuditAction.CaseStatusChanged,
+            ActorRole = "OFFICER",
+            EntityType = "CyberCase",
+            Description = "تغيير حالة القضية."
+        });
+
+        Assert.StartsWith("hc1:", e1.CorrelationId);
+        Assert.EndsWith("|req-001", e1.CorrelationId);
+        Assert.StartsWith("hc1:", e2.CorrelationId);
+        Assert.StartsWith("hc1:", e3.CorrelationId);
+        Assert.True(e1.CorrelationId!.Length <= 100);
+        Assert.True(e2.CorrelationId!.Length <= 100);
+        Assert.True(e3.CorrelationId!.Length <= 100);
+
+        var verifier = new AuditIntegrityService(db, kms);
+        var report = await verifier.VerifyChainAsync();
+
+        Assert.True(report.IsIntact);
+        Assert.Equal(3, report.VerifiedSealedCount);
+        Assert.Equal(0, report.LegacyUnsealedCount);
+        Assert.Null(report.TamperedEntryId);
+        Assert.False(string.IsNullOrWhiteSpace(report.LatestChainHash));
+    }
+
+    [Fact]
+    public async Task AuditHashChain_DetectsSingleFieldTamperingViaRawSql()
+    {
+        await using var conn = new SqliteConnection("Data Source=:memory:");
+        await conn.OpenAsync();
+        var options = new DbContextOptionsBuilder<AccpDbContext>().UseSqlite(conn).Options;
+        await using var db = new EncryptedSqliteTestContext(options, CreateTestCrypto(out var kms));
+        await db.Database.EnsureCreatedAsync();
+
+        var audit = new AuditService(db, new PiiMaskingService(), kms);
+        await audit.WriteAsync(new AuditLogRequest
+        {
+            Action = AuditAction.UserLoggedIn,
+            ActorRole = "OFFICER",
+            EntityType = "ApplicationUser",
+            Description = "دخول نظامي"
+        });
+        var target = await audit.WriteAsync(new AuditLogRequest
+        {
+            Action = AuditAction.AccessDenied,
+            ActorRole = "OFFICER",
+            EntityType = "Evidence",
+            Description = "رفض وصول غير مصرح",
+            IsSuccessful = false
+        });
+        await audit.WriteAsync(new AuditLogRequest
+        {
+            Action = AuditAction.UserLoggedOut,
+            ActorRole = "OFFICER",
+            EntityType = "ApplicationUser",
+            Description = "خروج"
+        });
+
+        // Simulate compromised DBA bypassing triggers and flipping IsSuccessful = 1 directly in SQL.
+        await db.Database.ExecuteSqlRawAsync(
+            "UPDATE AuditLogs SET IsSuccessful = 1 WHERE Id = {0}",
+            target.Id);
+
+        var verifier = new AuditIntegrityService(db, kms);
+        var report = await verifier.VerifyChainAsync();
+
+        Assert.False(report.IsIntact);
+        Assert.Equal(target.Id, report.TamperedEntryId);
+        Assert.Equal(1, report.VerifiedSealedCount);
+    }
+
+    [Fact]
+    public async Task AuditHashChain_DetectsDeletedMiddleEntryViaRawSql()
+    {
+        await using var conn = new SqliteConnection("Data Source=:memory:");
+        await conn.OpenAsync();
+        var options = new DbContextOptionsBuilder<AccpDbContext>().UseSqlite(conn).Options;
+        await using var db = new EncryptedSqliteTestContext(options, CreateTestCrypto(out var kms));
+        await db.Database.EnsureCreatedAsync();
+
+        var audit = new AuditService(db, new PiiMaskingService(), kms);
+        await audit.WriteAsync(new AuditLogRequest
+        {
+            Action = AuditAction.UserLoggedIn,
+            ActorRole = "ADMIN",
+            EntityType = "ApplicationUser",
+            Description = "سجل أول"
+        });
+        var middle = await audit.WriteAsync(new AuditLogRequest
+        {
+            Action = AuditAction.EvidenceViewed,
+            ActorRole = "OFFICER",
+            EntityType = "Evidence",
+            Description = "سجل سري سيحاول المخترق حذفه"
+        });
+        var third = await audit.WriteAsync(new AuditLogRequest
+        {
+            Action = AuditAction.UserLoggedOut,
+            ActorRole = "ADMIN",
+            EntityType = "ApplicationUser",
+            Description = "سجل ثالث"
+        });
+
+        // Compromised DBA deletes the middle row to erase evidence of access.
+        await db.Database.ExecuteSqlRawAsync("DELETE FROM AuditLogs WHERE Id = {0}", middle.Id);
+
+        var verifier = new AuditIntegrityService(db, kms);
+        var report = await verifier.VerifyChainAsync();
+
+        Assert.False(report.IsIntact);
+        // Chain link breaks immediately at the subsequent entry (third).
+        Assert.Equal(third.Id, report.TamperedEntryId);
+    }
+
+    [Fact]
+    public async Task AuditHashChain_DetectsForgedRowInjectedWithoutKmsKey()
+    {
+        await using var conn = new SqliteConnection("Data Source=:memory:");
+        await conn.OpenAsync();
+        var options = new DbContextOptionsBuilder<AccpDbContext>().UseSqlite(conn).Options;
+        await using var db = new EncryptedSqliteTestContext(options, CreateTestCrypto(out var kms));
+        await db.Database.EnsureCreatedAsync();
+
+        var audit = new AuditService(db, new PiiMaskingService(), kms);
+        var first = await audit.WriteAsync(new AuditLogRequest
+        {
+            Action = AuditAction.UserLoggedIn,
+            ActorRole = "USER",
+            EntityType = "ApplicationUser",
+            Description = "دخول موثق"
+        });
+
+        var forged = new AuditLog
+        {
+            Id = Guid.NewGuid(),
+            Action = AuditAction.CaseCreated,
+            ActorRole = "ADMIN",
+            EntityType = "CyberCase",
+            Description = "سجل مزور",
+            CorrelationId = "hc1:" + new string('a', 64),
+            CreatedAtUtc = first.CreatedAtUtc.AddSeconds(5)
+        };
+        db.AuditLogs.Add(forged);
+        await db.SaveChangesAsync();
+
+        var verifier = new AuditIntegrityService(db, kms);
+        var report = await verifier.VerifyChainAsync();
+
+        Assert.False(report.IsIntact);
+        Assert.Equal(forged.Id, report.TamperedEntryId);
+    }
+
+    [Fact]
+    public async Task AuditHashChain_ToleratesLegacyUnsealedRowsBeforeActivation()
+    {
+        await using var conn = new SqliteConnection("Data Source=:memory:");
+        await conn.OpenAsync();
+        var options = new DbContextOptionsBuilder<AccpDbContext>().UseSqlite(conn).Options;
+        await using var db = new EncryptedSqliteTestContext(options, CreateTestCrypto(out var kms));
+        await db.Database.EnsureCreatedAsync();
+
+        // Pre-chain legacy entries written without KMS keyProvider.
+        var legacyAudit = new AuditService(db);
+        await legacyAudit.WriteAsync(new AuditLogRequest
+        {
+            Action = AuditAction.UserLoggedIn,
+            ActorRole = "USER",
+            EntityType = "ApplicationUser",
+            Description = "سجل قديم قبل التفعيل"
+        });
+
+        // Now activate hash chain sealing.
+        var sealedAudit = new AuditService(db, new PiiMaskingService(), kms);
+        await sealedAudit.WriteAsync(new AuditLogRequest
+        {
+            Action = AuditAction.CaseCreated,
+            ActorRole = "USER",
+            EntityType = "CyberCase",
+            Description = "أول سجل مختوم"
+        });
+        await sealedAudit.WriteAsync(new AuditLogRequest
+        {
+            Action = AuditAction.EvidenceUploaded,
+            ActorRole = "USER",
+            EntityType = "Evidence",
+            Description = "ثاني سجل مختوم"
+        });
+
+        var verifier = new AuditIntegrityService(db, kms);
+        var report = await verifier.VerifyChainAsync();
+
+        Assert.True(report.IsIntact);
+        Assert.Equal(1, report.LegacyUnsealedCount);
+        Assert.Equal(2, report.VerifiedSealedCount);
+    }
+
+    private static AesGcmDataEncryptionService CreateTestCrypto(out ISecretKeyProvider kms)
+    {
+        var keyBase64 = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Security:KeyManagement:MasterKeyBase64"] = keyBase64
+            })
+            .Build();
+        kms = new EnvironmentKeyManagementService(
+            config,
+            new FakeHostEnvironment { EnvironmentName = Environments.Production },
+            NullLogger<EnvironmentKeyManagementService>.Instance);
+        return new AesGcmDataEncryptionService(kms);
     }
 
     private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responder)

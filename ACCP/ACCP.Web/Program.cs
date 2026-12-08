@@ -174,13 +174,20 @@ builder.Services.AddScoped<
 builder.Services.AddScoped<
     ACCP.Web.Security.EmployeeTwoFactorResetService>();
 
-// سجل التدقيق.
+// سجل التدقيق وسلسلة الحيازة الجنائية (HMAC-SHA256 Hash Chain).
 builder.Services.AddScoped<
     ACCP.Infrastructure.Services.AuditService>();
 
 builder.Services.AddScoped<
     IAuditService,
     ACCP.Web.Security.AuthorizedAuditService>();
+
+builder.Services.AddScoped<
+    ACCP.Infrastructure.Services.AuditIntegrityService>();
+
+builder.Services.AddScoped<
+    IAuditIntegrityService,
+    ACCP.Web.Security.AuthorizedAuditIntegrityService>();
 
 // الإشعارات.
 builder.Services.AddScoped<

@@ -1,4 +1,4 @@
-﻿@page "/admin/audit-logs"
+@page "/admin/audit-logs"
 @attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "ADMIN")]
 @rendermode InteractiveServer
 
@@ -7,6 +7,7 @@
 @using ACCP.Domain.Enums
 
 @inject IAuditService AuditService
+@inject IAuditIntegrityService AuditIntegrityService
 
 <PageTitle>سجل التدقيق الأمني | وَثيق</PageTitle>
 
@@ -15,17 +16,64 @@
         <div>
             <h1 class="h3 mb-1">سجل التدقيق</h1>
             <p class="text-muted mb-0">
-                متابعة العمليات الأمنية والتغييرات التي تمت داخل المنصة.
+                متابعة العمليات الأمنية والتحقق من سلسلة الحيازة الجنائية (HMAC-SHA256).
             </p>
         </div>
 
-        <button type="button"
-                class="btn btn-outline-secondary"
-                disabled="@isLoading"
-                @onclick="LoadAuditLogsAsync">
-            تحديث السجل
-        </button>
+        <div class="d-flex flex-wrap gap-2">
+            <button type="button"
+                    class="btn btn-outline-primary"
+                    disabled="@(isLoading || isVerifyingIntegrity)"
+                    @onclick="VerifyIntegrityAsync">
+                @(isVerifyingIntegrity ? "جارٍ فحص السلسلة..." : "تحقق من سلامة السجل")
+            </button>
+
+            <button type="button"
+                    class="btn btn-outline-secondary"
+                    disabled="@isLoading"
+                    @onclick="LoadAuditLogsAsync">
+                تحديث السجل
+            </button>
+        </div>
     </div>
+
+    @if (integrityReport is not null)
+    {
+        if (integrityReport.IsIntact)
+        {
+            <div class="alert alert-success d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4" role="status">
+                <div>
+                    <strong>✓ سلسلة الحيازة الجنائية سليمة (HMAC-SHA256):</strong>
+                    تم التحقق من <strong>@integrityReport.VerifiedSealedCount</strong> سجل مختوم دون أي تلاعب أو حذف.
+                    @if (integrityReport.LegacyUnsealedCount > 0)
+                    {
+                        <span class="text-muted small ms-2">(@integrityReport.LegacyUnsealedCount سجل قديم قبل تفعيل التختيم)</span>
+                    }
+                </div>
+                @if (!string.IsNullOrWhiteSpace(integrityReport.LatestChainHash))
+                {
+                    <code class="small" dir="ltr">HEAD: @integrityReport.LatestChainHash[..16]…</code>
+                }
+            </div>
+        }
+        else
+        {
+            <div class="alert alert-danger mb-4" role="alert">
+                <strong>⚠ تحذير أمني حرج — تم اكتشاف تلاعب في سجل التدقيق!</strong>
+                <div class="mt-1">@integrityReport.FailureReason</div>
+                @if (integrityReport.TamperedEntryId.HasValue)
+                {
+                    <div class="small mt-1">
+                        معرّف السجل المتأثر: <code>@integrityReport.TamperedEntryId</code>
+                        @if (integrityReport.TamperedAtUtc.HasValue)
+                        {
+                            <span> | التوقيت: <span dir="ltr">@integrityReport.TamperedAtUtc.Value.ToString("yyyy-MM-dd HH:mm:ss 'UTC'")</span></span>
+                        }
+                    </div>
+                }
+            </div>
+        }
+    }
 
     <div class="card border-0 shadow-sm mb-4">
         <div class="card-body">
@@ -277,6 +325,7 @@
 
 @code {
     private IReadOnlyList<AuditLog> auditLogs = [];
+    private AuditIntegrityReport? integrityReport;
 
     private string searchTerm = string.Empty;
     private string selectedActionValue = string.Empty;
@@ -285,6 +334,7 @@
 
     private int resultLimit = 200;
     private bool isLoading = true;
+    private bool isVerifyingIntegrity;
 
     private int SuccessfulCount =>
         auditLogs.Count(auditLog =>
@@ -297,6 +347,29 @@
     protected override async Task OnInitializedAsync()
     {
         await LoadAuditLogsAsync();
+    }
+
+    private async Task VerifyIntegrityAsync()
+    {
+        isVerifyingIntegrity = true;
+        errorMessage = string.Empty;
+
+        try
+        {
+            integrityReport = await AuditIntegrityService.VerifyChainAsync();
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        catch
+        {
+            errorMessage = "تعذر إتمام التحقق من سلامة سلسلة التدقيق.";
+        }
+        finally
+        {
+            isVerifyingIntegrity = false;
+        }
     }
 
     private async Task LoadAuditLogsAsync()
