@@ -1,9 +1,13 @@
+using ACCP.Application.Security;
 using ACCP.Domain.Entities;
 using ACCP.Domain.Enums;
 using ACCP.Infrastructure.Identity;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace ACCP.Infrastructure.Data;
 
@@ -13,10 +17,16 @@ public class AccpDbContext
         IdentityRole<Guid>,
         Guid>
 {
+    private readonly IDataEncryptionService? _encryptionService;
+
+    internal bool HasFieldEncryption => _encryptionService is not null;
+
     public AccpDbContext(
-        DbContextOptions<AccpDbContext> options)
+        DbContextOptions<AccpDbContext> options,
+        IDataEncryptionService? encryptionService = null)
         : base(options)
     {
+        _encryptionService = encryptionService;
     }
 
     public DbSet<PlatformUser> UserProfiles =>
@@ -129,9 +139,10 @@ public class AccpDbContext
                     "([Role] IN (0, 2) AND [AuthorUserId] IS NOT NULL) OR ([Role] IN (1, 3) AND [AuthorUserId] IS NULL)");
             });
 
-            entity.Property(item => item.Content)
+            var messageContentProp = entity.Property(item => item.Content)
                 .HasMaxLength(6000)
                 .IsRequired();
+            ApplyEncryptedStringConverter(messageContentProp, "db:intake-message:content");
 
             entity.HasOne(item => item.Conversation)
                 .WithMany()
@@ -189,17 +200,19 @@ public class AccpDbContext
                 .HasMaxLength(200)
                 .IsRequired();
 
-            entity.Property(item => item.Summary)
+            var summaryProp = entity.Property(item => item.Summary)
                 .HasMaxLength(4000)
                 .IsRequired();
+            ApplyEncryptedStringConverter(summaryProp, "db:intake-assessment:summary");
 
             entity.Property(item => item.IncidentType)
                 .HasMaxLength(50)
                 .IsRequired();
 
-            entity.Property(item => item.RiskExplanation)
+            var explanationProp = entity.Property(item => item.RiskExplanation)
                 .HasMaxLength(2000)
                 .IsRequired();
+            ApplyEncryptedStringConverter(explanationProp, "db:intake-assessment:explanation");
 
             entity.HasOne<IntakeConversation>()
                 .WithMany()
@@ -301,42 +314,54 @@ public class AccpDbContext
             entity.HasIndex(item => item.ReporterId);
         });
 
-        builder.Entity<CyberCase>()
-            .Property(item => item.Path)
-            .HasDefaultValue(CasePath.FormalReport)
-            .HasSentinel(CasePath.FormalReport);
+        builder.Entity<CyberCase>(entity =>
+        {
+            entity.Property(item => item.Path)
+                .HasDefaultValue(CasePath.FormalReport)
+                .HasSentinel(CasePath.FormalReport);
 
-        builder.Entity<CyberCase>()
-            .HasIndex(item => item.CaseNumber)
-            .IsUnique();
+            ApplyEncryptedStringConverter(entity.Property(item => item.Title), "db:cybercase:title");
+            ApplyEncryptedStringConverter(entity.Property(item => item.Description), "db:cybercase:description");
+            ApplyEncryptedNullableStringConverter(entity.Property(item => item.DisclosedReporterName), "db:cybercase:reporter-name");
+            ApplyEncryptedNullableStringConverter(entity.Property(item => item.DisclosedReporterEmail), "db:cybercase:reporter-email");
 
-        builder.Entity<CyberCase>()
-            .HasIndex(item => new
+            entity.HasIndex(item => item.CaseNumber)
+                .IsUnique();
+
+            entity.HasIndex(item => new
             {
                 item.ReporterId,
                 item.CreatedAtUtc
             });
 
-        builder.Entity<CyberCase>()
-            .HasIndex(item => new
+            entity.HasIndex(item => new
             {
                 item.AssignedOfficerId,
                 item.Status
             });
+        });
 
-        builder.Entity<CaseMessage>()
-            .HasIndex(item => new
+        builder.Entity<CaseMessage>(entity =>
+        {
+            ApplyEncryptedStringConverter(entity.Property(item => item.Content), "db:casemessage:content");
+
+            entity.HasIndex(item => new
             {
                 item.CyberCaseId,
                 item.CreatedAtUtc
             });
+        });
 
-        builder.Entity<CaseNote>()
-            .HasIndex(item => new
+        builder.Entity<CaseNote>(entity =>
+        {
+            ApplyEncryptedStringConverter(entity.Property(item => item.Content), "db:casenote:content");
+
+            entity.HasIndex(item => new
             {
                 item.CyberCaseId,
                 item.CreatedAtUtc
             });
+        });
 
         builder.Entity<AuditLog>()
             .HasIndex(item => new
@@ -418,4 +443,42 @@ public class AccpDbContext
             .HasIndex(collaborator => collaborator.SourceRequestId)
             .IsUnique();
     }
+
+    private void ApplyEncryptedStringConverter(PropertyBuilder<string> property, string purpose)
+    {
+        if (_encryptionService is null)
+        {
+            return;
+        }
+
+        var encryption = _encryptionService;
+        var converter = new ValueConverter<string, string>(
+            plaintext => encryption.EncryptString(plaintext, purpose),
+            stored => encryption.DecryptString(stored, purpose));
+
+        property.HasConversion(converter);
+    }
+
+    private void ApplyEncryptedNullableStringConverter(PropertyBuilder<string?> property, string purpose)
+    {
+        if (_encryptionService is null)
+        {
+            return;
+        }
+
+        var encryption = _encryptionService;
+        var converter = new ValueConverter<string?, string?>(
+            plaintext => string.IsNullOrEmpty(plaintext) ? plaintext : encryption.EncryptString(plaintext, purpose),
+            stored => string.IsNullOrEmpty(stored) ? stored : encryption.DecryptString(stored, purpose));
+
+        property.HasConversion(converter);
+    }
+}
+
+public sealed class AccpModelCacheKeyFactory : IModelCacheKeyFactory
+{
+    public object Create(DbContext context, bool designTime) =>
+        context is AccpDbContext accp
+            ? (context.GetType(), accp.HasFieldEncryption, designTime)
+            : (context.GetType(), designTime);
 }

@@ -12,11 +12,13 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace ACCP.Web.Pages.Account;
 
 [AllowAnonymous]
+[EnableRateLimiting("auth-login")]
 [ResponseCache(
     Duration = 0,
     Location = ResponseCacheLocation.None,
@@ -29,6 +31,8 @@ public class LoginModel : PageModel
     private readonly IAuditService _auditService;
     private readonly AccpDbContext _db;
     private readonly IWebHostEnvironment _environment;
+    private static readonly ApplicationUser DummyUser = new() { Id = Guid.Empty, UserName = "dummy@invalid.local" };
+    private static string? _dummyHash;
 
     public LoginModel(
         SignInManager<ApplicationUser> signInManager,
@@ -91,6 +95,10 @@ public class LoginModel : PageModel
 
         if (user is null)
         {
+            // موازنة زمن التحقق عبر تجزئة Argon2id وهمية لمنع كشف الحسابات المسجّلة.
+            _dummyHash ??= _userManager.PasswordHasher.HashPassword(DummyUser, "Dummy!Timing#Guard2026");
+            _ = _userManager.PasswordHasher.VerifyHashedPassword(DummyUser, _dummyHash, Input.Password);
+
             await WriteLoginAuditAsync(
                 AuditAction.UserLoginFailed,
                 null,
@@ -110,6 +118,10 @@ public class LoginModel : PageModel
 
         if (!user.IsActive)
         {
+            // موازنة الزمن وإرجاع رسالة موحّدة لمنع التمييز بين الحساب المعطّل وغير الموجود.
+            _dummyHash ??= _userManager.PasswordHasher.HashPassword(DummyUser, "Dummy!Timing#Guard2026");
+            _ = _userManager.PasswordHasher.VerifyHashedPassword(DummyUser, _dummyHash, Input.Password);
+
             await WriteLoginAuditAsync(
                 AuditAction.UserLoginFailed,
                 user,
@@ -120,7 +132,7 @@ public class LoginModel : PageModel
 
             ModelState.AddModelError(
                 string.Empty,
-                "هذا الحساب غير فعال.");
+                "البريد الإلكتروني أو كلمة المرور غير صحيحة.");
 
             return LoginPage();
         }

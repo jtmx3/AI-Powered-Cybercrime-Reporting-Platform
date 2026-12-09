@@ -1,7 +1,9 @@
 using ACCP.Application.Auditing;
+using ACCP.Application.Security;
 using ACCP.Domain.Entities;
 using ACCP.Domain.Enums;
 using ACCP.Infrastructure.Data;
+using ACCP.Infrastructure.Security;
 using Microsoft.EntityFrameworkCore;
 
 namespace ACCP.Infrastructure.Services;
@@ -10,12 +12,20 @@ public sealed class AuditService : IAuditService
 {
     private const int MaximumResults = 1000;
     private const int MaximumSearchTermLength = 200;
+    private static readonly SemaphoreSlim ChainWriteLock = new(1, 1);
 
     private readonly AccpDbContext _dbContext;
+    private readonly IPiiMaskingService _piiMasking;
+    private readonly ISecretKeyProvider? _keyProvider;
 
-    public AuditService(AccpDbContext dbContext)
+    public AuditService(
+        AccpDbContext dbContext,
+        IPiiMaskingService? piiMasking = null,
+        ISecretKeyProvider? keyProvider = null)
     {
         _dbContext = dbContext;
+        _piiMasking = piiMasking ?? new PiiMaskingService();
+        _keyProvider = keyProvider;
     }
 
     public async Task<AuditLog> WriteAsync(
@@ -30,7 +40,7 @@ public sealed class AuditService : IAuditService
             nameof(request.EntityType));
 
         string description = CleanRequired(
-            request.Description,
+            _piiMasking.MaskSensitiveText(request.Description),
             1000,
             nameof(request.Description));
 
@@ -56,40 +66,117 @@ public sealed class AuditService : IAuditService
                 ? targetId
                 : null;
 
-        var auditLog = new AuditLog
+        var originalCorrelationId = CleanOptional(
+            request.CorrelationId,
+            100);
+
+        if (_keyProvider is null)
         {
-            Action = request.Action,
-            ActorUserId = actorUserId,
-            ActorEmail = CleanOptional(
-                request.ActorEmail,
-                256),
-            ActorRole = actorRole,
-            CyberCaseId = cyberCaseId,
-            EntityType = entityType,
-            EntityId = entityId,
-            Description = description,
-            IsSuccessful = request.IsSuccessful,
-            FailureReason = CleanOptional(
-                request.FailureReason,
-                500),
-            IpAddress = CleanOptional(
-                request.IpAddress,
-                45),
-            UserAgent = CleanOptional(
-                request.UserAgent,
-                500),
-            CorrelationId = CleanOptional(
-                request.CorrelationId,
-                100),
-            CreatedAtUtc = DateTime.UtcNow
-        };
+            var unsealedLog = new AuditLog
+            {
+                Action = request.Action,
+                ActorUserId = actorUserId,
+                ActorEmail = CleanOptional(request.ActorEmail, 256),
+                ActorRole = actorRole,
+                CyberCaseId = cyberCaseId,
+                EntityType = entityType,
+                EntityId = entityId,
+                Description = description,
+                IsSuccessful = request.IsSuccessful,
+                FailureReason = CleanOptional(
+                    request.FailureReason is null
+                        ? null
+                        : _piiMasking.MaskSensitiveText(request.FailureReason),
+                    500),
+                IpAddress = CleanOptional(request.IpAddress, 45),
+                UserAgent = CleanOptional(request.UserAgent, 500),
+                CorrelationId = originalCorrelationId,
+                CreatedAtUtc = AuditHashChain.NormalizeTimestampUtc(DateTime.UtcNow)
+            };
 
-        _dbContext.AuditLogs.Add(auditLog);
+            _dbContext.AuditLogs.Add(unsealedLog);
+            await _dbContext.SaveChangesAsync(cancellationToken);
+            return unsealedLog;
+        }
 
-        await _dbContext.SaveChangesAsync(
-            cancellationToken);
+        // تسلسل كتابة السجلات المختومة لضمان عدم تضارب رابط السجل السابق (prevHash) والزمن التصاعدي.
+        await ChainWriteLock.WaitAsync(cancellationToken);
+        try
+        {
+            var latestTimestamp = await _dbContext.AuditLogs
+                .AsNoTracking()
+                .OrderByDescending(x => x.CreatedAtUtc)
+                .Select(x => (DateTime?)x.CreatedAtUtc)
+                .FirstOrDefaultAsync(cancellationToken);
 
-        return auditLog;
+            var latestSealedCorrelation = await _dbContext.AuditLogs
+                .AsNoTracking()
+                .Where(x => x.CorrelationId != null &&
+                            x.CorrelationId.StartsWith(AuditHashChain.SealPrefix))
+                .OrderByDescending(x => x.CreatedAtUtc)
+                .ThenByDescending(x => x.Id)
+                .Select(x => x.CorrelationId)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            var previousHash = AuditHashChain.TryParseSeal(
+                latestSealedCorrelation,
+                out var parsedPrevHash,
+                out _)
+                ? parsedPrevHash
+                : AuditHashChain.GenesisHash;
+
+            var nowUtc = AuditHashChain.NormalizeTimestampUtc(DateTime.UtcNow);
+            if (latestTimestamp.HasValue)
+            {
+                var normalizedLatest = AuditHashChain.NormalizeTimestampUtc(latestTimestamp.Value);
+                if (nowUtc <= normalizedLatest)
+                {
+                    nowUtc = normalizedLatest.AddMilliseconds(1);
+                }
+            }
+
+            var cleanOriginalSuffix = AuditHashChain.NormalizeOriginalCorrelationId(originalCorrelationId);
+
+            var auditLog = new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                Action = request.Action,
+                ActorUserId = actorUserId,
+                ActorEmail = CleanOptional(request.ActorEmail, 256),
+                ActorRole = actorRole,
+                CyberCaseId = cyberCaseId,
+                EntityType = entityType,
+                EntityId = entityId,
+                Description = description,
+                IsSuccessful = request.IsSuccessful,
+                FailureReason = CleanOptional(
+                    request.FailureReason is null
+                        ? null
+                        : _piiMasking.MaskSensitiveText(request.FailureReason),
+                    500),
+                IpAddress = CleanOptional(request.IpAddress, 45),
+                UserAgent = CleanOptional(request.UserAgent, 500),
+                CreatedAtUtc = nowUtc
+            };
+
+            var sealHex = AuditHashChain.ComputeSealHex(
+                auditLog,
+                cleanOriginalSuffix,
+                previousHash,
+                _keyProvider);
+
+            auditLog.CorrelationId = AuditHashChain.FormatSealedCorrelationId(
+                sealHex,
+                cleanOriginalSuffix);
+
+            _dbContext.AuditLogs.Add(auditLog);
+            await _dbContext.SaveChangesAsync(cancellationToken);
+            return auditLog;
+        }
+        finally
+        {
+            ChainWriteLock.Release();
+        }
     }
 
     public async Task<IReadOnlyList<AuditLog>>

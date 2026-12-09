@@ -1,9 +1,11 @@
 using System.Security.Cryptography;
 using ACCP.Application.Chat;
 using ACCP.Application.EvidenceManagement;
+using ACCP.Application.Security;
 using ACCP.Domain.Entities;
 using ACCP.Infrastructure.Data;
 using ACCP.Infrastructure.Identity;
+using ACCP.Infrastructure.Security;
 using ACCP.Web.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -18,15 +20,21 @@ public sealed class IntakeAttachmentService : IIntakeAttachmentService
     private readonly IServiceScopeFactory _scopes;
     private readonly CaseAuthorizationService _authorization;
     private readonly IEvidenceService _evidenceService;
+    private readonly IDataEncryptionService? _encryptionService;
+    private readonly IEvidenceMalwareScanner _malwareScanner;
 
     public IntakeAttachmentService(
         IServiceScopeFactory scopes,
         CaseAuthorizationService authorization,
-        IEvidenceService evidenceService)
+        IEvidenceService evidenceService,
+        IDataEncryptionService? encryptionService = null,
+        IEvidenceMalwareScanner? malwareScanner = null)
     {
         _scopes = scopes;
         _authorization = authorization;
         _evidenceService = evidenceService;
+        _encryptionService = encryptionService;
+        _malwareScanner = malwareScanner ?? new HeuristicEvidenceMalwareScanner();
     }
 
     public async Task<IntakeAttachmentInfo> SaveAsync(
@@ -55,6 +63,15 @@ public sealed class IntakeAttachmentService : IIntakeAttachmentService
 
         var extension = Path.GetExtension(safeFileName).ToLowerInvariant();
         var (kind, contentType) = DetectAndValidateFile(data, extension);
+
+        // فحص المرفق ضد البرمجيات الخبيثة والسكربتات المضمّنة، وإزالة بيانات EXIF/GPS ومحتوى PDF النشط.
+        var scanResult = await _malwareScanner.ScanAsync(data, extension, cancellationToken);
+        if (!scanResult.IsClean)
+        {
+            throw new InvalidOperationException(scanResult.Reason ?? "تم رفض الملف بعد الفحص الأمني.");
+        }
+
+        var sanitizedBytes = EvidenceMetadataSanitizer.SanitizeAndValidate(data, extension);
 
         await using var scope = _scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
@@ -85,10 +102,15 @@ public sealed class IntakeAttachmentService : IIntakeAttachmentService
             throw new InvalidOperationException("وصلت المحادثة للحد الأقصى من المرفقات المحفوظة.");
         }
 
-        var hash = Convert.ToHexString(SHA256.HashData(data));
+        var hash = Convert.ToHexString(SHA256.HashData(sanitizedBytes));
         var safeDuration = kind == IntakeAttachmentKind.Audio && durationSeconds is > 0
             ? Math.Min(durationSeconds.Value, 3600)
             : (int?)null;
+
+        // تشفير المرفق (صور/تسجيلات صوتية/PDF) بـ AES-256-GCM قبل حفظه في قاعدة البيانات.
+        var storedBytes = _encryptionService is not null
+            ? _encryptionService.EncryptBytes(sanitizedBytes, AesGcmDataEncryptionService.IntakeAttachmentPurpose)
+            : sanitizedBytes;
 
         var entity = new IntakeMessageAttachment
         {
@@ -99,10 +121,10 @@ public sealed class IntakeAttachmentService : IIntakeAttachmentService
             Kind = kind,
             OriginalFileName = safeFileName,
             ContentType = contentType,
-            FileSizeBytes = data.LongLength,
+            FileSizeBytes = sanitizedBytes.LongLength,
             DurationSeconds = safeDuration,
             Sha256Hash = hash,
-            Data = data,
+            Data = storedBytes,
             CreatedAtUtc = DateTime.UtcNow
         };
 
@@ -178,13 +200,17 @@ public sealed class IntakeAttachmentService : IIntakeAttachmentService
         {
             try
             {
-                using var stream = new MemoryStream(item.Data, writable: false);
+                var plainBytes = _encryptionService is not null && _encryptionService.IsEncryptedPayload(item.Data)
+                    ? _encryptionService.DecryptBytes(item.Data, AesGcmDataEncryptionService.IntakeAttachmentPurpose)
+                    : item.Data;
+
+                using var stream = new MemoryStream(plainBytes, writable: false);
                 await _evidenceService.UploadAsync(new EvidenceUploadRequest
                 {
                     CyberCaseId = cyberCaseId,
                     OriginalFileName = item.OriginalFileName,
                     ContentType = item.ContentType,
-                    FileSizeBytes = item.FileSizeBytes,
+                    FileSizeBytes = plainBytes.LongLength,
                     Content = stream,
                     IsRestricted = true
                 }, reporterId);

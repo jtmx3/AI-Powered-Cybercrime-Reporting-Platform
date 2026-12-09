@@ -139,6 +139,12 @@ public static class StaffTwoFactorFlow
     {
         return app.Use(async (context, next) =>
         {
+            if (IsStaticAssetRequest(context.Request.Path))
+            {
+                await next(context);
+                return;
+            }
+
             if (context.User.Identity?.IsAuthenticated == true &&
                 !await IsApplicationSessionAllowedAsync(context))
             {
@@ -157,6 +163,28 @@ public static class StaffTwoFactorFlow
 
             await next(context);
         });
+    }
+
+    private static bool IsStaticAssetRequest(PathString path)
+    {
+        var value = path.Value;
+        if (string.IsNullOrEmpty(value))
+        {
+            return false;
+        }
+
+        return value.StartsWith("/_framework/", StringComparison.OrdinalIgnoreCase)
+            || value.StartsWith("/_content/", StringComparison.OrdinalIgnoreCase)
+            || value.StartsWith("/lib/", StringComparison.OrdinalIgnoreCase)
+            || value.StartsWith("/css/", StringComparison.OrdinalIgnoreCase)
+            || value.StartsWith("/js/", StringComparison.OrdinalIgnoreCase)
+            || value.EndsWith(".css", StringComparison.OrdinalIgnoreCase)
+            || value.EndsWith(".js", StringComparison.OrdinalIgnoreCase)
+            || value.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)
+            || value.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
+            || value.EndsWith(".ico", StringComparison.OrdinalIgnoreCase)
+            || value.EndsWith(".woff2", StringComparison.OrdinalIgnoreCase)
+            || value.EndsWith(".map", StringComparison.OrdinalIgnoreCase);
     }
 
     private static async Task<bool>

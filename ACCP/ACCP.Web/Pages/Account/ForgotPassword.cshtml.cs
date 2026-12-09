@@ -50,6 +50,7 @@ public sealed class ForgotPasswordModel : PageModel
             return Page();
         }
 
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             // Eligibility is checked against current database roles by the
@@ -69,6 +70,18 @@ public sealed class ForgotPasswordModel : PageModel
         {
             Input = new InputModel();
             ModelState.Clear();
+            var remainingMs = 650 - (int)stopwatch.ElapsedMilliseconds;
+            if (remainingMs > 0 && !HttpContext.RequestAborted.IsCancellationRequested)
+            {
+                try
+                {
+                    await Task.Delay(remainingMs, HttpContext.RequestAborted);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Ignore client disconnect during timing padding.
+                }
+            }
         }
 
         RequestCompleted = true;
