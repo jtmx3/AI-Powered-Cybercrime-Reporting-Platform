@@ -768,7 +768,11 @@ app.MapGet(
             return Results.StatusCode(StatusCodes.Status500InternalServerError);
         }
 
-        if (ShouldWriteViewAudit(httpContext.Request))
+        var rangeAudit = FileDownloadRangeAudit.Evaluate(
+            httpContext.Request,
+            decryptedBytes.LongLength);
+
+        if (rangeAudit.ShouldWriteViewAudit)
         {
             await WriteEvidenceAuditAsync(
                 auditService,
@@ -778,7 +782,10 @@ app.MapGet(
                 evidence.CyberCaseId,
                 nameof(EvidenceEntity),
                 evidence.Id,
-                "تم فتح الدليل الحالي بعد التحقق من سلامته.",
+                FileDownloadRangeAudit.FormatAuditDescription(
+                    "تم فتح الدليل الحالي بعد التحقق من سلامته.",
+                    rangeAudit,
+                    decryptedBytes.LongLength),
                 true);
         }
 
@@ -1112,7 +1119,11 @@ app.MapGet(
             return Results.StatusCode(StatusCodes.Status500InternalServerError);
         }
 
-        if (ShouldWriteViewAudit(httpContext.Request))
+        var rangeAudit = FileDownloadRangeAudit.Evaluate(
+            httpContext.Request,
+            decryptedBytes.LongLength);
+
+        if (rangeAudit.ShouldWriteViewAudit)
         {
             await WriteEvidenceAuditAsync(
                 auditService,
@@ -1122,7 +1133,10 @@ app.MapGet(
                 revision.CyberCaseId,
                 nameof(EvidenceRevisionEntity),
                 revision.Id,
-                "تم فتح نسخة محفوظة من الدليل بعد التحقق من سلامتها.",
+                FileDownloadRangeAudit.FormatAuditDescription(
+                    "تم فتح نسخة محفوظة من الدليل بعد التحقق من سلامتها.",
+                    rangeAudit,
+                    decryptedBytes.LongLength),
                 true);
         }
 
@@ -1255,17 +1269,6 @@ static async Task<byte[]> ReadBoundedBytesAsync(
     }
 
     return ms.ToArray();
-}
-
-static bool ShouldWriteViewAudit(HttpRequest request)
-{
-    string rangeHeader =
-        request.Headers["Range"].ToString();
-
-    return string.IsNullOrWhiteSpace(rangeHeader) ||
-           rangeHeader.StartsWith(
-               "bytes=0-",
-               StringComparison.OrdinalIgnoreCase);
 }
 
 static async Task WriteEvidenceAuditAsync(

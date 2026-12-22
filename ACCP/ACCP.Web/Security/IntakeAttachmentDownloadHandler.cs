@@ -190,7 +190,11 @@ public static class IntakeAttachmentDownloadHandler
             return Results.StatusCode(StatusCodes.Status500InternalServerError);
         }
 
-        if (ShouldWriteViewAudit(httpContext.Request))
+        var rangeAudit = FileDownloadRangeAudit.Evaluate(
+            httpContext.Request,
+            decryptedBytes.LongLength);
+
+        if (rangeAudit.ShouldWriteViewAudit)
         {
             await WriteAuditAsync(
                 auditService,
@@ -199,7 +203,10 @@ public static class IntakeAttachmentDownloadHandler
                 currentUser,
                 cyberCaseId: item.CyberCaseId,
                 entityId: item.Id,
-                description: "تم فتح مرفق محادثة بعد التحقق من الصلاحية وسلامته.",
+                description: FileDownloadRangeAudit.FormatAuditDescription(
+                    "تم فتح مرفق محادثة بعد التحقق من الصلاحية وسلامته.",
+                    rangeAudit,
+                    decryptedBytes.LongLength),
                 isSuccessful: true,
                 failureReason: null,
                 ct);
@@ -253,14 +260,6 @@ public static class IntakeAttachmentDownloadHandler
         }
 
         return fileName;
-    }
-
-    private static bool ShouldWriteViewAudit(HttpRequest request)
-    {
-        string rangeHeader = request.Headers["Range"].ToString();
-
-        return string.IsNullOrWhiteSpace(rangeHeader) ||
-               rangeHeader.StartsWith("bytes=0-", StringComparison.OrdinalIgnoreCase);
     }
 
     private static async Task WriteAuditAsync(

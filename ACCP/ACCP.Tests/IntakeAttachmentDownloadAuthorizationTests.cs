@@ -338,6 +338,183 @@ public sealed class IntakeAttachmentDownloadAuthorizationTests : IAsyncLifetime
         Assert.Empty(officerResult.Body);
     }
 
+    [Fact]
+    public async Task ValidNonZeroRangeRequests_Return206PartialContent_AndWriteEvidenceViewedAudit()
+    {
+        await LinkConversationToFormalCaseAsync(
+            createCopiedEvidence: true,
+            isRestricted: true,
+            isDisclosedToOfficer: true);
+
+        var reporterPrincipal = BuildPrincipal(_reporter, includeMfa: false);
+        var officerPrincipal = BuildPrincipal(_assignedOfficer, includeMfa: true);
+
+        // Non-zero open-ended range: bytes=1- (previously bypassed audit).
+        var fromOne = await ExecuteDownloadAsync(_attachmentId, reporterPrincipal, rangeHeader: "bytes=1-");
+        Assert.Equal(StatusCodes.Status206PartialContent, fromOne.StatusCode);
+        Assert.Equal(SampleWavBytes[1..], fromOne.Body);
+        Assert.Equal($"bytes 1-{SampleWavBytes.Length - 1}/{SampleWavBytes.Length}", fromOne.Headers.ContentRange.ToString());
+
+        // Mid-file bounded range for disclosed officer: bytes=4-10.
+        var bounded = await ExecuteDownloadAsync(_attachmentId, officerPrincipal, rangeHeader: "bytes=4-10");
+        Assert.Equal(StatusCodes.Status206PartialContent, bounded.StatusCode);
+        Assert.Equal(SampleWavBytes[4..11], bounded.Body);
+        Assert.Equal($"bytes 4-10/{SampleWavBytes.Length}", bounded.Headers.ContentRange.ToString());
+
+        // Suffix range: bytes=-5.
+        var suffix = await ExecuteDownloadAsync(_attachmentId, officerPrincipal, rangeHeader: "bytes=-5");
+        Assert.Equal(StatusCodes.Status206PartialContent, suffix.StatusCode);
+        Assert.Equal(SampleWavBytes[^5..], suffix.Body);
+        Assert.Equal($"bytes {SampleWavBytes.Length - 5}-{SampleWavBytes.Length - 1}/{SampleWavBytes.Length}", suffix.Headers.ContentRange.ToString());
+
+        await using var scope = _provider.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
+        var viewedLogs = await db.AuditLogs
+            .AsNoTracking()
+            .Where(x => x.Action == AuditAction.EvidenceViewed &&
+                        x.EntityType == nameof(IntakeMessageAttachment) &&
+                        x.EntityId == _attachmentId &&
+                        x.IsSuccessful)
+            .OrderBy(x => x.CreatedAtUtc)
+            .ToListAsync();
+
+        Assert.Equal(3, viewedLogs.Count);
+        Assert.Contains(viewedLogs, x => x.ActorUserId == _reporter.Id && x.Description.Contains("bytes 1-23/24", StringComparison.Ordinal));
+        Assert.Contains(viewedLogs, x => x.ActorUserId == _assignedOfficer.Id && x.Description.Contains("bytes 4-10/24", StringComparison.Ordinal));
+        Assert.Contains(viewedLogs, x => x.ActorUserId == _assignedOfficer.Id && x.Description.Contains("bytes 19-23/24", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task UnsatisfiableRangeAndHeadRequests_DeliverNoContent_AndDoNotWriteSuccessfulViewAudit()
+    {
+        var reporterPrincipal = BuildPrincipal(_reporter, includeMfa: false);
+
+        var outOfBounds = await ExecuteDownloadAsync(_attachmentId, reporterPrincipal, rangeHeader: "bytes=9999-");
+        Assert.Equal(StatusCodes.Status416RangeNotSatisfiable, outOfBounds.StatusCode);
+        Assert.Empty(outOfBounds.Body);
+
+        var zeroSuffix = await ExecuteDownloadAsync(_attachmentId, reporterPrincipal, rangeHeader: "bytes=-0");
+        Assert.Equal(StatusCodes.Status416RangeNotSatisfiable, zeroSuffix.StatusCode);
+        Assert.Empty(zeroSuffix.Body);
+
+        var headRequest = await ExecuteDownloadAsync(_attachmentId, reporterPrincipal, method: HttpMethods.Head);
+        Assert.Equal(StatusCodes.Status200OK, headRequest.StatusCode);
+        Assert.Empty(headRequest.Body);
+
+        await using var scope = _provider.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
+        var viewedCount = await db.AuditLogs.CountAsync(
+            x => x.Action == AuditAction.EvidenceViewed &&
+                 x.EntityType == nameof(IntakeMessageAttachment) &&
+                 x.EntityId == _attachmentId &&
+                 x.IsSuccessful);
+
+        Assert.Equal(0, viewedCount);
+    }
+
+    [Fact]
+    public async Task DeniedActorsWithNonZeroRange_Receive404Or401_AndNeverWriteEvidenceViewed()
+    {
+        await LinkConversationToFormalCaseAsync(
+            createCopiedEvidence: true,
+            isRestricted: true,
+            isDisclosedToOfficer: false);
+
+        var otherReporterResult = await ExecuteDownloadAsync(
+            _attachmentId,
+            BuildPrincipal(_otherReporter, includeMfa: false),
+            rangeHeader: "bytes=1-");
+        Assert.Equal(StatusCodes.Status404NotFound, otherReporterResult.StatusCode);
+        Assert.Empty(otherReporterResult.Body);
+
+        var officerBeforeDisclosure = await ExecuteDownloadAsync(
+            _attachmentId,
+            BuildPrincipal(_assignedOfficer, includeMfa: true),
+            rangeHeader: "bytes=1-");
+        Assert.Equal(StatusCodes.Status404NotFound, officerBeforeDisclosure.StatusCode);
+        Assert.Empty(officerBeforeDisclosure.Body);
+
+        var adminResult = await ExecuteDownloadAsync(
+            _attachmentId,
+            BuildPrincipal(_admin, includeMfa: true),
+            rangeHeader: "bytes=1-");
+        Assert.Equal(StatusCodes.Status404NotFound, adminResult.StatusCode);
+        Assert.Empty(adminResult.Body);
+
+        var unauthenticatedResult = await ExecuteDownloadAsync(
+            _attachmentId,
+            new ClaimsPrincipal(new ClaimsIdentity()),
+            rangeHeader: "bytes=1-");
+        Assert.Equal(StatusCodes.Status401Unauthorized, unauthenticatedResult.StatusCode);
+        Assert.Empty(unauthenticatedResult.Body);
+
+        await using var scope = _provider.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
+        Assert.Equal(0, await db.AuditLogs.CountAsync(x => x.Action == AuditAction.EvidenceViewed));
+        Assert.Equal(4, await db.AuditLogs.CountAsync(x => x.Action == AuditAction.AccessDenied && !x.IsSuccessful));
+    }
+
+    [Theory]
+    [InlineData("GET", null, null, StatusCodes.Status200OK, 24, true, false)]
+    [InlineData("GET", "bytes=0-", null, StatusCodes.Status206PartialContent, 24, true, true)]
+    [InlineData("GET", "bytes=1-", null, StatusCodes.Status206PartialContent, 23, true, true)]
+    [InlineData("GET", "bytes=4-9", null, StatusCodes.Status206PartialContent, 6, true, true)]
+    [InlineData("GET", "bytes=10-999", null, StatusCodes.Status206PartialContent, 14, true, true)]
+    [InlineData("GET", "bytes=-5", null, StatusCodes.Status206PartialContent, 5, true, true)]
+    [InlineData("GET", "bytes=-100", null, StatusCodes.Status206PartialContent, 24, true, true)]
+    [InlineData("GET", "bytes=24-", null, StatusCodes.Status416RangeNotSatisfiable, 0, false, false)]
+    [InlineData("GET", "bytes=999-", null, StatusCodes.Status416RangeNotSatisfiable, 0, false, false)]
+    [InlineData("GET", "bytes=-0", null, StatusCodes.Status416RangeNotSatisfiable, 0, false, false)]
+    [InlineData("GET", "bytes=10-5", null, StatusCodes.Status200OK, 24, true, false)]
+    [InlineData("GET", "bytes=0-2, 5-7", null, StatusCodes.Status200OK, 24, true, false)]
+    [InlineData("GET", "items=0-5", null, StatusCodes.Status206PartialContent, 6, true, true)]
+    [InlineData("GET", "items=999-", null, StatusCodes.Status416RangeNotSatisfiable, 0, false, false)]
+    [InlineData("GET", "invalid-range", null, StatusCodes.Status200OK, 24, true, false)]
+    [InlineData("GET", "bytes=999-", "\"etag-v1\"", StatusCodes.Status416RangeNotSatisfiable, 0, false, false)]
+    [InlineData("HEAD", null, null, StatusCodes.Status200OK, 0, false, false)]
+    [InlineData("HEAD", "bytes=1-", null, StatusCodes.Status206PartialContent, 0, false, false)]
+    public async Task FileDownloadRangeAudit_MatchesActualAspNetCoreFileResultContentDelivery(
+        string method,
+        string? rangeHeader,
+        string? ifRangeHeader,
+        int expectedStatusCode,
+        int expectedBodyLength,
+        bool expectedShouldAudit,
+        bool expectedIsPartial)
+    {
+        await using var scope = _provider.CreateAsyncScope();
+        var httpContext = new DefaultHttpContext
+        {
+            RequestServices = scope.ServiceProvider
+        };
+        httpContext.Request.Method = method;
+        if (rangeHeader is not null)
+        {
+            httpContext.Request.Headers.Range = rangeHeader;
+        }
+        if (ifRangeHeader is not null)
+        {
+            httpContext.Request.Headers.IfRange = ifRangeHeader;
+        }
+
+        using var responseStream = new MemoryStream();
+        httpContext.Response.Body = responseStream;
+
+        var evaluation = FileDownloadRangeAudit.Evaluate(httpContext.Request, SampleWavBytes.LongLength);
+
+        var fileResult = Results.File(
+            SampleWavBytes,
+            "audio/wav",
+            enableRangeProcessing: true);
+        await fileResult.ExecuteAsync(httpContext);
+
+        Assert.Equal(expectedStatusCode, httpContext.Response.StatusCode);
+        Assert.Equal(expectedBodyLength, responseStream.Length);
+        Assert.Equal(expectedShouldAudit, evaluation.ShouldWriteViewAudit);
+        Assert.Equal(expectedIsPartial, evaluation.IsPartialRange);
+        Assert.Equal(responseStream.Length > 0, evaluation.ShouldWriteViewAudit);
+    }
+
     private async Task<Guid> LinkConversationToFormalCaseAsync(
         bool createCopiedEvidence,
         bool isRestricted,
@@ -451,7 +628,9 @@ public sealed class IntakeAttachmentDownloadAuthorizationTests : IAsyncLifetime
 
     private async Task<DownloadResponse> ExecuteDownloadAsync(
         Guid attachmentId,
-        ClaimsPrincipal principal)
+        ClaimsPrincipal principal,
+        string method = "GET",
+        string? rangeHeader = null)
     {
         await using var scope = _provider.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
@@ -463,6 +642,11 @@ public sealed class IntakeAttachmentDownloadAuthorizationTests : IAsyncLifetime
             User = principal,
             RequestServices = scope.ServiceProvider
         };
+        httpContext.Request.Method = method;
+        if (rangeHeader is not null)
+        {
+            httpContext.Request.Headers.Range = rangeHeader;
+        }
         using var responseStream = new MemoryStream();
         httpContext.Response.Body = responseStream;
 
