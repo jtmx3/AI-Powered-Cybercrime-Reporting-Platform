@@ -874,82 +874,22 @@ app.MapPost(
 // تشغيل أو عرض مرفق محادثة محفوظ في قاعدة البيانات بعد فك التشفير والتحقق من سلامته.
 app.MapGet(
     "/intake-attachments/{id:guid}",
-    async (
+    (
         Guid id,
+        ClaimsPrincipal currentUser,
         HttpContext httpContext,
         AccpDbContext dbContext,
         CaseAuthorizationService authorizationService,
+        IAuditService auditService,
         IDataEncryptionService encryptionService) =>
-    {
-        var actor = await authorizationService.GetCurrentActorAsync(httpContext.RequestAborted);
-        if (actor is null)
-        {
-            return Results.Unauthorized();
-        }
-
-        var item = await dbContext.IntakeMessageAttachments
-            .AsNoTracking()
-            .Where(x => x.Id == id)
-            .Select(x => new
-            {
-                x.Id,
-                x.ReporterId,
-                x.OriginalFileName,
-                x.ContentType,
-                x.Sha256Hash,
-                x.Data,
-                CyberCaseId = x.Conversation.CyberCaseId
-            })
-            .FirstOrDefaultAsync(httpContext.RequestAborted);
-
-        if (item is null)
-        {
-            return Results.NotFound();
-        }
-
-        bool allowed = actor.HasRole(IdentityRoles.User) && item.ReporterId == actor.UserId;
-        if (!allowed && actor.HasRole(IdentityRoles.Officer) && item.CyberCaseId is { } caseId)
-        {
-            var decision = await authorizationService.CheckAsync(
-                caseId,
-                CasePermission.ReadDetails,
-                httpContext.RequestAborted);
-            allowed = decision.IsAllowed && decision.Actor?.UserId == actor.UserId;
-        }
-
-        if (!allowed)
-        {
-            return Results.NotFound();
-        }
-
-        byte[] decryptedBytes;
-        try
-        {
-            decryptedBytes = encryptionService.DecryptBytes(
-                item.Data,
-                AesGcmDataEncryptionService.IntakeAttachmentPurpose);
-        }
-        catch (CryptographicException)
-        {
-            return Results.StatusCode(StatusCodes.Status500InternalServerError);
-        }
-
-        if (!VerifySha256ConstantTime(decryptedBytes, item.Sha256Hash))
-        {
-            return Results.StatusCode(StatusCodes.Status500InternalServerError);
-        }
-
-        ApplyEvidenceSandboxHeaders(httpContext);
-
-        bool isPdf = string.Equals(item.ContentType, "application/pdf", StringComparison.OrdinalIgnoreCase);
-        string? downloadName = isPdf ? SanitizeDownloadFileName(item.OriginalFileName, "attachment.pdf") : null;
-
-        return Results.File(
-            decryptedBytes,
-            item.ContentType,
-            fileDownloadName: downloadName,
-            enableRangeProcessing: true);
-    })
+        IntakeAttachmentDownloadHandler.HandleAsync(
+            id,
+            currentUser,
+            httpContext,
+            dbContext,
+            authorizationService,
+            auditService,
+            encryptionService))
     .RequireAuthorization()
     .RequireRateLimiting("evidence-view");
 
