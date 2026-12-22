@@ -1,0 +1,32 @@
+# Build artifacts
+**/bin/
+**/obj/
+**/out/
+**/publish/
+
+# Runtime cryptographic keys, evidence, and local secrets (NEVER bake into Docker images)
+**/App_Data/DataProtectionKeys/
+**/App_Data/Evidence/
+**/DataProtectionKeys/
+**/appsettings.Production.json
+**/appsettings.Local.json
+**/secrets.json
+**/*.pfx
+**/*.key
+**/*.pem
+**/.env
+**/.env.*
+
+# IDE, backups, and test artifacts
+.vs/
+.vscode/
+**/TestResults/
+**/*.user
+**/*.suo
+**/*.bak
+**/*.backup
+**/*.backup*
+LoginBackups/
+PageBackups/
+RepairBackups/
+SecurityFileBackups/

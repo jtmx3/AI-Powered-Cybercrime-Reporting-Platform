@@ -22,4 +22,11 @@
     <UserSecretsId>a8c1bd3c-2754-4c7b-ba54-33c9426e2402</UserSecretsId>
   </PropertyGroup>
 
+  <ItemGroup>
+    <Content Remove="App_Data\DataProtectionKeys\**" />
+    <None Remove="App_Data\DataProtectionKeys\**" />
+    <Content Remove="App_Data\Evidence\**" />
+    <None Remove="App_Data\Evidence\**" />
+  </ItemGroup>
+
 </Project>
