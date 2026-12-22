@@ -6,6 +6,7 @@ using ACCP.Infrastructure.Data;
 using ACCP.Infrastructure.Identity;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace ACCP.Web.Security;
@@ -75,116 +76,131 @@ public sealed class EmployeeTwoFactorResetService
                 "مخزن الحسابات لا يدعم إعادة تهيئة التحقق.");
         }
 
-        await using var transaction =
-            await db.Database.BeginTransactionAsync(
-                IsolationLevel.Serializable,
-                cancellationToken);
+        const string successMessage =
+            "تمت إعادة تهيئة التحقق وإبطال الجلسات السابقة. " +
+            "عند السماح للموظف بالدخول سيعيد ربط " +
+            "تطبيق التحقق بعد كلمة المرور.";
+        var operationKey = ExecutionStrategyTransactionExtensions.NewOperationCorrelationKey();
 
         try
         {
-            var employee = await users.FindByIdAsync(
-                employeeId.ToString());
+            return await db.ExecuteInRetryableTransactionAsync<EmployeeOperationResult>(
+                IsolationLevel.Serializable,
+                async ct =>
+                {
+                    var employee = await users.FindByIdAsync(
+                        employeeId.ToString());
 
-            if (employee is null ||
-                !await users.IsInRoleAsync(
-                    employee,
-                    IdentityRoles.Officer) ||
-                await users.IsInRoleAsync(
-                    employee,
-                    IdentityRoles.Admin))
-            {
-                return Failure(
-                    "هذه العملية لحساب الموظف فقط؛ " +
-                    "حسابات المديرين محمية.");
-            }
-
-            if (!string.Equals(
-                    employee.ConcurrencyStamp,
-                    expectedConcurrencyToken,
-                    StringComparison.Ordinal))
-            {
-                return Failure(
-                    "تغيّرت بيانات الموظف. " +
-                    "حدّث القائمة وحاول مجددًا.");
-            }
-
-            // إبطال المفتاح السابق دون إظهار المفتاح البديل للمدير.
-            await keyStore.SetAuthenticatorKeyAsync(
-                employee,
-                users.GenerateNewAuthenticatorKey(),
-                cancellationToken);
-
-            // إلغاء أي رموز احتياطية تاريخية.
-            await recoveryStore.ReplaceCodesAsync(
-                employee,
-                Array.Empty<string>(),
-                cancellationToken);
-
-            var result = await users.SetTwoFactorEnabledAsync(
-                employee,
-                false);
-
-            if (!result.Succeeded)
-            {
-                return IdentityFailure(result);
-            }
-
-            // إبطال الجلسات وتذاكر التفعيل السابقة.
-            result = await users.UpdateSecurityStampAsync(employee);
-
-            if (!result.Succeeded)
-            {
-                return IdentityFailure(result);
-            }
-
-            var currentAdmin = await RequireAdminAsync(
-                cancellationToken);
-
-            if (currentAdmin.UserId != actor.UserId)
-            {
-                throw new UnauthorizedAccessException(
-                    "تغيّرت جلسة المدير أثناء العملية. " +
-                    "أعد تسجيل الدخول.");
-            }
-
-            var adminEmail = await db.Users
-                .AsNoTracking()
-                .Where(user => user.Id == actor.UserId)
-                .Select(user => user.Email)
-                .SingleOrDefaultAsync(cancellationToken);
-
-            await services
-                .GetRequiredService<IAuditService>()
-                .WriteAsync(
-                    new AuditLogRequest
+                    if (employee is null ||
+                        !await users.IsInRoleAsync(
+                            employee,
+                            IdentityRoles.Officer) ||
+                        await users.IsInRoleAsync(
+                            employee,
+                            IdentityRoles.Admin))
                     {
-                        Action = AuditAction.TwoFactorDisabled,
-                        ActorUserId = actor.UserId,
-                        ActorEmail = adminEmail,
-                        ActorRole = IdentityRoles.Admin,
-                        EntityType = nameof(ApplicationUser),
-                        EntityId = employee.Id,
-                        Description =
-                            "أعاد المدير تهيئة تحقق الموظف " +
-                            "وأبطل مفتاحه وجلساته السابقة. " +
-                            "يلزم إعداد التحقق مجددًا بعد كلمة المرور. " +
-                            $"السبب: {cleanReason}",
-                        IsSuccessful = true
-                    },
-                    cancellationToken);
+                        return TransactionOutcome<EmployeeOperationResult>.Rollback(
+                            Failure(
+                                "هذه العملية لحساب الموظف فقط؛ " +
+                                "حسابات المديرين محمية."));
+                    }
 
-            await transaction.CommitAsync(cancellationToken);
+                    if (!string.Equals(
+                            employee.ConcurrencyStamp,
+                            expectedConcurrencyToken,
+                            StringComparison.Ordinal))
+                    {
+                        return TransactionOutcome<EmployeeOperationResult>.Rollback(
+                            Failure(
+                                "تغيّرت بيانات الموظف. " +
+                                "حدّث القائمة وحاول مجددًا."));
+                    }
 
-            return new EmployeeOperationResult(
-                true,
-                "تمت إعادة تهيئة التحقق وإبطال الجلسات السابقة. " +
-                "عند السماح للموظف بالدخول سيعيد ربط " +
-                "تطبيق التحقق بعد كلمة المرور.",
-                employee.Id);
+                    // إبطال المفتاح السابق دون إظهار المفتاح البديل للمدير.
+                    await keyStore.SetAuthenticatorKeyAsync(
+                        employee,
+                        users.GenerateNewAuthenticatorKey(),
+                        ct);
+
+                    // إلغاء أي رموز احتياطية تاريخية.
+                    await recoveryStore.ReplaceCodesAsync(
+                        employee,
+                        Array.Empty<string>(),
+                        ct);
+
+                    var result = await users.SetTwoFactorEnabledAsync(
+                        employee,
+                        false);
+
+                    if (!result.Succeeded)
+                    {
+                        return TransactionOutcome<EmployeeOperationResult>.Rollback(
+                            IdentityFailure(result));
+                    }
+
+                    // إبطال الجلسات وتذاكر التفعيل السابقة.
+                    result = await users.UpdateSecurityStampAsync(employee);
+
+                    if (!result.Succeeded)
+                    {
+                        return TransactionOutcome<EmployeeOperationResult>.Rollback(
+                            IdentityFailure(result));
+                    }
+
+                    var currentAdmin = await RequireAdminAsync(ct);
+
+                    if (currentAdmin.UserId != actor.UserId)
+                    {
+                        throw new UnauthorizedAccessException(
+                            "تغيّرت جلسة المدير أثناء العملية. " +
+                            "أعد تسجيل الدخول.");
+                    }
+
+                    var adminEmail = await db.Users
+                        .AsNoTracking()
+                        .Where(user => user.Id == actor.UserId)
+                        .Select(user => user.Email)
+                        .SingleOrDefaultAsync(ct);
+
+                    await services
+                        .GetRequiredService<IAuditService>()
+                        .WriteAsync(
+                            new AuditLogRequest
+                            {
+                                Action = AuditAction.TwoFactorDisabled,
+                                ActorUserId = actor.UserId,
+                                ActorEmail = adminEmail,
+                                ActorRole = IdentityRoles.Admin,
+                                EntityType = nameof(ApplicationUser),
+                                EntityId = employee.Id,
+                                Description =
+                                    "أعاد المدير تهيئة تحقق الموظف " +
+                                    "وأبطل مفتاحه وجلساته السابقة. " +
+                                    "يلزم إعداد التحقق مجددًا بعد كلمة المرور. " +
+                                    $"السبب: {cleanReason}",
+                                IsSuccessful = true,
+                                CorrelationId = operationKey
+                            },
+                            ct);
+
+                    return TransactionOutcome<EmployeeOperationResult>.Commit(
+                        new EmployeeOperationResult(true, successMessage, employee.Id));
+                },
+                async ct =>
+                {
+                    var committed = await db.HasCommittedAuditAsync(
+                        AuditAction.TwoFactorDisabled, employeeId, operationKey, ct);
+                    return committed
+                        ? new ExecutionResult<EmployeeOperationResult>(
+                            true,
+                            new EmployeeOperationResult(true, successMessage, employeeId))
+                        : new ExecutionResult<EmployeeOperationResult>(false, default!);
+                },
+                cancellationToken: cancellationToken);
         }
         catch (DbUpdateException)
         {
-            await transaction.RollbackAsync(cancellationToken);
+            db.ChangeTracker.Clear();
 
             return Failure(
                 "تعذر حفظ العملية. " +

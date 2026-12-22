@@ -5,6 +5,7 @@ using ACCP.Domain.Entities;
 using ACCP.Domain.Enums;
 using ACCP.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 namespace ACCP.Infrastructure.Services;
 public class CaseService : ICaseService
 {
@@ -37,31 +38,48 @@ public class CaseService : ICaseService
                 "مسار القضية غير صالح.",
                 nameof(cyberCase));
         }
-        return await ExecuteCaseTransactionAsync<CyberCase>(async () =>
+
+        if (cyberCase.Id == Guid.Empty)
         {
-            cyberCase.ReporterId = reporterId;
-            cyberCase.CreatedAtUtc = DateTime.UtcNow;
-            if (string.IsNullOrWhiteSpace(cyberCase.CaseNumber))
+            cyberCase.Id = Guid.NewGuid();
+        }
+        cyberCase.ReporterId = reporterId;
+        cyberCase.CreatedAtUtc = DateTime.UtcNow;
+        if (string.IsNullOrWhiteSpace(cyberCase.CaseNumber))
+        {
+            cyberCase.CaseNumber =
+                $"ACCP-{cyberCase.CreatedAtUtc:yyyyMMdd}-{Guid.NewGuid():N}";
+        }
+        Guid caseId = cyberCase.Id;
+
+        return await ExecuteCaseTransactionAsync<CyberCase>(
+            async _ =>
             {
-                cyberCase.CaseNumber =
-                    $"ACCP-{cyberCase.CreatedAtUtc:yyyyMMdd}-{Guid.NewGuid():N}";
-            }
-            _dbContext.CyberCases.Add(cyberCase);
-            await _auditService.WriteAsync(
-                new AuditLogRequest
-                {
-                    Action = AuditAction.CaseCreated,
-                    ActorUserId = reporterId,
-                    ActorRole = "USER",
-                    CyberCaseId = cyberCase.Id,
-                    EntityType = nameof(CyberCase),
-                    EntityId = cyberCase.Id,
-                    Description =
-                        $"تم إنشاء القضية رقم {cyberCase.CaseNumber}.",
-                    IsSuccessful = true
-                });
-            return cyberCase;
-        });
+                _dbContext.CyberCases.Add(cyberCase);
+                await _auditService.WriteAsync(
+                    new AuditLogRequest
+                    {
+                        Action = AuditAction.CaseCreated,
+                        ActorUserId = reporterId,
+                        ActorRole = "USER",
+                        CyberCaseId = cyberCase.Id,
+                        EntityType = nameof(CyberCase),
+                        EntityId = cyberCase.Id,
+                        Description =
+                            $"تم إنشاء القضية رقم {cyberCase.CaseNumber}.",
+                        IsSuccessful = true
+                    });
+                return TransactionOutcome<CyberCase>.Commit(cyberCase);
+            },
+            async ct =>
+            {
+                CyberCase? committed = await _dbContext.CyberCases
+                    .AsNoTracking()
+                    .SingleOrDefaultAsync(item => item.Id == caseId, ct);
+                return committed is not null
+                    ? new ExecutionResult<CyberCase>(true, committed)
+                    : new ExecutionResult<CyberCase>(false, default!);
+            });
     }
     public async Task<List<CyberCase>> GetAllForReporterAsync(
         Guid reporterId)
@@ -213,95 +231,108 @@ else
         {
             return false;
         }
-        return await ExecuteCaseTransactionAsync<bool>(async () =>
-        {
-            CyberCase? cyberCase =
-                await _dbContext.CyberCases
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(cyberCase =>
-                        cyberCase.Id == id &&
-                        cyberCase.Path == CasePath.FormalReport);
-            if (cyberCase is null)
-            {
-                return false;
-            }
-            if (cyberCase.AssignedOfficerId != officerId)
-            {
-                return false;
-            }
-            CaseStatus oldStatus = cyberCase.Status;
-            if (oldStatus == newStatus)
-            {
-                RefreshTrackedCaseStatus(id, newStatus);
-                return true;
-            }
-            if (!ACCP.Domain.Policies.CaseStatusWorkflow.CanTransition(
-                    oldStatus, newStatus))
-            {
-                return false;
-            }
 
-            string? cleanReason = string.IsNullOrWhiteSpace(reason)
-                ? null : reason.Trim();
-            bool requiresReason = newStatus is CaseStatus.Resolved or CaseStatus.Closed;
-            if ((requiresReason && cleanReason is null) ||
-                (cleanReason is not null &&
-                    (cleanReason.Length < 10 || cleanReason.Length > 1000)))
-            {
-                return false;
-            }
+        Guid historyId = Guid.NewGuid();
+        DateTime changedAtUtc = DateTime.UtcNow;
 
-            // Change the status only if ownership and the status read above
-            // still match. A competing update must not produce stale history.
-            int affectedRows = await _dbContext.CyberCases
-                .Where(item => item.Id == id &&
-                    item.Path == CasePath.FormalReport &&
-                    item.AssignedOfficerId == officerId &&
-                    item.Status == oldStatus)
-                .ExecuteUpdateAsync(setters => setters
-                    .SetProperty(item => item.Status, newStatus));
-            if (affectedRows != 1)
+        return await ExecuteCaseTransactionAsync<bool>(
+            async ct =>
             {
-                return false;
-            }
-
-            RefreshTrackedCaseStatus(id, newStatus);
-            var history = new CaseStatusHistory
-            {
-                CyberCaseId = cyberCase.Id,
-                OldStatus = oldStatus,
-                NewStatus = newStatus,
-                ChangedByUserId = officerId,
-                ChangedByEmail = officerEmail.Trim(),
-                Reason = cleanReason,
-                ChangedAtUtc = DateTime.UtcNow
-            };
-            _dbContext.CaseStatusHistories.Add(history);
-            await _auditService.WriteAsync(
-                new AuditLogRequest
+                CyberCase? cyberCase =
+                    await _dbContext.CyberCases
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(cyberCase =>
+                            cyberCase.Id == id &&
+                            cyberCase.Path == CasePath.FormalReport, ct);
+                if (cyberCase is null)
                 {
-                    Action = AuditAction.CaseStatusChanged,
-                    ActorUserId = officerId,
-                    ActorEmail = officerEmail.Trim(),
-                    ActorRole = "OFFICER",
+                    return TransactionOutcome<bool>.Rollback(false);
+                }
+                if (cyberCase.AssignedOfficerId != officerId)
+                {
+                    return TransactionOutcome<bool>.Rollback(false);
+                }
+                CaseStatus oldStatus = cyberCase.Status;
+                if (oldStatus == newStatus)
+                {
+                    RefreshTrackedCaseStatus(id, newStatus);
+                    return TransactionOutcome<bool>.Rollback(true);
+                }
+                if (!ACCP.Domain.Policies.CaseStatusWorkflow.CanTransition(
+                        oldStatus, newStatus))
+                {
+                    return TransactionOutcome<bool>.Rollback(false);
+                }
+
+                string? cleanReason = string.IsNullOrWhiteSpace(reason)
+                    ? null : reason.Trim();
+                bool requiresReason = newStatus is CaseStatus.Resolved or CaseStatus.Closed;
+                if ((requiresReason && cleanReason is null) ||
+                    (cleanReason is not null &&
+                        (cleanReason.Length < 10 || cleanReason.Length > 1000)))
+                {
+                    return TransactionOutcome<bool>.Rollback(false);
+                }
+
+                // Change the status only if ownership and the status read above
+                // still match. A competing update must not produce stale history.
+                int affectedRows = await _dbContext.CyberCases
+                    .Where(item => item.Id == id &&
+                        item.Path == CasePath.FormalReport &&
+                        item.AssignedOfficerId == officerId &&
+                        item.Status == oldStatus)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(item => item.Status, newStatus), ct);
+                if (affectedRows != 1)
+                {
+                    return TransactionOutcome<bool>.Commit(false);
+                }
+
+                RefreshTrackedCaseStatus(id, newStatus);
+                var history = new CaseStatusHistory
+                {
+                    Id = historyId,
                     CyberCaseId = cyberCase.Id,
-                    EntityType = nameof(CyberCase),
-                    EntityId = cyberCase.Id,
-                    Description =
-                        $"تم تغيير حالة القضية من {oldStatus} إلى {newStatus}.",
-                    IsSuccessful = true
-                });
-            if (cyberCase.ReporterId.HasValue)
+                    OldStatus = oldStatus,
+                    NewStatus = newStatus,
+                    ChangedByUserId = officerId,
+                    ChangedByEmail = officerEmail.Trim(),
+                    Reason = cleanReason,
+                    ChangedAtUtc = changedAtUtc
+                };
+                _dbContext.CaseStatusHistories.Add(history);
+                await _auditService.WriteAsync(
+                    new AuditLogRequest
+                    {
+                        Action = AuditAction.CaseStatusChanged,
+                        ActorUserId = officerId,
+                        ActorEmail = officerEmail.Trim(),
+                        ActorRole = "OFFICER",
+                        CyberCaseId = cyberCase.Id,
+                        EntityType = nameof(CyberCase),
+                        EntityId = cyberCase.Id,
+                        Description =
+                            $"تم تغيير حالة القضية من {oldStatus} إلى {newStatus}.",
+                        IsSuccessful = true
+                    });
+                if (cyberCase.ReporterId.HasValue)
+                {
+                    await _notificationService.CreateAsync(
+                        cyberCase.ReporterId.Value,
+                        cyberCase.Id,
+                        NotificationType.CaseStatusChanged,
+                        "تحديث على القضية",
+                        "تم تحديث حالة إحدى قضاياك. افتح القضية للاطلاع على الحالة الجديدة.");
+                }
+                return TransactionOutcome<bool>.Commit(true);
+            },
+            async ct =>
             {
-                await _notificationService.CreateAsync(
-                    cyberCase.ReporterId.Value,
-                    cyberCase.Id,
-                    NotificationType.CaseStatusChanged,
-                    "تحديث على القضية",
-                    "تم تحديث حالة إحدى قضاياك. افتح القضية للاطلاع على الحالة الجديدة.");
-            }
-            return true;
-        });
+                bool committed = await _dbContext.CaseStatusHistories
+                    .AsNoTracking()
+                    .AnyAsync(item => item.Id == historyId, ct);
+                return new ExecutionResult<bool>(committed, committed);
+            });
     }
     // ExecuteUpdate bypasses tracking. Keep the status current so a later
     // SaveChanges cannot write a stale status back into the case.
@@ -332,94 +363,112 @@ else
             return false;
         }
 
-        await using var transaction =
-            await _dbContext.Database.BeginTransactionAsync();
+        string cleanOfficerEmail = officerEmail.Trim();
+        DateTime assignedAtUtc = DateTime.UtcNow;
+        CaseStatus? committedOldStatus = null;
 
-        try
-        {
-            CyberCase? cyberCase =
-                await _dbContext.CyberCases
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(item =>
-                        item.Id == id &&
-                        item.Path == CasePath.FormalReport);
-
-            if (cyberCase is null)
+        bool assigned = await _dbContext.ExecuteInRetryableTransactionAsync<bool>(
+            isolationLevel: null,
+            async ct =>
             {
-                return false;
-            }
+                committedOldStatus = null;
 
-            // Repeating a completed claim must not duplicate its audit or notification.
-            if (cyberCase.AssignedOfficerId.HasValue)
-            {
-                return cyberCase.AssignedOfficerId == officerId;
-            }
+                CyberCase? cyberCase =
+                    await _dbContext.CyberCases
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(item =>
+                            item.Id == id &&
+                            item.Path == CasePath.FormalReport, ct);
 
-            string cleanOfficerEmail = officerEmail.Trim();
-            DateTime assignedAtUtc = DateTime.UtcNow;
-
-            // This conditional UPDATE is the claim. Only one officer can change
-            // AssignedOfficerId from NULL; another claimant gets zero affected rows.
-            int affectedRows = await _dbContext.CyberCases
-                .Where(item => item.Id == id &&
-                    item.Path == CasePath.FormalReport &&
-                    !item.AssignedOfficerId.HasValue)
-                .ExecuteUpdateAsync(setters => setters
-                    .SetProperty(item => item.AssignedOfficerId, (Guid?)officerId)
-                    .SetProperty(item => item.AssignedOfficerEmail, cleanOfficerEmail)
-                    .SetProperty(item => item.AssignedAtUtc, (DateTime?)assignedAtUtc)
-                    .SetProperty(item => item.Status, item =>
-                        item.Status == CaseStatus.New || item.Status == CaseStatus.UnderReview
-                            ? CaseStatus.Assigned
-                            : item.Status));
-
-            if (affectedRows != 1)
-            {
-                return false;
-            }
-
-            CaseStatus oldStatus = cyberCase.Status;
-            if (oldStatus == CaseStatus.New || oldStatus == CaseStatus.UnderReview)
-            {
-                _dbContext.CaseStatusHistories.Add(new CaseStatusHistory
+                if (cyberCase is null)
                 {
+                    return TransactionOutcome<bool>.Rollback(false);
+                }
+
+                // Repeating a completed claim must not duplicate its audit or notification.
+                if (cyberCase.AssignedOfficerId.HasValue)
+                {
+                    return TransactionOutcome<bool>.Rollback(
+                        cyberCase.AssignedOfficerId == officerId);
+                }
+
+                // This conditional UPDATE is the claim. Only one officer can change
+                // AssignedOfficerId from NULL; another claimant gets zero affected rows.
+                int affectedRows = await _dbContext.CyberCases
+                    .Where(item => item.Id == id &&
+                        item.Path == CasePath.FormalReport &&
+                        !item.AssignedOfficerId.HasValue)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(item => item.AssignedOfficerId, (Guid?)officerId)
+                        .SetProperty(item => item.AssignedOfficerEmail, cleanOfficerEmail)
+                        .SetProperty(item => item.AssignedAtUtc, (DateTime?)assignedAtUtc)
+                        .SetProperty(item => item.Status, item =>
+                            item.Status == CaseStatus.New || item.Status == CaseStatus.UnderReview
+                                ? CaseStatus.Assigned
+                                : item.Status), ct);
+
+                if (affectedRows != 1)
+                {
+                    return TransactionOutcome<bool>.Rollback(false);
+                }
+
+                CaseStatus oldStatus = cyberCase.Status;
+                if (oldStatus == CaseStatus.New || oldStatus == CaseStatus.UnderReview)
+                {
+                    _dbContext.CaseStatusHistories.Add(new CaseStatusHistory
+                    {
+                        CyberCaseId = id,
+                        OldStatus = oldStatus,
+                        NewStatus = CaseStatus.Assigned,
+                        ChangedByUserId = officerId,
+                        ChangedByEmail = cleanOfficerEmail,
+                        ChangedAtUtc = assignedAtUtc
+                    });
+                }
+
+                // Both services use the same scoped DbContext, so their saves
+                // remain inside this transaction until all three operations succeed.
+                await _auditService.WriteAsync(new AuditLogRequest
+                {
+                    Action = AuditAction.CaseAssigned,
+                    ActorUserId = officerId,
+                    ActorEmail = cleanOfficerEmail,
+                    ActorRole = "OFFICER",
                     CyberCaseId = id,
-                    OldStatus = oldStatus,
-                    NewStatus = CaseStatus.Assigned,
-                    ChangedByUserId = officerId,
-                    ChangedByEmail = cleanOfficerEmail,
-                    ChangedAtUtc = assignedAtUtc
+                    EntityType = nameof(CyberCase),
+                    EntityId = id,
+                    Description = "تم استلام القضية وتعيين الموظف المسؤول عنها.",
+                    IsSuccessful = true
                 });
-            }
 
-            // Both services use the same scoped DbContext, so their saves
-            // remain inside this transaction until all three operations succeed.
-            await _auditService.WriteAsync(new AuditLogRequest
+                if (cyberCase.ReporterId.HasValue)
+                {
+                    await _notificationService.CreateAsync(
+                        cyberCase.ReporterId.Value,
+                        id,
+                        NotificationType.CaseAssigned,
+                        "تم استلام القضية",
+                        "تم تعيين موظف مختص لمتابعة إحدى قضاياك.");
+                }
+
+                await _dbContext.SaveChangesAsync(ct);
+                committedOldStatus = oldStatus;
+                return TransactionOutcome<bool>.Commit(true);
+            },
+            async ct =>
             {
-                Action = AuditAction.CaseAssigned,
-                ActorUserId = officerId,
-                ActorEmail = cleanOfficerEmail,
-                ActorRole = "OFFICER",
-                CyberCaseId = id,
-                EntityType = nameof(CyberCase),
-                EntityId = id,
-                Description = "تم استلام القضية وتعيين الموظف المسؤول عنها.",
-                IsSuccessful = true
-            });
+                bool committed = await _dbContext.CyberCases
+                    .AsNoTracking()
+                    .AnyAsync(item =>
+                        item.Id == id &&
+                        item.AssignedOfficerId == officerId &&
+                        item.AssignedAtUtc == assignedAtUtc, ct);
+                return new ExecutionResult<bool>(committed, committed);
+            },
+            clearChangeTrackerBeforeAttempt: false);
 
-            if (cyberCase.ReporterId.HasValue)
-            {
-                await _notificationService.CreateAsync(
-                    cyberCase.ReporterId.Value,
-                    id,
-                    NotificationType.CaseAssigned,
-                    "تم استلام القضية",
-                    "تم تعيين موظف مختص لمتابعة إحدى قضاياك.");
-            }
-
-            await _dbContext.SaveChangesAsync();
-            await transaction.CommitAsync();
-
+        if (assigned && committedOldStatus.HasValue)
+        {
             // ExecuteUpdate bypasses tracking. Refresh any already-tracked case
             // to prevent a later operation from using its old assignment.
             var trackedCase = _dbContext.ChangeTracker.Entries<CyberCase>()
@@ -429,23 +478,16 @@ else
                 trackedCase.Entity.AssignedOfficerId = officerId;
                 trackedCase.Entity.AssignedOfficerEmail = cleanOfficerEmail;
                 trackedCase.Entity.AssignedAtUtc = assignedAtUtc;
-                if (oldStatus == CaseStatus.New || oldStatus == CaseStatus.UnderReview)
+                if (committedOldStatus.Value == CaseStatus.New ||
+                    committedOldStatus.Value == CaseStatus.UnderReview)
                 {
                     trackedCase.Entity.Status = CaseStatus.Assigned;
                 }
                 trackedCase.OriginalValues.SetValues(trackedCase.CurrentValues);
             }
+        }
 
-            return true;
-        }
-        catch
-        {
-            await transaction.RollbackAsync();
-            // A Blazor circuit may reuse this context after failure. Remove
-            // rolled-back entries so a later save cannot resurrect them.
-            _dbContext.ChangeTracker.Clear();
-            throw;
-        }
+        return assigned;
     }
     public async Task<CaseNote?> AddInternalNoteForOfficerAsync(
         Guid cyberCaseId,
@@ -465,44 +507,59 @@ else
         {
             return null;
         }
-        return await ExecuteCaseTransactionAsync<CaseNote?>(async () =>
-        {
-            CyberCase? cyberCase =
-                await _dbContext.CyberCases
-                    .FirstOrDefaultAsync(cyberCase =>
-                        cyberCase.Id == cyberCaseId &&
-                        cyberCase.Path == CasePath.FormalReport &&
-                        (cyberCase.AssignedOfficerId == officerId ||
-                         cyberCase.Collaborators.Any(collaborator =>
-                             collaborator.OfficerId == officerId &&
-                             collaborator.IsActive)));
-            if (cyberCase is null)
+
+        Guid noteId = Guid.NewGuid();
+        DateTime createdAtUtc = DateTime.UtcNow;
+
+        return await ExecuteCaseTransactionAsync<CaseNote?>(
+            async ct =>
             {
-                return null;
-            }
-            var note = new CaseNote
+                CyberCase? cyberCase =
+                    await _dbContext.CyberCases
+                        .FirstOrDefaultAsync(cyberCase =>
+                            cyberCase.Id == cyberCaseId &&
+                            cyberCase.Path == CasePath.FormalReport &&
+                            (cyberCase.AssignedOfficerId == officerId ||
+                             cyberCase.Collaborators.Any(collaborator =>
+                                 collaborator.OfficerId == officerId &&
+                                 collaborator.IsActive)), ct);
+                if (cyberCase is null)
+                {
+                    return TransactionOutcome<CaseNote?>.Rollback(null);
+                }
+                var note = new CaseNote
+                {
+                    Id = noteId,
+                    CyberCaseId = cyberCase.Id,
+                    Content = cleanContent,
+                    OfficerId = officerId,
+                    OfficerEmail = officerEmail.Trim(),
+                    CreatedAtUtc = createdAtUtc
+                };
+                _dbContext.Set<CaseNote>().Add(note);
+                await _auditService.WriteAsync(new AuditLogRequest
+                {
+                    Action = AuditAction.InternalNoteAdded,
+                    ActorUserId = officerId,
+                    ActorEmail = officerEmail.Trim(),
+                    ActorRole = "OFFICER",
+                    CyberCaseId = cyberCase.Id,
+                    EntityType = nameof(CaseNote),
+                    EntityId = note.Id,
+                    Description = "تمت إضافة ملاحظة داخلية للقضية.",
+                    IsSuccessful = true
+                });
+                return TransactionOutcome<CaseNote?>.Commit(note);
+            },
+            async ct =>
             {
-                CyberCaseId = cyberCase.Id,
-                Content = cleanContent,
-                OfficerId = officerId,
-                OfficerEmail = officerEmail.Trim(),
-                CreatedAtUtc = DateTime.UtcNow
-            };
-            _dbContext.Set<CaseNote>().Add(note);
-            await _auditService.WriteAsync(new AuditLogRequest
-            {
-                Action = AuditAction.InternalNoteAdded,
-                ActorUserId = officerId,
-                ActorEmail = officerEmail.Trim(),
-                ActorRole = "OFFICER",
-                CyberCaseId = cyberCase.Id,
-                EntityType = nameof(CaseNote),
-                EntityId = note.Id,
-                Description = "تمت إضافة ملاحظة داخلية للقضية.",
-                IsSuccessful = true
+                CaseNote? committed = await _dbContext.Set<CaseNote>()
+                    .AsNoTracking()
+                    .SingleOrDefaultAsync(item => item.Id == noteId, ct);
+                return committed is not null
+                    ? new ExecutionResult<CaseNote?>(true, committed)
+                    : new ExecutionResult<CaseNote?>(false, null);
             });
-            return note;
-        });
     }
     public async Task<CaseMessage?> SendMessageByReporterAsync(
         Guid cyberCaseId,
@@ -522,66 +579,81 @@ else
         {
             return null;
         }
-        return await ExecuteCaseTransactionAsync<CaseMessage?>(async () =>
-        {
-            CyberCase? cyberCase =
-                await _dbContext.CyberCases
-                    .FirstOrDefaultAsync(cyberCase =>
-                        cyberCase.Id == cyberCaseId &&
-                        cyberCase.Path == CasePath.FormalReport &&
-                        cyberCase.ReporterId == reporterId);
-            if (cyberCase is null ||
-                !cyberCase.AssignedOfficerId.HasValue)
+
+        Guid messageId = Guid.NewGuid();
+        DateTime createdAtUtc = DateTime.UtcNow;
+
+        return await ExecuteCaseTransactionAsync<CaseMessage?>(
+            async ct =>
             {
-                return null;
-            }
-            var message = new CaseMessage
+                CyberCase? cyberCase =
+                    await _dbContext.CyberCases
+                        .FirstOrDefaultAsync(cyberCase =>
+                            cyberCase.Id == cyberCaseId &&
+                            cyberCase.Path == CasePath.FormalReport &&
+                            cyberCase.ReporterId == reporterId, ct);
+                if (cyberCase is null ||
+                    !cyberCase.AssignedOfficerId.HasValue)
+                {
+                    return TransactionOutcome<CaseMessage?>.Rollback(null);
+                }
+                var message = new CaseMessage
+                {
+                    Id = messageId,
+                    CyberCaseId = cyberCase.Id,
+                    Content = cleanContent,
+                    SenderId = reporterId,
+                    SenderEmail = reporterEmail.Trim(),
+                    SenderType = MessageSenderType.User,
+                    CreatedAtUtc = createdAtUtc
+                };
+                _dbContext.CaseMessages.Add(message);
+                await _auditService.WriteAsync(new AuditLogRequest
+                {
+                    Action = AuditAction.CaseMessageSent,
+                    ActorUserId = reporterId,
+                    ActorEmail = reporterEmail.Trim(),
+                    ActorRole = "USER",
+                    CyberCaseId = cyberCase.Id,
+                    EntityType = nameof(CaseMessage),
+                    EntityId = message.Id,
+                    Description = "أرسل المشتكي رسالة في القضية.",
+                    IsSuccessful = true
+                });
+                // يصل الإشعار إلى الموظف المسؤول وجميع المشاركين الفعّالين.
+                List<Guid> staffRecipientIds =
+                    await _dbContext.CaseCollaborators
+                        .AsNoTracking()
+                        .Where(collaborator =>
+                            collaborator.CyberCaseId == cyberCase.Id &&
+                            collaborator.IsActive)
+                        .Select(collaborator =>
+                            collaborator.OfficerId)
+                        .ToListAsync(ct);
+
+                staffRecipientIds.Add(
+                    cyberCase.AssignedOfficerId.Value);
+
+                foreach (Guid recipientId in staffRecipientIds.Distinct())
+                {
+                    await _notificationService.CreateAsync(
+                        recipientId,
+                        cyberCase.Id,
+                        NotificationType.NewMessage,
+                        "رسالة جديدة",
+                        "وصلت رسالة جديدة في قضية تشارك في متابعتها.");
+                }
+                return TransactionOutcome<CaseMessage?>.Commit(message);
+            },
+            async ct =>
             {
-                CyberCaseId = cyberCase.Id,
-                Content = cleanContent,
-                SenderId = reporterId,
-                SenderEmail = reporterEmail.Trim(),
-                SenderType = MessageSenderType.User,
-                CreatedAtUtc = DateTime.UtcNow
-            };
-            _dbContext.CaseMessages.Add(message);
-            await _auditService.WriteAsync(new AuditLogRequest
-            {
-                Action = AuditAction.CaseMessageSent,
-                ActorUserId = reporterId,
-                ActorEmail = reporterEmail.Trim(),
-                ActorRole = "USER",
-                CyberCaseId = cyberCase.Id,
-                EntityType = nameof(CaseMessage),
-                EntityId = message.Id,
-                Description = "أرسل المشتكي رسالة في القضية.",
-                IsSuccessful = true
-            });
-            // يصل الإشعار إلى الموظف المسؤول وجميع المشاركين الفعّالين.
-            List<Guid> staffRecipientIds =
-                await _dbContext.CaseCollaborators
+                CaseMessage? committed = await _dbContext.CaseMessages
                     .AsNoTracking()
-                    .Where(collaborator =>
-                        collaborator.CyberCaseId == cyberCase.Id &&
-                        collaborator.IsActive)
-                    .Select(collaborator =>
-                        collaborator.OfficerId)
-                    .ToListAsync();
-
-            staffRecipientIds.Add(
-                cyberCase.AssignedOfficerId.Value);
-
-            foreach (Guid recipientId in staffRecipientIds.Distinct())
-            {
-                await _notificationService.CreateAsync(
-                    recipientId,
-                    cyberCase.Id,
-                    NotificationType.NewMessage,
-                    "رسالة جديدة",
-                    "وصلت رسالة جديدة في قضية تشارك في متابعتها.");
-            }
-            return message;
-        });
+                    .SingleOrDefaultAsync(item => item.Id == messageId, ct);
+                return committed is not null
+                    ? new ExecutionResult<CaseMessage?>(true, committed)
+                    : new ExecutionResult<CaseMessage?>(false, null);
+            });
     }
     public async Task<CaseMessage?> SendMessageByOfficerAsync(
         Guid cyberCaseId,
@@ -601,55 +673,70 @@ else
         {
             return null;
         }
-        return await ExecuteCaseTransactionAsync<CaseMessage?>(async () =>
-        {
-            CyberCase? cyberCase =
-                await _dbContext.CyberCases
-                    .FirstOrDefaultAsync(cyberCase =>
-                        cyberCase.Id == cyberCaseId &&
-                        cyberCase.Path == CasePath.FormalReport &&
-                        (cyberCase.AssignedOfficerId == officerId ||
-                         cyberCase.Collaborators.Any(collaborator =>
-                             collaborator.OfficerId == officerId &&
-                             collaborator.IsActive)));
-            if (cyberCase is null)
+
+        Guid messageId = Guid.NewGuid();
+        DateTime createdAtUtc = DateTime.UtcNow;
+
+        return await ExecuteCaseTransactionAsync<CaseMessage?>(
+            async ct =>
             {
-                return null;
-            }
-            var message = new CaseMessage
+                CyberCase? cyberCase =
+                    await _dbContext.CyberCases
+                        .FirstOrDefaultAsync(cyberCase =>
+                            cyberCase.Id == cyberCaseId &&
+                            cyberCase.Path == CasePath.FormalReport &&
+                            (cyberCase.AssignedOfficerId == officerId ||
+                             cyberCase.Collaborators.Any(collaborator =>
+                                 collaborator.OfficerId == officerId &&
+                                 collaborator.IsActive)), ct);
+                if (cyberCase is null)
+                {
+                    return TransactionOutcome<CaseMessage?>.Rollback(null);
+                }
+                var message = new CaseMessage
+                {
+                    Id = messageId,
+                    CyberCaseId = cyberCase.Id,
+                    Content = cleanContent,
+                    SenderId = officerId,
+                    SenderEmail = officerEmail.Trim(),
+                    SenderType = MessageSenderType.Officer,
+                    CreatedAtUtc = createdAtUtc
+                };
+                _dbContext.CaseMessages.Add(message);
+                await _auditService.WriteAsync(new AuditLogRequest
+                {
+                    Action = AuditAction.CaseMessageSent,
+                    ActorUserId = officerId,
+                    ActorEmail = officerEmail.Trim(),
+                    ActorRole = "OFFICER",
+                    CyberCaseId = cyberCase.Id,
+                    EntityType = nameof(CaseMessage),
+                    EntityId = message.Id,
+                    Description = "أرسل موظف مشارك في القضية رسالة للمشتكي.",
+                    IsSuccessful = true
+                });
+                // الموظف أرسل رسالة، لذلك الإشعار يذهب إلى صاحب القضية.
+                if (cyberCase.ReporterId.HasValue)
+                {
+                    await _notificationService.CreateAsync(
+                        cyberCase.ReporterId.Value,
+                        cyberCase.Id,
+                        NotificationType.NewMessage,
+                        "رسالة جديدة",
+                        "وصلتك رسالة جديدة من الموظف المختص بشأن إحدى قضاياك.");
+                }
+                return TransactionOutcome<CaseMessage?>.Commit(message);
+            },
+            async ct =>
             {
-                CyberCaseId = cyberCase.Id,
-                Content = cleanContent,
-                SenderId = officerId,
-                SenderEmail = officerEmail.Trim(),
-                SenderType = MessageSenderType.Officer,
-                CreatedAtUtc = DateTime.UtcNow
-            };
-            _dbContext.CaseMessages.Add(message);
-            await _auditService.WriteAsync(new AuditLogRequest
-            {
-                Action = AuditAction.CaseMessageSent,
-                ActorUserId = officerId,
-                ActorEmail = officerEmail.Trim(),
-                ActorRole = "OFFICER",
-                CyberCaseId = cyberCase.Id,
-                EntityType = nameof(CaseMessage),
-                EntityId = message.Id,
-                Description = "أرسل موظف مشارك في القضية رسالة للمشتكي.",
-                IsSuccessful = true
+                CaseMessage? committed = await _dbContext.CaseMessages
+                    .AsNoTracking()
+                    .SingleOrDefaultAsync(item => item.Id == messageId, ct);
+                return committed is not null
+                    ? new ExecutionResult<CaseMessage?>(true, committed)
+                    : new ExecutionResult<CaseMessage?>(false, null);
             });
-            // الموظف أرسل رسالة، لذلك الإشعار يذهب إلى صاحب القضية.
-            if (cyberCase.ReporterId.HasValue)
-            {
-                await _notificationService.CreateAsync(
-                    cyberCase.ReporterId.Value,
-                    cyberCase.Id,
-                    NotificationType.NewMessage,
-                    "رسالة جديدة",
-                    "وصلتك رسالة جديدة من الموظف المختص بشأن إحدى قضاياك.");
-            }
-            return message;
-        });
     }
     public async Task<bool> DiscloseReporterIdentityAsync(
         Guid cyberCaseId,
@@ -660,75 +747,87 @@ else
         {
             return false;
         }
-        return await ExecuteCaseTransactionAsync<bool>(async () =>
-        {
-            CyberCase? cyberCase =
-                await _dbContext.CyberCases
-                    .FirstOrDefaultAsync(cyberCase =>
-                        cyberCase.Id == cyberCaseId &&
-                        cyberCase.Path == CasePath.FormalReport &&
-                        cyberCase.ReporterId == reporterId);
-            if (cyberCase is null)
+
+        DateTime disclosedAtUtc = DateTime.UtcNow;
+
+        return await ExecuteCaseTransactionAsync<bool>(
+            async ct =>
             {
-                return false;
-            }
-            if (cyberCase.IsReporterIdentityDisclosed)
+                CyberCase? cyberCase =
+                    await _dbContext.CyberCases
+                        .FirstOrDefaultAsync(cyberCase =>
+                            cyberCase.Id == cyberCaseId &&
+                            cyberCase.Path == CasePath.FormalReport &&
+                            cyberCase.ReporterId == reporterId, ct);
+                if (cyberCase is null)
+                {
+                    return TransactionOutcome<bool>.Rollback(false);
+                }
+                if (cyberCase.IsReporterIdentityDisclosed)
+                {
+                    return TransactionOutcome<bool>.Rollback(true);
+                }
+                var reporter =
+                    await _dbContext.Users
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(user =>
+                            user.Id == reporterId, ct);
+                if (reporter is null)
+                {
+                    return TransactionOutcome<bool>.Rollback(false);
+                }
+                cyberCase.IsReporterIdentityDisclosed = true;
+                cyberCase.DisclosedReporterName =
+                    string.IsNullOrWhiteSpace(reporter.FullName)
+                        ? "غير محدد"
+                        : reporter.FullName.Trim();
+                cyberCase.DisclosedReporterEmail =
+                    reporter.Email;
+                cyberCase.ReporterIdentityDisclosedAtUtc =
+                    disclosedAtUtc;
+                await _auditService.WriteAsync(new AuditLogRequest
+                {
+                    Action = AuditAction.ReporterIdentityDisclosed,
+                    ActorUserId = reporterId,
+                    ActorEmail = reporter.Email,
+                    ActorRole = "USER",
+                    CyberCaseId = cyberCase.Id,
+                    EntityType = nameof(CyberCase),
+                    EntityId = cyberCase.Id,
+                    Description = "وافق المشتكي صراحة على كشف هويته للموظف المسؤول.",
+                    IsSuccessful = true
+                });
+                return TransactionOutcome<bool>.Commit(true);
+            },
+            async ct =>
             {
-                return true;
-            }
-            var reporter =
-                await _dbContext.Users
+                bool committed = await _dbContext.CyberCases
                     .AsNoTracking()
-                    .FirstOrDefaultAsync(user =>
-                        user.Id == reporterId);
-            if (reporter is null)
-            {
-                return false;
-            }
-            cyberCase.IsReporterIdentityDisclosed = true;
-            cyberCase.DisclosedReporterName =
-                string.IsNullOrWhiteSpace(reporter.FullName)
-                    ? "غير محدد"
-                    : reporter.FullName.Trim();
-            cyberCase.DisclosedReporterEmail =
-                reporter.Email;
-            cyberCase.ReporterIdentityDisclosedAtUtc =
-                DateTime.UtcNow;
-            await _auditService.WriteAsync(new AuditLogRequest
-            {
-                Action = AuditAction.ReporterIdentityDisclosed,
-                ActorUserId = reporterId,
-                ActorEmail = reporter.Email,
-                ActorRole = "USER",
-                CyberCaseId = cyberCase.Id,
-                EntityType = nameof(CyberCase),
-                EntityId = cyberCase.Id,
-                Description = "وافق المشتكي صراحة على كشف هويته للموظف المسؤول.",
-                IsSuccessful = true
+                    .AnyAsync(item =>
+                        item.Id == cyberCaseId &&
+                        item.ReporterId == reporterId &&
+                        item.IsReporterIdentityDisclosed, ct);
+                return new ExecutionResult<bool>(committed, committed);
             });
-            return true;
-        });
     }
 
     // AuditService and NotificationService share this scoped DbContext.
     // Commit their saves together with the case operation; rollback on any failure.
-    private async Task<T> ExecuteCaseTransactionAsync<T>(Func<Task<T>> operation)
-    {
-        await using var transaction =
-            await _dbContext.Database.BeginTransactionAsync();
-        try
-        {
-            T result = await operation();
-            await _dbContext.SaveChangesAsync();
-            await transaction.CommitAsync();
-            return result;
-        }
-        catch
-        {
-            await transaction.RollbackAsync();
-            _dbContext.ChangeTracker.Clear();
-            throw;
-        }
-    }
+    private Task<T> ExecuteCaseTransactionAsync<T>(
+        Func<CancellationToken, Task<TransactionOutcome<T>>> operation,
+        Func<CancellationToken, Task<ExecutionResult<T>>> verifySucceeded) =>
+        _dbContext.ExecuteInRetryableTransactionAsync(
+            isolationLevel: null,
+            async ct =>
+            {
+                TransactionOutcome<T> outcome = await operation(ct);
+                if (outcome.ShouldCommit)
+                {
+                    await _dbContext.SaveChangesAsync(ct);
+                }
+                return outcome;
+            },
+            verifySucceeded,
+            clearChangeTrackerBeforeAttempt: false);
 
 }

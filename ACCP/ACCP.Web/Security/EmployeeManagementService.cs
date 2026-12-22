@@ -7,6 +7,7 @@ using ACCP.Infrastructure.Data;
 using ACCP.Infrastructure.Identity;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace ACCP.Web.Security;
 
@@ -69,28 +70,49 @@ public sealed class EmployeeManagementService
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
-        if (!await db.Roles.AnyAsync(role => role.Name == IdentityRoles.Officer))
-            return Failure("دور الموظف غير مهيّأ في النظام.");
-        if (await users.FindByEmailAsync(address) is not null)
-            return Failure("هذا البريد الإلكتروني مستخدم بالفعل.");
+        const string successMessage = "تم إنشاء حساب الموظف بنجاح.";
+        var employeeId = Guid.NewGuid();
+        var createdAtUtc = DateTime.UtcNow;
 
         // Account creation, role assignment, and audit commit together.
-        await using var transaction = await db.Database.BeginTransactionAsync();
-        var employee = new ApplicationUser
-        {
-            Id = Guid.NewGuid(), UserName = address, Email = address, FullName = name,
-            IsActive = true, LockoutEnabled = true, EmailConfirmed = false,
-            CreatedAtUtc = DateTime.UtcNow
-        };
-        var result = await users.CreateAsync(employee, password);
-        if (!result.Succeeded) return IdentityFailure(result);
-        result = await users.AddToRoleAsync(employee, IdentityRoles.Officer);
-        if (!result.Succeeded) return IdentityFailure(result);
-        await EnsureSameAdminAsync(actor.UserId);
-        await WriteAuditAsync(scope.ServiceProvider, db, actor.UserId, employee.Id,
-            AuditAction.AccountCreated, "تم إنشاء حساب موظف ومنحه دور الموظف.");
-        await transaction.CommitAsync();
-        return new(true, "تم إنشاء حساب الموظف بنجاح.", employee.Id);
+        return await db.ExecuteInRetryableTransactionAsync<EmployeeOperationResult>(
+            isolationLevel: null,
+            async ct =>
+            {
+                if (!await db.Roles.AnyAsync(role => role.Name == IdentityRoles.Officer, ct))
+                    return TransactionOutcome<EmployeeOperationResult>.Rollback(
+                        Failure("دور الموظف غير مهيّأ في النظام."));
+                if (await users.FindByEmailAsync(address) is not null)
+                    return TransactionOutcome<EmployeeOperationResult>.Rollback(
+                        Failure("هذا البريد الإلكتروني مستخدم بالفعل."));
+
+                var employee = new ApplicationUser
+                {
+                    Id = employeeId, UserName = address, Email = address, FullName = name,
+                    IsActive = true, LockoutEnabled = true, EmailConfirmed = false,
+                    CreatedAtUtc = createdAtUtc
+                };
+                var result = await users.CreateAsync(employee, password);
+                if (!result.Succeeded)
+                    return TransactionOutcome<EmployeeOperationResult>.Rollback(IdentityFailure(result));
+                result = await users.AddToRoleAsync(employee, IdentityRoles.Officer);
+                if (!result.Succeeded)
+                    return TransactionOutcome<EmployeeOperationResult>.Rollback(IdentityFailure(result));
+                await EnsureSameAdminAsync(actor.UserId);
+                await WriteAuditAsync(scope.ServiceProvider, db, actor.UserId, employee.Id,
+                    AuditAction.AccountCreated, "تم إنشاء حساب موظف ومنحه دور الموظف.");
+                return TransactionOutcome<EmployeeOperationResult>.Commit(
+                    new(true, successMessage, employee.Id));
+            },
+            async ct =>
+            {
+                var committed = await db.Users
+                    .AsNoTracking()
+                    .AnyAsync(user => user.Id == employeeId, ct);
+                return committed
+                    ? new ExecutionResult<EmployeeOperationResult>(true, new(true, successMessage, employeeId))
+                    : new ExecutionResult<EmployeeOperationResult>(false, default!);
+            });
     }
 
     public async Task<EmployeeOperationResult> SetOfficerActiveAsync(
@@ -105,30 +127,51 @@ public sealed class EmployeeManagementService
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
-        // Keep the target's role membership stable while its status is changed.
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
-        var employee = await users.FindByIdAsync(employeeId.ToString());
-        if (employee is null || !await users.IsInRoleAsync(employee, IdentityRoles.Officer) ||
-            await users.IsInRoleAsync(employee, IdentityRoles.Admin))
-            return Failure("يمكن إدارة حسابات الموظفين فقط؛ حسابات المديرين محمية.");
-        if (!string.Equals(employee.ConcurrencyStamp, expectedConcurrencyToken, StringComparison.Ordinal))
-            return Failure("تغيّرت بيانات الحساب. حدّث القائمة وحاول مجددًا.");
-        if (employee.IsActive == isActive)
-            return new(true, isActive ? "الحساب مفعّل بالفعل." : "الحساب معطّل بالفعل.", employee.Id);
+        var auditAction = isActive ? AuditAction.AccountActivated : AuditAction.AccountDeactivated;
+        var successMessage = isActive
+            ? "تم تفعيل الحساب. يجب تسجيل الدخول مجددًا."
+            : "تم تعطيل الحساب وإلغاء جلساته السابقة.";
+        var operationKey = ExecutionStrategyTransactionExtensions.NewOperationCorrelationKey();
 
-        employee.IsActive = isActive;
-        // This persists the changed status and a new security stamp through Identity.
-        // Both activation and deactivation invalidate previously issued sessions.
-        var result = await users.UpdateSecurityStampAsync(employee);
-        if (!result.Succeeded) return IdentityFailure(result);
-        await EnsureSameAdminAsync(actor.UserId);
-        await WriteAuditAsync(scope.ServiceProvider, db, actor.UserId, employee.Id,
-            isActive ? AuditAction.AccountActivated : AuditAction.AccountDeactivated,
-            isActive ? "تم تفعيل حساب الموظف وإلغاء جلساته السابقة."
-                : "تم تعطيل حساب الموظف وإلغاء جلساته السابقة.");
-        await transaction.CommitAsync();
-        return new(true, isActive ? "تم تفعيل الحساب. يجب تسجيل الدخول مجددًا."
-            : "تم تعطيل الحساب وإلغاء جلساته السابقة.", employee.Id);
+        // Keep the target's role membership stable while its status is changed.
+        return await db.ExecuteInRetryableTransactionAsync<EmployeeOperationResult>(
+            IsolationLevel.Serializable,
+            async _ =>
+            {
+                var employee = await users.FindByIdAsync(employeeId.ToString());
+                if (employee is null || !await users.IsInRoleAsync(employee, IdentityRoles.Officer) ||
+                    await users.IsInRoleAsync(employee, IdentityRoles.Admin))
+                    return TransactionOutcome<EmployeeOperationResult>.Rollback(
+                        Failure("يمكن إدارة حسابات الموظفين فقط؛ حسابات المديرين محمية."));
+                if (!string.Equals(employee.ConcurrencyStamp, expectedConcurrencyToken, StringComparison.Ordinal))
+                    return TransactionOutcome<EmployeeOperationResult>.Rollback(
+                        Failure("تغيّرت بيانات الحساب. حدّث القائمة وحاول مجددًا."));
+                if (employee.IsActive == isActive)
+                    return TransactionOutcome<EmployeeOperationResult>.Rollback(
+                        new(true, isActive ? "الحساب مفعّل بالفعل." : "الحساب معطّل بالفعل.", employee.Id));
+
+                employee.IsActive = isActive;
+                // This persists the changed status and a new security stamp through Identity.
+                // Both activation and deactivation invalidate previously issued sessions.
+                var result = await users.UpdateSecurityStampAsync(employee);
+                if (!result.Succeeded)
+                    return TransactionOutcome<EmployeeOperationResult>.Rollback(IdentityFailure(result));
+                await EnsureSameAdminAsync(actor.UserId);
+                await WriteAuditAsync(scope.ServiceProvider, db, actor.UserId, employee.Id,
+                    auditAction,
+                    isActive ? "تم تفعيل حساب الموظف وإلغاء جلساته السابقة."
+                        : "تم تعطيل حساب الموظف وإلغاء جلساته السابقة.",
+                    operationKey);
+                return TransactionOutcome<EmployeeOperationResult>.Commit(
+                    new(true, successMessage, employee.Id));
+            },
+            async ct =>
+            {
+                var committed = await db.HasCommittedAuditAsync(auditAction, employeeId, operationKey, ct);
+                return committed
+                    ? new ExecutionResult<EmployeeOperationResult>(true, new(true, successMessage, employeeId))
+                    : new ExecutionResult<EmployeeOperationResult>(false, default!);
+            });
     }
 
     public async Task<EmployeeOperationResult> ChangeOfficerEmailAsync(
@@ -145,38 +188,61 @@ public sealed class EmployeeManagementService
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
-        var employee = await GetEditableOfficerAsync(users, employeeId);
-        if (employee is null)
-            return Failure("يمكن إدارة حسابات الموظفين فقط؛ حسابات المديرين محمية.");
-        if (!string.Equals(employee.ConcurrencyStamp, expectedConcurrencyToken, StringComparison.Ordinal))
-            return Failure("تغيّرت بيانات الحساب. حدّث القائمة وحاول مجددًا.");
-        if (string.Equals(employee.Email, address, StringComparison.Ordinal) &&
-            string.Equals(employee.UserName, address, StringComparison.Ordinal))
-            return new(true, "البريد الإلكتروني مطابق للبريد الحالي.", employee.Id);
+        const string successMessage = "تم تغيير البريد. يسجّل الموظف دخوله بالبريد الجديد وكود التحقق المعتاد.";
+        var operationKey = ExecutionStrategyTransactionExtensions.NewOperationCorrelationKey();
 
-        // Both email and username are login identifiers; neither may belong to another account.
-        var emailOwner = await users.FindByEmailAsync(address);
-        var nameOwner = await users.FindByNameAsync(address);
-        if ((emailOwner is not null && emailOwner.Id != employee.Id) ||
-            (nameOwner is not null && nameOwner.Id != employee.Id))
-            return Failure("هذا البريد الإلكتروني مستخدم بالفعل.");
+        return await db.ExecuteInRetryableTransactionAsync<EmployeeOperationResult>(
+            IsolationLevel.Serializable,
+            async _ =>
+            {
+                var employee = await GetEditableOfficerAsync(users, employeeId);
+                if (employee is null)
+                    return TransactionOutcome<EmployeeOperationResult>.Rollback(
+                        Failure("يمكن إدارة حسابات الموظفين فقط؛ حسابات المديرين محمية."));
+                if (!string.Equals(employee.ConcurrencyStamp, expectedConcurrencyToken, StringComparison.Ordinal))
+                    return TransactionOutcome<EmployeeOperationResult>.Rollback(
+                        Failure("تغيّرت بيانات الحساب. حدّث القائمة وحاول مجددًا."));
+                if (string.Equals(employee.Email, address, StringComparison.Ordinal) &&
+                    string.Equals(employee.UserName, address, StringComparison.Ordinal))
+                    return TransactionOutcome<EmployeeOperationResult>.Rollback(
+                        new(true, "البريد الإلكتروني مطابق للبريد الحالي.", employee.Id));
 
-        // Identity normalizes and validates each identifier. The transaction prevents
-        // a half-completed edit when updating the second identifier or auditing fails.
-        var result = await users.SetEmailAsync(employee, address);
-        if (!result.Succeeded) return IdentityFailure(result);
-        result = await users.SetUserNameAsync(employee, address);
-        if (!result.Succeeded) return IdentityFailure(result);
-        employee.EmailConfirmed = false;
-        result = await users.UpdateSecurityStampAsync(employee);
-        if (!result.Succeeded) return IdentityFailure(result);
-        await EnsureSameAdminAsync(actor.UserId);
-        await WriteAuditAsync(scope.ServiceProvider, db, actor.UserId, employee.Id,
-            AuditAction.AccountEmailChanged,
-            "تم تغيير بريد الموظف واسم تسجيل دخوله وإلغاء جلساته السابقة بواسطة المدير.");
-        await transaction.CommitAsync();
-        return new(true, "تم تغيير البريد. يسجّل الموظف دخوله بالبريد الجديد وكود التحقق المعتاد.", employee.Id);
+                // Both email and username are login identifiers; neither may belong to another account.
+                var emailOwner = await users.FindByEmailAsync(address);
+                var nameOwner = await users.FindByNameAsync(address);
+                if ((emailOwner is not null && emailOwner.Id != employee.Id) ||
+                    (nameOwner is not null && nameOwner.Id != employee.Id))
+                    return TransactionOutcome<EmployeeOperationResult>.Rollback(
+                        Failure("هذا البريد الإلكتروني مستخدم بالفعل."));
+
+                // Identity normalizes and validates each identifier. The transaction prevents
+                // a half-completed edit when updating the second identifier or auditing fails.
+                var result = await users.SetEmailAsync(employee, address);
+                if (!result.Succeeded)
+                    return TransactionOutcome<EmployeeOperationResult>.Rollback(IdentityFailure(result));
+                result = await users.SetUserNameAsync(employee, address);
+                if (!result.Succeeded)
+                    return TransactionOutcome<EmployeeOperationResult>.Rollback(IdentityFailure(result));
+                employee.EmailConfirmed = false;
+                result = await users.UpdateSecurityStampAsync(employee);
+                if (!result.Succeeded)
+                    return TransactionOutcome<EmployeeOperationResult>.Rollback(IdentityFailure(result));
+                await EnsureSameAdminAsync(actor.UserId);
+                await WriteAuditAsync(scope.ServiceProvider, db, actor.UserId, employee.Id,
+                    AuditAction.AccountEmailChanged,
+                    "تم تغيير بريد الموظف واسم تسجيل دخوله وإلغاء جلساته السابقة بواسطة المدير.",
+                    operationKey);
+                return TransactionOutcome<EmployeeOperationResult>.Commit(
+                    new(true, successMessage, employee.Id));
+            },
+            async ct =>
+            {
+                var committed = await db.HasCommittedAuditAsync(
+                    AuditAction.AccountEmailChanged, employeeId, operationKey, ct);
+                return committed
+                    ? new ExecutionResult<EmployeeOperationResult>(true, new(true, successMessage, employeeId))
+                    : new ExecutionResult<EmployeeOperationResult>(false, default!);
+            });
     }
 
     public async Task<EmployeeOperationResult> ResetOfficerPasswordAsync(
@@ -191,29 +257,49 @@ public sealed class EmployeeManagementService
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
-        var employee = await GetEditableOfficerAsync(users, employeeId);
-        if (employee is null)
-            return Failure("يمكن إدارة حسابات الموظفين فقط؛ حسابات المديرين محمية.");
-        if (!string.Equals(employee.ConcurrencyStamp, expectedConcurrencyToken, StringComparison.Ordinal))
-            return Failure("تغيّرت بيانات الحساب. حدّث القائمة وحاول مجددًا.");
+        const string successMessage = "تم تعيين كلمة مرور جديدة وإلغاء الجلسات السابقة. كود التحقق يبقى مطلوبًا.";
+        var operationKey = ExecutionStrategyTransactionExtensions.NewOperationCorrelationKey();
 
-        // Only this already-authorized server operation generates the reset token.
-        // Neither the old password nor a caller-supplied reset token is required.
-        var resetToken = await users.GeneratePasswordResetTokenAsync(employee);
-        var result = await users.ResetPasswordAsync(employee, resetToken, newPassword);
-        if (!result.Succeeded) return IdentityFailure(result);
-        employee.AccessFailedCount = 0;
-        employee.LockoutEnd = null;
-        // Preserve IsActive, role membership, authenticator key, and TwoFactorEnabled.
-        result = await users.UpdateSecurityStampAsync(employee);
-        if (!result.Succeeded) return IdentityFailure(result);
-        await EnsureSameAdminAsync(actor.UserId);
-        await WriteAuditAsync(scope.ServiceProvider, db, actor.UserId, employee.Id,
-            AuditAction.AccountPasswordReset,
-            "تم تعيين كلمة مرور جديدة للموظف وإلغاء جلساته السابقة بواسطة المدير.");
-        await transaction.CommitAsync();
-        return new(true, "تم تعيين كلمة مرور جديدة وإلغاء الجلسات السابقة. كود التحقق يبقى مطلوبًا.", employee.Id);
+        return await db.ExecuteInRetryableTransactionAsync<EmployeeOperationResult>(
+            IsolationLevel.Serializable,
+            async _ =>
+            {
+                var employee = await GetEditableOfficerAsync(users, employeeId);
+                if (employee is null)
+                    return TransactionOutcome<EmployeeOperationResult>.Rollback(
+                        Failure("يمكن إدارة حسابات الموظفين فقط؛ حسابات المديرين محمية."));
+                if (!string.Equals(employee.ConcurrencyStamp, expectedConcurrencyToken, StringComparison.Ordinal))
+                    return TransactionOutcome<EmployeeOperationResult>.Rollback(
+                        Failure("تغيّرت بيانات الحساب. حدّث القائمة وحاول مجددًا."));
+
+                // Only this already-authorized server operation generates the reset token.
+                // Neither the old password nor a caller-supplied reset token is required.
+                var resetToken = await users.GeneratePasswordResetTokenAsync(employee);
+                var result = await users.ResetPasswordAsync(employee, resetToken, newPassword);
+                if (!result.Succeeded)
+                    return TransactionOutcome<EmployeeOperationResult>.Rollback(IdentityFailure(result));
+                employee.AccessFailedCount = 0;
+                employee.LockoutEnd = null;
+                // Preserve IsActive, role membership, authenticator key, and TwoFactorEnabled.
+                result = await users.UpdateSecurityStampAsync(employee);
+                if (!result.Succeeded)
+                    return TransactionOutcome<EmployeeOperationResult>.Rollback(IdentityFailure(result));
+                await EnsureSameAdminAsync(actor.UserId);
+                await WriteAuditAsync(scope.ServiceProvider, db, actor.UserId, employee.Id,
+                    AuditAction.AccountPasswordReset,
+                    "تم تعيين كلمة مرور جديدة للموظف وإلغاء جلساته السابقة بواسطة المدير.",
+                    operationKey);
+                return TransactionOutcome<EmployeeOperationResult>.Commit(
+                    new(true, successMessage, employee.Id));
+            },
+            async ct =>
+            {
+                var committed = await db.HasCommittedAuditAsync(
+                    AuditAction.AccountPasswordReset, employeeId, operationKey, ct);
+                return committed
+                    ? new ExecutionResult<EmployeeOperationResult>(true, new(true, successMessage, employeeId))
+                    : new ExecutionResult<EmployeeOperationResult>(false, default!);
+            });
     }
 
     private static EmployeeOperationResult? ValidateEditRequest(
@@ -250,7 +336,8 @@ public sealed class EmployeeManagementService
     }
 
     private static async Task WriteAuditAsync(IServiceProvider services, AccpDbContext db,
-        Guid actorId, Guid employeeId, AuditAction action, string description)
+        Guid actorId, Guid employeeId, AuditAction action, string description,
+        string? correlationId = null)
     {
         var email = await db.Users.AsNoTracking().Where(user => user.Id == actorId)
             .Select(user => user.Email).FirstOrDefaultAsync();
@@ -258,7 +345,7 @@ public sealed class EmployeeManagementService
         {
             Action = action, ActorUserId = actorId, ActorEmail = email, ActorRole = IdentityRoles.Admin,
             EntityType = nameof(ApplicationUser), EntityId = employeeId,
-            Description = description, IsSuccessful = true
+            Description = description, IsSuccessful = true, CorrelationId = correlationId
         });
     }
 

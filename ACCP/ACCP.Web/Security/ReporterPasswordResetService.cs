@@ -10,6 +10,7 @@ using ACCP.Infrastructure.Identity;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace ACCP.Web.Security;
 
@@ -90,52 +91,72 @@ public sealed class ReporterPasswordResetService
         var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
         var audit = scope.ServiceProvider.GetRequiredService<IAuditService>();
+        const string successMessage = "تم تغيير كلمة المرور. سجّل الدخول بكلمة المرور الجديدة.";
+        var operationKey = ExecutionStrategyTransactionExtensions.NewOperationCorrelationKey();
+        var context = _http.HttpContext;
+        var ipAddress = context?.Connection.RemoteIpAddress?.ToString();
+        var userAgent = context?.Request.Headers["User-Agent"].ToString();
         try
         {
             // Authorization, password/stamp changes, and the audit commit
             // together. Concurrent role changes cannot bypass this check.
-            await using var transaction = await db.Database.BeginTransactionAsync(
-                IsolationLevel.Serializable, cancellationToken);
-            var user = await users.FindByIdAsync(ticket.UserId.ToString());
-            if (user is null || !await IsEligibleReporterAsync(users, user) ||
-                !string.Equals(user.SecurityStamp, ticket.SecurityStamp, StringComparison.Ordinal) ||
-                !string.Equals(user.NormalizedEmail, ticket.NormalizedEmail, StringComparison.Ordinal) ||
-                !await users.VerifyUserTokenAsync(user,
-                    users.Options.Tokens.PasswordResetTokenProvider,
-                    UserManager<ApplicationUser>.ResetPasswordTokenPurpose,
-                    ticket.IdentityToken))
-                return Failure(InvalidLink);
+            return await db.ExecuteInRetryableTransactionAsync<ReporterPasswordResetResult>(
+                IsolationLevel.Serializable,
+                async ct =>
+                {
+                    var user = await users.FindByIdAsync(ticket.UserId.ToString());
+                    if (user is null || !await IsEligibleReporterAsync(users, user) ||
+                        !string.Equals(user.SecurityStamp, ticket.SecurityStamp, StringComparison.Ordinal) ||
+                        !string.Equals(user.NormalizedEmail, ticket.NormalizedEmail, StringComparison.Ordinal) ||
+                        !await users.VerifyUserTokenAsync(user,
+                            users.Options.Tokens.PasswordResetTokenProvider,
+                            UserManager<ApplicationUser>.ResetPasswordTokenPurpose,
+                            ticket.IdentityToken))
+                        return TransactionOutcome<ReporterPasswordResetResult>.Rollback(Failure(InvalidLink));
 
-            if (string.IsNullOrEmpty(newPassword) || newPassword.Length > 128)
-                return Failure("أدخل كلمة مرور جديدة لا تتجاوز 128 حرفًا.");
+                    if (string.IsNullOrEmpty(newPassword) || newPassword.Length > 128)
+                        return TransactionOutcome<ReporterPasswordResetResult>.Rollback(
+                            Failure("أدخل كلمة مرور جديدة لا تتجاوز 128 حرفًا."));
 
-            // Identity applies the same password validators as registration.
-            var reset = await users.ResetPasswordAsync(
-                user, ticket.IdentityToken, newPassword);
-            if (!reset.Succeeded) return Failure(PasswordError(reset));
+                    // Identity applies the same password validators as registration.
+                    var reset = await users.ResetPasswordAsync(
+                        user, ticket.IdentityToken, newPassword);
+                    if (!reset.Succeeded)
+                        return TransactionOutcome<ReporterPasswordResetResult>.Rollback(
+                            Failure(PasswordError(reset)));
 
-            Ensure(await users.ResetAccessFailedCountAsync(user));
-            if (users.SupportsUserLockout)
-                Ensure(await users.SetLockoutEndDateAsync(user, null));
-            Ensure(await users.UpdateSecurityStampAsync(user));
+                    Ensure(await users.ResetAccessFailedCountAsync(user));
+                    if (users.SupportsUserLockout)
+                        Ensure(await users.SetLockoutEndDateAsync(user, null));
+                    Ensure(await users.UpdateSecurityStampAsync(user));
 
-            var context = _http.HttpContext;
-            await audit.WriteAsync(new AuditLogRequest
-            {
-                Action = AuditAction.AccountPasswordReset,
-                ActorUserId = user.Id,
-                ActorEmail = user.Email,
-                ActorRole = IdentityRoles.User,
-                EntityType = nameof(ApplicationUser),
-                EntityId = user.Id,
-                Description = "تمت استعادة كلمة مرور حساب المشتكي عبر رابط البريد الإلكتروني.",
-                IsSuccessful = true,
-                IpAddress = context?.Connection.RemoteIpAddress?.ToString(),
-                UserAgent = context?.Request.Headers["User-Agent"].ToString(),
-                CorrelationId = context?.TraceIdentifier
-            }, cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-            return new(true, "تم تغيير كلمة المرور. سجّل الدخول بكلمة المرور الجديدة.");
+                    await audit.WriteAsync(new AuditLogRequest
+                    {
+                        Action = AuditAction.AccountPasswordReset,
+                        ActorUserId = user.Id,
+                        ActorEmail = user.Email,
+                        ActorRole = IdentityRoles.User,
+                        EntityType = nameof(ApplicationUser),
+                        EntityId = user.Id,
+                        Description = "تمت استعادة كلمة مرور حساب المشتكي عبر رابط البريد الإلكتروني.",
+                        IsSuccessful = true,
+                        IpAddress = ipAddress,
+                        UserAgent = userAgent,
+                        CorrelationId = operationKey
+                    }, ct);
+                    return TransactionOutcome<ReporterPasswordResetResult>.Commit(
+                        new(true, successMessage));
+                },
+                async ct =>
+                {
+                    var committed = await db.HasCommittedAuditAsync(
+                        AuditAction.AccountPasswordReset, ticket.UserId, operationKey, ct);
+                    return committed
+                        ? new ExecutionResult<ReporterPasswordResetResult>(
+                            true, new(true, successMessage))
+                        : new ExecutionResult<ReporterPasswordResetResult>(false, default!);
+                },
+                cancellationToken: cancellationToken);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {

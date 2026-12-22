@@ -8,6 +8,7 @@ using ACCP.Infrastructure.Data;
 using ACCP.Infrastructure.Identity;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace ACCP.Infrastructure.Services;
 
@@ -47,82 +48,87 @@ public sealed class CaseStaffRequestService : ICaseStaffRequestService
             return null;
         }
 
-        await using var transaction =
-            await _dbContext.Database.BeginTransactionAsync(
-                IsolationLevel.Serializable);
+        var requestId = Guid.NewGuid();
+        var createdAtUtc = DateTime.UtcNow;
 
-        try
-        {
-            var officer = await GetValidatedUserAsync(
-                officerId, officerEmail, IdentityRoles.Officer);
-
-            if (officer is null)
-                return null;
-
-            var cyberCase = await _dbContext.CyberCases
-                .FirstOrDefaultAsync(item =>
-                    item.Id == cyberCaseId &&
-                    item.Path == CasePath.FormalReport);
-
-            if (cyberCase is null ||
-                cyberCase.AssignedOfficerId != officerId ||
-                !IsOpen(cyberCase.Status))
+        return await _dbContext.ExecuteInRetryableTransactionAsync<CaseStaffRequest?>(
+            IsolationLevel.Serializable,
+            async _ =>
             {
-                return null;
-            }
+                var officer = await GetValidatedUserAsync(
+                    officerId, officerEmail, IdentityRoles.Officer);
 
-            var hasPending = await _dbContext.CaseStaffRequests
-                .AnyAsync(item =>
-                    item.CyberCaseId == cyberCaseId &&
-                    item.Status == CaseStaffRequestStatus.Pending);
+                if (officer is null)
+                    return TransactionOutcome<CaseStaffRequest?>.Rollback(null);
 
-            if (hasPending)
-                return null;
+                var cyberCase = await _dbContext.CyberCases
+                    .FirstOrDefaultAsync(item =>
+                        item.Id == cyberCaseId &&
+                        item.Path == CasePath.FormalReport);
 
-            var request = new CaseStaffRequest
+                if (cyberCase is null ||
+                    cyberCase.AssignedOfficerId != officerId ||
+                    !IsOpen(cyberCase.Status))
+                {
+                    return TransactionOutcome<CaseStaffRequest?>.Rollback(null);
+                }
+
+                var hasPending = await _dbContext.CaseStaffRequests
+                    .AnyAsync(item =>
+                        item.CyberCaseId == cyberCaseId &&
+                        item.Status == CaseStaffRequestStatus.Pending);
+
+                if (hasPending)
+                    return TransactionOutcome<CaseStaffRequest?>.Rollback(null);
+
+                var request = new CaseStaffRequest
+                {
+                    Id = requestId,
+                    CyberCaseId = cyberCase.Id,
+                    RequestedByOfficerId = officer.Id,
+                    RequestedByOfficerEmail = officer.Email!.Trim(),
+                    RequestType = requestType,
+                    Reason = cleanReason,
+                    Status = CaseStaffRequestStatus.Pending,
+                    CreatedAtUtc = createdAtUtc
+                };
+
+                _dbContext.CaseStaffRequests.Add(request);
+                await _dbContext.SaveChangesAsync();
+
+                await NotifyAdminsAsync(
+                    cyberCase.Id,
+                    NotificationType.CaseStaffRequestCreated,
+                    "طلب موظف جديد",
+                    $"تم إرسال طلب {GetRequestTypeText(requestType)} " +
+                    $"للقضية {cyberCase.CaseNumber}.");
+
+                await _auditService.WriteAsync(new AuditLogRequest
+                {
+                    Action = AuditAction.CaseStaffRequestCreated,
+                    ActorUserId = officer.Id,
+                    ActorEmail = officer.Email,
+                    ActorRole = IdentityRoles.Officer,
+                    CyberCaseId = cyberCase.Id,
+                    EntityType = nameof(CaseStaffRequest),
+                    EntityId = request.Id,
+                    Description =
+                        $"أنشأ الموظف طلب {GetRequestTypeText(requestType)} " +
+                        $"للقضية {cyberCase.CaseNumber}."
+                });
+
+                return TransactionOutcome<CaseStaffRequest?>.Commit(request);
+            },
+            async ct =>
             {
-                CyberCaseId = cyberCase.Id,
-                RequestedByOfficerId = officer.Id,
-                RequestedByOfficerEmail = officer.Email!.Trim(),
-                RequestType = requestType,
-                Reason = cleanReason,
-                Status = CaseStaffRequestStatus.Pending,
-                CreatedAtUtc = DateTime.UtcNow
-            };
+                var committed = await _dbContext.CaseStaffRequests
+                    .AsNoTracking()
+                    .SingleOrDefaultAsync(item => item.Id == requestId, ct);
 
-            _dbContext.CaseStaffRequests.Add(request);
-            await _dbContext.SaveChangesAsync();
-
-            await NotifyAdminsAsync(
-                cyberCase.Id,
-                NotificationType.CaseStaffRequestCreated,
-                "طلب موظف جديد",
-                $"تم إرسال طلب {GetRequestTypeText(requestType)} " +
-                $"للقضية {cyberCase.CaseNumber}.");
-
-            await _auditService.WriteAsync(new AuditLogRequest
-            {
-                Action = AuditAction.CaseStaffRequestCreated,
-                ActorUserId = officer.Id,
-                ActorEmail = officer.Email,
-                ActorRole = IdentityRoles.Officer,
-                CyberCaseId = cyberCase.Id,
-                EntityType = nameof(CaseStaffRequest),
-                EntityId = request.Id,
-                Description =
-                    $"أنشأ الموظف طلب {GetRequestTypeText(requestType)} " +
-                    $"للقضية {cyberCase.CaseNumber}."
+                return committed is not null
+                    ? new ExecutionResult<CaseStaffRequest?>(true, committed)
+                    : new ExecutionResult<CaseStaffRequest?>(false, null);
             });
-
-            await transaction.CommitAsync();
-            return request;
-        }
-        catch
-        {
-            await transaction.RollbackAsync();
-            _dbContext.ChangeTracker.Clear();
-            throw;
-        }
     }
 
     public async Task<List<CaseStaffRequest>> GetForOfficerAsync(
@@ -224,108 +230,113 @@ public sealed class CaseStaffRequestService : ICaseStaffRequestService
             return false;
         }
 
-        await using var transaction =
-            await _dbContext.Database.BeginTransactionAsync(
-                IsolationLevel.Serializable);
+        var reviewedAtUtc = DateTime.UtcNow;
 
         try
         {
-            // يعاد فحص الحسابات والأدوار داخل معاملة القرار.
-            var admin = await GetValidatedUserAsync(
-                adminId, adminEmail, IdentityRoles.Admin);
+            return await _dbContext.ExecuteInRetryableTransactionAsync<bool>(
+                IsolationLevel.Serializable,
+                async ct =>
+                {
+                    // يعاد فحص الحسابات والأدوار داخل معاملة القرار.
+                    var admin = await GetValidatedUserAsync(
+                        adminId, adminEmail, IdentityRoles.Admin);
 
-            var target = await GetEligibleTargetAsync(targetOfficerId);
+                    var target = await GetEligibleTargetAsync(targetOfficerId);
 
-            if (admin is null || target is null)
-                return false;
+                    if (admin is null || target is null)
+                        return TransactionOutcome<bool>.Rollback(false);
 
-            var request = await _dbContext.CaseStaffRequests
-                .Include(item => item.CyberCase)
-                .FirstOrDefaultAsync(item =>
-                    item.Id == requestId &&
-                    item.Status == CaseStaffRequestStatus.Pending &&
-                    item.CyberCase.Path == CasePath.FormalReport);
+                    var request = await _dbContext.CaseStaffRequests
+                        .Include(item => item.CyberCase)
+                        .FirstOrDefaultAsync(item =>
+                            item.Id == requestId &&
+                            item.Status == CaseStaffRequestStatus.Pending &&
+                            item.CyberCase.Path == CasePath.FormalReport, ct);
 
-            if (request is null ||
-                !IsValidRequestType(request.RequestType) ||
-                !IsOpen(request.CyberCase.Status) ||
-                request.CyberCase.AssignedOfficerId !=
-                    request.RequestedByOfficerId ||
-                target.Id == request.RequestedByOfficerId ||
-                target.Id == request.CyberCase.AssignedOfficerId)
-            {
-                return false;
-            }
+                    if (request is null ||
+                        !IsValidRequestType(request.RequestType) ||
+                        !IsOpen(request.CyberCase.Status) ||
+                        request.CyberCase.AssignedOfficerId !=
+                            request.RequestedByOfficerId ||
+                        target.Id == request.RequestedByOfficerId ||
+                        target.Id == request.CyberCase.AssignedOfficerId)
+                    {
+                        return TransactionOutcome<bool>.Rollback(false);
+                    }
 
-            // لا نغيّر الطلب إذا كان الموظف مشاركًا فعّالًا بالفعل.
-            if (request.RequestType == CaseStaffRequestType.AddCollaborator &&
-                await _dbContext.CaseCollaborators.AnyAsync(item =>
-                    item.CyberCaseId == request.CyberCaseId &&
-                    item.OfficerId == target.Id &&
-                    item.IsActive))
-            {
-                return false;
-            }
+                    // لا نغيّر الطلب إذا كان الموظف مشاركًا فعّالًا بالفعل.
+                    if (request.RequestType == CaseStaffRequestType.AddCollaborator &&
+                        await _dbContext.CaseCollaborators.AnyAsync(item =>
+                            item.CyberCaseId == request.CyberCaseId &&
+                            item.OfficerId == target.Id &&
+                            item.IsActive, ct))
+                    {
+                        return TransactionOutcome<bool>.Rollback(false);
+                    }
 
-            var now = DateTime.UtcNow;
+                    request.Status = CaseStaffRequestStatus.Approved;
+                    request.TargetOfficerId = target.Id;
+                    request.TargetOfficerEmail = target.Email!.Trim();
+                    request.ReviewedByAdminId = admin.Id;
+                    request.ReviewedByAdminEmail = admin.Email!.Trim();
+                    request.DecisionNote = cleanNote;
+                    request.ReviewedAtUtc = reviewedAtUtc;
 
-            request.Status = CaseStaffRequestStatus.Approved;
-            request.TargetOfficerId = target.Id;
-            request.TargetOfficerEmail = target.Email!.Trim();
-            request.ReviewedByAdminId = admin.Id;
-            request.ReviewedByAdminEmail = admin.Email!.Trim();
-            request.DecisionNote = cleanNote;
-            request.ReviewedAtUtc = now;
+                    if (request.RequestType ==
+                        CaseStaffRequestType.TransferAssignment)
+                    {
+                        await ApplyTransferAsync(request, target, admin, reviewedAtUtc);
+                    }
+                    else
+                    {
+                        await ApplyCollaborationAsync(request, target, admin, reviewedAtUtc);
+                    }
 
-            if (request.RequestType ==
-                CaseStaffRequestType.TransferAssignment)
-            {
-                await ApplyTransferAsync(request, target, admin, now);
-            }
-            else
-            {
-                await ApplyCollaborationAsync(request, target, admin, now);
-            }
+                    await _dbContext.SaveChangesAsync(ct);
 
-            await _dbContext.SaveChangesAsync();
+                    await _notificationService.CreateAsync(
+                        request.RequestedByOfficerId,
+                        request.CyberCaseId,
+                        NotificationType.CaseStaffRequestApproved,
+                        "تمت الموافقة على طلبك",
+                        $"وافق المدير على طلب {GetRequestTypeText(request.RequestType)} " +
+                        $"للقضية {request.CyberCase.CaseNumber}.");
 
-            await _notificationService.CreateAsync(
-                request.RequestedByOfficerId,
-                request.CyberCaseId,
-                NotificationType.CaseStaffRequestApproved,
-                "تمت الموافقة على طلبك",
-                $"وافق المدير على طلب {GetRequestTypeText(request.RequestType)} " +
-                $"للقضية {request.CyberCase.CaseNumber}.");
+                    await _auditService.WriteAsync(new AuditLogRequest
+                    {
+                        Action = AuditAction.CaseStaffRequestApproved,
+                        ActorUserId = admin.Id,
+                        ActorEmail = admin.Email,
+                        ActorRole = IdentityRoles.Admin,
+                        CyberCaseId = request.CyberCaseId,
+                        EntityType = nameof(CaseStaffRequest),
+                        EntityId = request.Id,
+                        Description =
+                            $"وافق المدير على طلب {GetRequestTypeText(request.RequestType)} " +
+                            $"للقضية {request.CyberCase.CaseNumber}، " +
+                            $"وحدد الموظف {target.Email}."
+                    });
 
-            await _auditService.WriteAsync(new AuditLogRequest
-            {
-                Action = AuditAction.CaseStaffRequestApproved,
-                ActorUserId = admin.Id,
-                ActorEmail = admin.Email,
-                ActorRole = IdentityRoles.Admin,
-                CyberCaseId = request.CyberCaseId,
-                EntityType = nameof(CaseStaffRequest),
-                EntityId = request.Id,
-                Description =
-                    $"وافق المدير على طلب {GetRequestTypeText(request.RequestType)} " +
-                    $"للقضية {request.CyberCase.CaseNumber}، " +
-                    $"وحدد الموظف {target.Email}."
-            });
-
-            await transaction.CommitAsync();
-            return true;
+                    return TransactionOutcome<bool>.Commit(true);
+                },
+                async ct =>
+                {
+                    var committed = await _dbContext.CaseStaffRequests
+                        .AsNoTracking()
+                        .AnyAsync(item =>
+                            item.Id == requestId &&
+                            item.Status == CaseStaffRequestStatus.Approved &&
+                            item.ReviewedByAdminId == adminId &&
+                            item.TargetOfficerId == targetOfficerId &&
+                            item.ReviewedAtUtc == reviewedAtUtc, ct);
+                    return new ExecutionResult<bool>(committed, committed);
+                });
         }
         catch (DbUpdateException)
         {
-            await transaction.RollbackAsync();
             _dbContext.ChangeTracker.Clear();
             return false;
-        }
-        catch
-        {
-            await transaction.RollbackAsync();
-            _dbContext.ChangeTracker.Clear();
-            throw;
         }
     }
 
@@ -344,74 +355,80 @@ public sealed class CaseStaffRequestService : ICaseStaffRequestService
             return false;
         }
 
-        await using var transaction =
-            await _dbContext.Database.BeginTransactionAsync(
-                IsolationLevel.Serializable);
+        var reviewedAtUtc = DateTime.UtcNow;
 
         try
         {
-            var admin = await GetValidatedUserAsync(
-                adminId, adminEmail, IdentityRoles.Admin);
+            return await _dbContext.ExecuteInRetryableTransactionAsync<bool>(
+                IsolationLevel.Serializable,
+                async ct =>
+                {
+                    var admin = await GetValidatedUserAsync(
+                        adminId, adminEmail, IdentityRoles.Admin);
 
-            if (admin is null)
-                return false;
+                    if (admin is null)
+                        return TransactionOutcome<bool>.Rollback(false);
 
-            var request = await _dbContext.CaseStaffRequests
-                .Include(item => item.CyberCase)
-                .FirstOrDefaultAsync(item =>
-                    item.Id == requestId &&
-                    item.Status == CaseStaffRequestStatus.Pending &&
-                    item.CyberCase.Path == CasePath.FormalReport);
+                    var request = await _dbContext.CaseStaffRequests
+                        .Include(item => item.CyberCase)
+                        .FirstOrDefaultAsync(item =>
+                            item.Id == requestId &&
+                            item.Status == CaseStaffRequestStatus.Pending &&
+                            item.CyberCase.Path == CasePath.FormalReport, ct);
 
-            if (request is null)
-                return false;
+                    if (request is null)
+                        return TransactionOutcome<bool>.Rollback(false);
 
-            request.Status = CaseStaffRequestStatus.Rejected;
-            request.ReviewedByAdminId = admin.Id;
-            request.ReviewedByAdminEmail = admin.Email!.Trim();
-            request.DecisionNote = note;
-            request.ReviewedAtUtc = DateTime.UtcNow;
+                    request.Status = CaseStaffRequestStatus.Rejected;
+                    request.ReviewedByAdminId = admin.Id;
+                    request.ReviewedByAdminEmail = admin.Email!.Trim();
+                    request.DecisionNote = note;
+                    request.ReviewedAtUtc = reviewedAtUtc;
 
-            await _dbContext.SaveChangesAsync();
+                    await _dbContext.SaveChangesAsync(ct);
 
-            // السبب الكامل محفوظ في الطلب؛ نص الإشعار يبقى ضمن حدوده.
-            await _notificationService.CreateAsync(
-                request.RequestedByOfficerId,
-                request.CyberCaseId,
-                NotificationType.CaseStaffRequestRejected,
-                "تم رفض طلبك",
-                $"رفض المدير طلب {GetRequestTypeText(request.RequestType)} " +
-                $"للقضية {request.CyberCase.CaseNumber}. " +
-                "يمكنك مراجعة سبب الرفض في سجل طلبات القضية.");
+                    // السبب الكامل محفوظ في الطلب؛ نص الإشعار يبقى ضمن حدوده.
+                    await _notificationService.CreateAsync(
+                        request.RequestedByOfficerId,
+                        request.CyberCaseId,
+                        NotificationType.CaseStaffRequestRejected,
+                        "تم رفض طلبك",
+                        $"رفض المدير طلب {GetRequestTypeText(request.RequestType)} " +
+                        $"للقضية {request.CyberCase.CaseNumber}. " +
+                        "يمكنك مراجعة سبب الرفض في سجل طلبات القضية.");
 
-            await _auditService.WriteAsync(new AuditLogRequest
-            {
-                Action = AuditAction.CaseStaffRequestRejected,
-                ActorUserId = admin.Id,
-                ActorEmail = admin.Email,
-                ActorRole = IdentityRoles.Admin,
-                CyberCaseId = request.CyberCaseId,
-                EntityType = nameof(CaseStaffRequest),
-                EntityId = request.Id,
-                Description =
-                    $"رفض المدير طلب {GetRequestTypeText(request.RequestType)} " +
-                    $"للقضية {request.CyberCase.CaseNumber}."
-            });
+                    await _auditService.WriteAsync(new AuditLogRequest
+                    {
+                        Action = AuditAction.CaseStaffRequestRejected,
+                        ActorUserId = admin.Id,
+                        ActorEmail = admin.Email,
+                        ActorRole = IdentityRoles.Admin,
+                        CyberCaseId = request.CyberCaseId,
+                        EntityType = nameof(CaseStaffRequest),
+                        EntityId = request.Id,
+                        Description =
+                            $"رفض المدير طلب {GetRequestTypeText(request.RequestType)} " +
+                            $"للقضية {request.CyberCase.CaseNumber}."
+                    });
 
-            await transaction.CommitAsync();
-            return true;
+                    return TransactionOutcome<bool>.Commit(true);
+                },
+                async ct =>
+                {
+                    var committed = await _dbContext.CaseStaffRequests
+                        .AsNoTracking()
+                        .AnyAsync(item =>
+                            item.Id == requestId &&
+                            item.Status == CaseStaffRequestStatus.Rejected &&
+                            item.ReviewedByAdminId == adminId &&
+                            item.ReviewedAtUtc == reviewedAtUtc, ct);
+                    return new ExecutionResult<bool>(committed, committed);
+                });
         }
         catch (DbUpdateException)
         {
-            await transaction.RollbackAsync();
             _dbContext.ChangeTracker.Clear();
             return false;
-        }
-        catch
-        {
-            await transaction.RollbackAsync();
-            _dbContext.ChangeTracker.Clear();
-            throw;
         }
     }
 
@@ -423,70 +440,76 @@ public sealed class CaseStaffRequestService : ICaseStaffRequestService
         if (requestId == Guid.Empty || officerId == Guid.Empty)
             return false;
 
-        await using var transaction =
-            await _dbContext.Database.BeginTransactionAsync(
-                IsolationLevel.Serializable);
+        var reviewedAtUtc = DateTime.UtcNow;
 
         try
         {
-            var officer = await GetValidatedUserAsync(
-                officerId, officerEmail, IdentityRoles.Officer);
+            return await _dbContext.ExecuteInRetryableTransactionAsync<bool>(
+                IsolationLevel.Serializable,
+                async ct =>
+                {
+                    var officer = await GetValidatedUserAsync(
+                        officerId, officerEmail, IdentityRoles.Officer);
 
-            if (officer is null)
-                return false;
+                    if (officer is null)
+                        return TransactionOutcome<bool>.Rollback(false);
 
-            var request = await _dbContext.CaseStaffRequests
-                .Include(item => item.CyberCase)
-                .FirstOrDefaultAsync(item =>
-                    item.Id == requestId &&
-                    item.RequestedByOfficerId == officerId &&
-                    item.Status == CaseStaffRequestStatus.Pending &&
-                    item.CyberCase.Path == CasePath.FormalReport);
+                    var request = await _dbContext.CaseStaffRequests
+                        .Include(item => item.CyberCase)
+                        .FirstOrDefaultAsync(item =>
+                            item.Id == requestId &&
+                            item.RequestedByOfficerId == officerId &&
+                            item.Status == CaseStaffRequestStatus.Pending &&
+                            item.CyberCase.Path == CasePath.FormalReport, ct);
 
-            if (request is null)
-                return false;
+                    if (request is null)
+                        return TransactionOutcome<bool>.Rollback(false);
 
-            request.Status = CaseStaffRequestStatus.Cancelled;
-            request.DecisionNote = "ألغى الموظف الطلب قبل مراجعته.";
-            request.ReviewedAtUtc = DateTime.UtcNow;
+                    request.Status = CaseStaffRequestStatus.Cancelled;
+                    request.DecisionNote = "ألغى الموظف الطلب قبل مراجعته.";
+                    request.ReviewedAtUtc = reviewedAtUtc;
 
-            await _dbContext.SaveChangesAsync();
+                    await _dbContext.SaveChangesAsync(ct);
 
-            await NotifyAdminsAsync(
-                request.CyberCaseId,
-                NotificationType.CaseStaffRequestCancelled,
-                "أُلغي طلب موظف",
-                $"ألغى الموظف طلب {GetRequestTypeText(request.RequestType)} " +
-                $"للقضية {request.CyberCase.CaseNumber}.");
+                    await NotifyAdminsAsync(
+                        request.CyberCaseId,
+                        NotificationType.CaseStaffRequestCancelled,
+                        "أُلغي طلب موظف",
+                        $"ألغى الموظف طلب {GetRequestTypeText(request.RequestType)} " +
+                        $"للقضية {request.CyberCase.CaseNumber}.");
 
-            await _auditService.WriteAsync(new AuditLogRequest
-            {
-                Action = AuditAction.CaseStaffRequestCancelled,
-                ActorUserId = officer.Id,
-                ActorEmail = officer.Email,
-                ActorRole = IdentityRoles.Officer,
-                CyberCaseId = request.CyberCaseId,
-                EntityType = nameof(CaseStaffRequest),
-                EntityId = request.Id,
-                Description =
-                    $"ألغى الموظف طلب {GetRequestTypeText(request.RequestType)} " +
-                    $"للقضية {request.CyberCase.CaseNumber}."
-            });
+                    await _auditService.WriteAsync(new AuditLogRequest
+                    {
+                        Action = AuditAction.CaseStaffRequestCancelled,
+                        ActorUserId = officer.Id,
+                        ActorEmail = officer.Email,
+                        ActorRole = IdentityRoles.Officer,
+                        CyberCaseId = request.CyberCaseId,
+                        EntityType = nameof(CaseStaffRequest),
+                        EntityId = request.Id,
+                        Description =
+                            $"ألغى الموظف طلب {GetRequestTypeText(request.RequestType)} " +
+                            $"للقضية {request.CyberCase.CaseNumber}."
+                    });
 
-            await transaction.CommitAsync();
-            return true;
+                    return TransactionOutcome<bool>.Commit(true);
+                },
+                async ct =>
+                {
+                    var committed = await _dbContext.CaseStaffRequests
+                        .AsNoTracking()
+                        .AnyAsync(item =>
+                            item.Id == requestId &&
+                            item.RequestedByOfficerId == officerId &&
+                            item.Status == CaseStaffRequestStatus.Cancelled &&
+                            item.ReviewedAtUtc == reviewedAtUtc, ct);
+                    return new ExecutionResult<bool>(committed, committed);
+                });
         }
         catch (DbUpdateException)
         {
-            await transaction.RollbackAsync();
             _dbContext.ChangeTracker.Clear();
             return false;
-        }
-        catch
-        {
-            await transaction.RollbackAsync();
-            _dbContext.ChangeTracker.Clear();
-            throw;
         }
     }
 

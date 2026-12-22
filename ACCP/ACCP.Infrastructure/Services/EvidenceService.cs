@@ -145,118 +145,127 @@ public class EvidenceService : IEvidenceService
         byte[] bytesToPersist = _encryptionService is not null
             ? _encryptionService.EncryptBytes(fileBytes, AesGcmDataEncryptionService.EvidenceFilePurpose)
             : fileBytes;
+        var evidenceId = originalEvidence.Id;
+        var cyberCaseId = originalEvidence.CyberCaseId;
+        var revisionId = Guid.NewGuid();
+        var createdAtUtc = DateTime.UtcNow;
+
         try
         {
             await File.WriteAllBytesAsync(
                 fullFilePath,
                 bytesToPersist);
-            await using var transaction =
-                await _dbContext.Database
-                    .BeginTransactionAsync(
-                        IsolationLevel.Serializable);
-            try
-            {
-                int latestVersion =
-                    await _dbContext.EvidenceRevisions
-                        .Where(revision =>
-                            revision.EvidenceId ==
-                                originalEvidence.Id)
-                        .Select(revision =>
-                            (int?)revision.VersionNumber)
-                        .MaxAsync()
-                    ?? 1;
 
-                DateTime createdAtUtc =
-                    DateTime.UtcNow;
-
-                bool disclosureGrantedByAcknowledgement =
-                    isFormalReport &&
-                    originalEvidence.IsRestricted &&
-                    !originalEvidence.IsDisclosedToOfficer;
-
-                if (disclosureGrantedByAcknowledgement)
+            return await _dbContext.ExecuteInRetryableTransactionAsync<EvidenceRevisionEntity>(
+                IsolationLevel.Serializable,
+                operation: async ct =>
                 {
-                    originalEvidence.IsDisclosedToOfficer = true;
-                    originalEvidence.DisclosedToOfficerAtUtc =
-                        createdAtUtc;
-                    originalEvidence.DisclosedByReporterId =
-                        reporterId;
-                }
+                    var trackedEvidence = await _dbContext.EvidenceItems
+                        .SingleAsync(item => item.Id == evidenceId, ct);
 
-                var revision = new EvidenceRevisionEntity
-                {
-                    EvidenceId = originalEvidence.Id,
-                    VersionNumber = latestVersion + 1,
-                    OriginalFileName = safeOriginalFileName,
-                    StorageKey = storageKey,
-                    ContentType = safeContentType,
-                    FileSizeBytes = fileBytes.LongLength,
-                    Type = evidenceType,
-                    Sha256Hash = sha256Hash,
-                    ChangeType = request.ChangeType,
-                    ChangeReason = cleanReason,
-                    ChangedByReporterId = reporterId,
-                    IsOriginalEvidenceAccessAcknowledged =
-                        isFormalReport,
-                    OriginalEvidenceAccessAcknowledgedAtUtc =
-                        isFormalReport ? createdAtUtc : null,
-                    OriginalEvidenceAccessAcknowledgementText =
-                        isFormalReport
-                            ? EvidenceRevisionUploadRequest.OriginalEvidenceAccessAcknowledgementText
-                            : null,
-                    CreatedAtUtc = createdAtUtc
-                };
-                _dbContext.EvidenceRevisions.Add(revision);
+                    int latestVersion =
+                        await _dbContext.EvidenceRevisions
+                            .Where(revision =>
+                                revision.EvidenceId == evidenceId)
+                            .Select(revision =>
+                                (int?)revision.VersionNumber)
+                            .MaxAsync(ct)
+                        ?? 1;
 
-                if (disclosureGrantedByAcknowledgement)
-                {
+                    bool disclosureGrantedByAcknowledgement =
+                        isFormalReport &&
+                        trackedEvidence.IsRestricted &&
+                        !trackedEvidence.IsDisclosedToOfficer;
+
+                    if (disclosureGrantedByAcknowledgement)
+                    {
+                        trackedEvidence.IsDisclosedToOfficer = true;
+                        trackedEvidence.DisclosedToOfficerAtUtc =
+                            createdAtUtc;
+                        trackedEvidence.DisclosedByReporterId =
+                            reporterId;
+                    }
+
+                    var revision = new EvidenceRevisionEntity
+                    {
+                        Id = revisionId,
+                        EvidenceId = evidenceId,
+                        VersionNumber = latestVersion + 1,
+                        OriginalFileName = safeOriginalFileName,
+                        StorageKey = storageKey,
+                        ContentType = safeContentType,
+                        FileSizeBytes = fileBytes.LongLength,
+                        Type = evidenceType,
+                        Sha256Hash = sha256Hash,
+                        ChangeType = request.ChangeType,
+                        ChangeReason = cleanReason,
+                        ChangedByReporterId = reporterId,
+                        IsOriginalEvidenceAccessAcknowledged =
+                            isFormalReport,
+                        OriginalEvidenceAccessAcknowledgedAtUtc =
+                            isFormalReport ? createdAtUtc : null,
+                        OriginalEvidenceAccessAcknowledgementText =
+                            isFormalReport
+                                ? EvidenceRevisionUploadRequest.OriginalEvidenceAccessAcknowledgementText
+                                : null,
+                        CreatedAtUtc = createdAtUtc
+                    };
+                    _dbContext.EvidenceRevisions.Add(revision);
+
+                    if (disclosureGrantedByAcknowledgement)
+                    {
+                        await _auditService.WriteAsync(
+                            new AuditLogRequest
+                            {
+                                Action =
+                                    AuditAction.EvidenceDisclosureGranted,
+                                ActorUserId = reporterId,
+                                ActorRole = "USER",
+                                CyberCaseId = cyberCaseId,
+                                EntityType = nameof(EvidenceEntity),
+                                EntityId = evidenceId,
+                                Description =
+                                    "وافق المشتكي أثناء تعديل الدليل " +
+                                    "على إتاحة النسخة الأصلية والنسخ " +
+                                    "السابقة للموظف المخوّل.",
+                                IsSuccessful = true
+                            },
+                            ct);
+                    }
+
                     await _auditService.WriteAsync(
                         new AuditLogRequest
                         {
-                            Action =
-                                AuditAction.EvidenceDisclosureGranted,
+                            Action = AuditAction.EvidenceRevisionUploaded,
                             ActorUserId = reporterId,
                             ActorRole = "USER",
-                            CyberCaseId =
-                                originalEvidence.CyberCaseId,
-                            EntityType = nameof(EvidenceEntity),
-                            EntityId = originalEvidence.Id,
+                            CyberCaseId = cyberCaseId,
+                            EntityType =
+                                nameof(EvidenceRevisionEntity),
+                            EntityId = revision.Id,
                             Description =
-                                "وافق المشتكي أثناء تعديل الدليل " +
-                                "على إتاحة النسخة الأصلية والنسخ " +
-                                "السابقة للموظف المخوّل.",
+                                isFormalReport
+                                    ? $"تم رفع النسخة رقم " +
+                                      $"{revision.VersionNumber} من الدليل " +
+                                      "بعد موافقة المشتكي على إشعار " +
+                                      "الاحتفاظ والوصول."
+                                    : $"تم رفع النسخة رقم {revision.VersionNumber} من مرفق طلب المساعدة.",
                             IsSuccessful = true
-                        });
-                }
+                        },
+                        ct);
 
-                await _auditService.WriteAsync(
-                    new AuditLogRequest
-                    {
-                        Action = AuditAction.EvidenceRevisionUploaded,
-                        ActorUserId = reporterId,
-                        ActorRole = "USER",
-                        CyberCaseId =
-                            originalEvidence.CyberCaseId,
-                        EntityType =
-                            nameof(EvidenceRevisionEntity),
-                        EntityId = revision.Id,
-                        Description =
-                            isFormalReport
-                                ? $"تم رفع النسخة رقم " +
-                                  $"{revision.VersionNumber} من الدليل " +
-                                  "بعد موافقة المشتكي على إشعار " +
-                                  "الاحتفاظ والوصول."
-                                : $"تم رفع النسخة رقم {revision.VersionNumber} من مرفق طلب المساعدة.",
-                        IsSuccessful = true
-                    });
-                await transaction.CommitAsync();
-                return revision;
-            }
-            catch
-            {
-                await transaction.RollbackAsync();
-                throw;
-            }
+                    return TransactionOutcome<EvidenceRevisionEntity>.Commit(revision);
+                },
+                verifySucceeded: async ct =>
+                {
+                    var committed = await _dbContext.EvidenceRevisions
+                        .AsNoTracking()
+                        .SingleOrDefaultAsync(item => item.Id == revisionId, ct);
+
+                    return committed is not null
+                        ? new Microsoft.EntityFrameworkCore.Storage.ExecutionResult<EvidenceRevisionEntity>(true, committed)
+                        : new Microsoft.EntityFrameworkCore.Storage.ExecutionResult<EvidenceRevisionEntity>(false, null!);
+                });
         }
         catch
         {

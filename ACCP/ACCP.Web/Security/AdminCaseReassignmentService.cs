@@ -8,6 +8,7 @@ using ACCP.Domain.Enums;
 using ACCP.Infrastructure.Data;
 using ACCP.Infrastructure.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -110,264 +111,283 @@ public sealed class AdminCaseReassignmentService
         var notifications =
             services.GetRequiredService<INotificationService>();
 
-        await using var transaction =
-            await db.Database.BeginTransactionAsync(
-                IsolationLevel.Serializable,
-                cancellationToken);
+        const string successMessage =
+            "تم نقل مسؤولية القضية وتسجيل العملية وإرسال الإشعارات.";
+        var now = DateTime.UtcNow;
 
         try
         {
-            var target = await db.Users
-                .AsNoTracking()
-                .Where(user =>
-                    user.Id == targetOfficerId &&
-                    user.IsActive)
-                .Select(user => new
+            return await db.ExecuteInRetryableTransactionAsync<AdminCaseReassignmentResult>(
+                IsolationLevel.Serializable,
+                async ct =>
                 {
-                    user.Id,
-                    user.Email,
-                    user.LockoutEnabled,
-                    user.LockoutEnd
-                })
-                .SingleOrDefaultAsync(cancellationToken);
+                    var target = await db.Users
+                        .AsNoTracking()
+                        .Where(user =>
+                            user.Id == targetOfficerId &&
+                            user.IsActive)
+                        .Select(user => new
+                        {
+                            user.Id,
+                            user.Email,
+                            user.LockoutEnabled,
+                            user.LockoutEnd
+                        })
+                        .SingleOrDefaultAsync(ct);
 
-            var now = DateTime.UtcNow;
-
-            if (target is null ||
-                string.IsNullOrWhiteSpace(target.Email) ||
-                (target.LockoutEnabled &&
-                 target.LockoutEnd is { } end &&
-                 end > DateTimeOffset.UtcNow))
-            {
-                return Failure(
-                    "اختر موظفًا مفعّلًا وغير مقفل مؤقتًا.");
-            }
-
-            var targetRoles = await db.UserRoles
-                .Where(member =>
-                    member.UserId == targetOfficerId)
-                .Join(
-                    db.Roles,
-                    member => member.RoleId,
-                    role => role.Id,
-                    (_, role) => role.Name)
-                .ToListAsync(cancellationToken);
-
-            if (!targetRoles.Contains(IdentityRoles.Officer) ||
-                targetRoles.Contains(IdentityRoles.Admin))
-            {
-                return Failure(
-                    "الموظف البديل يجب أن يحمل دور موظف؛ " +
-                    "حسابات المديرين محمية.");
-            }
-
-            // التحقق من أن الإسناد والحالة لم يتغيرا
-            // منذ تحميل بيانات صفحة التأكيد.
-            var updated = await db.CyberCases
-                .Where(item =>
-                    item.Id == expected.CaseId &&
-                    item.Path == CasePath.FormalReport &&
-                    item.AssignedOfficerId == expected.OfficerId &&
-                    item.AssignedAtUtc == expected.AssignedAtUtc &&
-                    item.Status == expected.Status &&
-                    item.Status != CaseStatus.Resolved &&
-                    item.Status != CaseStatus.Closed)
-                .ExecuteUpdateAsync(
-                    setters => setters
-                        .SetProperty(
-                            item => item.AssignedOfficerId,
-                            (Guid?)target.Id)
-                        .SetProperty(
-                            item => item.AssignedOfficerEmail,
-                            target.Email)
-                        .SetProperty(
-                            item => item.AssignedAtUtc,
-                            (DateTime?)now),
-                    cancellationToken);
-
-            if (updated != 1)
-            {
-                return Failure(
-                    "تغيّر إسناد القضية أو حالتها. " +
-                    "حدّث البيانات قبل إعادة المحاولة.");
-            }
-
-            var caseInfo = await db.CyberCases
-                .AsNoTracking()
-                .Where(item => item.Id == expected.CaseId)
-                .Select(item => new
-                {
-                    item.CaseNumber,
-                    item.ReporterId
-                })
-                .SingleAsync(cancellationToken);
-
-            var adminEmail = await db.Users
-                .AsNoTracking()
-                .Where(user => user.Id == actor.UserId)
-                .Select(user => user.Email)
-                .SingleOrDefaultAsync(cancellationToken);
-
-            if (string.IsNullOrWhiteSpace(adminEmail))
-            {
-                throw new UnauthorizedAccessException(
-                    "تعذر التحقق من حساب المدير.");
-            }
-
-            // إزالة أي مشاركة إضافية للمسؤول السابق،
-            // وتحويل مشاركة الموظف الجديد إلى مسؤولية مباشرة.
-            var collaborations = await db.CaseCollaborators
-                .Where(item =>
-                    item.CyberCaseId == expected.CaseId &&
-                    item.IsActive &&
-                    (item.OfficerId == expected.OfficerId ||
-                     item.OfficerId == target.Id))
-                .ToListAsync(cancellationToken);
-
-            foreach (var item in collaborations)
-            {
-                item.IsActive = false;
-                item.RemovedByAdminId = actor.UserId;
-                item.RemovedByAdminEmail = adminEmail;
-                item.RemovedAtUtc = now;
-
-                item.RemovalReason = item.OfficerId == target.Id
-                    ? "أصبح الموظف مسؤولًا عن القضية بالنقل الإداري."
-                    : "انتهت مسؤولية الموظف عن القضية بالنقل الإداري.";
-            }
-
-            // إلغاء الطلبات المعلقة المرتبطة بالإسناد السابق.
-            var pending = await db.CaseStaffRequests
-                .Where(item =>
-                    item.CyberCaseId == expected.CaseId &&
-                    item.Status == CaseStaffRequestStatus.Pending)
-                .ToListAsync(cancellationToken);
-
-            foreach (var request in pending)
-            {
-                request.Status = CaseStaffRequestStatus.Cancelled;
-                request.ReviewedByAdminId = actor.UserId;
-                request.ReviewedByAdminEmail = adminEmail;
-                request.ReviewedAtUtc = now;
-
-                request.DecisionNote =
-                    $"أُلغي الطلب بسبب النقل الإداري. السبب: {cleanReason}";
-            }
-
-            await db.SaveChangesAsync(cancellationToken);
-
-            foreach (var item in collaborations)
-            {
-                await WriteAuditAsync(
-                    AuditAction.CaseCollaboratorRemoved,
-                    nameof(CaseCollaborator),
-                    item.Id,
-                    item.RemovalReason!);
-            }
-
-            foreach (var request in pending)
-            {
-                await WriteAuditAsync(
-                    AuditAction.CaseStaffRequestCancelled,
-                    nameof(CaseStaffRequest),
-                    request.Id,
-                    "أُلغي طلب الموظفين المعلّق بسبب " +
-                    "تغيير مسؤول القضية إداريًا.");
-
-                var requesterExists = await db.Users.AnyAsync(
-                    user => user.Id == request.RequestedByOfficerId,
-                    cancellationToken);
-
-                if (requesterExists)
-                {
-                    await notifications.CreateAsync(
-                        request.RequestedByOfficerId,
-                        null,
-                        NotificationType.CaseStaffRequestCancelled,
-                        "أُلغي طلب الموظفين",
-                        $"أُلغي طلبك المرتبط بالقضية {caseInfo.CaseNumber} " +
-                        "بسبب تغيير مسؤولها إداريًا.");
-                }
-            }
-
-            await notifications.CreateAsync(
-                target.Id,
-                expected.CaseId,
-                NotificationType.CaseAssignmentTransferred,
-                "تم نقل قضية إليك",
-                $"أصبحت مسؤولًا عن القضية {caseInfo.CaseNumber} " +
-                "بقرار من المدير.");
-
-            var previousOfficerExists = await db.Users.AnyAsync(
-                user => user.Id == expected.OfficerId,
-                cancellationToken);
-
-            if (previousOfficerExists)
-            {
-                await notifications.CreateAsync(
-                    expected.OfficerId,
-                    null,
-                    NotificationType.CaseAssignmentTransferred,
-                    "تم نقل مسؤولية قضية",
-                    $"نقل المدير مسؤولية القضية {caseInfo.CaseNumber} " +
-                    "إلى موظف آخر.");
-            }
-
-            if (caseInfo.ReporterId is { } reporterId &&
-                reporterId != Guid.Empty &&
-                await db.Users.AnyAsync(
-                    user => user.Id == reporterId,
-                    cancellationToken))
-            {
-                await notifications.CreateAsync(
-                    reporterId,
-                    expected.CaseId,
-                    NotificationType.CaseAssignmentTransferred,
-                    "تحديث متابعة البلاغ",
-                    $"تم تحديث الموظف المسؤول عن بلاغك " +
-                    $"{caseInfo.CaseNumber}. سجل البلاغ محفوظ.");
-            }
-
-            await WriteAuditAsync(
-                AuditAction.CaseAssignmentTransferred,
-                nameof(CyberCase),
-                expected.CaseId,
-                $"نقل المدير المسؤولية من الموظف {expected.OfficerId:D} " +
-                $"إلى {target.Id:D}. السبب: {cleanReason}");
-
-            var current = await RequireAdminAsync(cancellationToken);
-
-            if (current.UserId != actor.UserId)
-            {
-                throw new UnauthorizedAccessException(
-                    "تغيّرت جلسة المدير أثناء النقل.");
-            }
-
-            await transaction.CommitAsync(cancellationToken);
-
-            return new AdminCaseReassignmentResult(
-                true,
-                "تم نقل مسؤولية القضية وتسجيل العملية وإرسال الإشعارات.");
-
-            Task<AuditLog> WriteAuditAsync(
-                AuditAction action,
-                string entityType,
-                Guid entityId,
-                string description) =>
-                audit.WriteAsync(
-                    new AuditLogRequest
+                    if (target is null ||
+                        string.IsNullOrWhiteSpace(target.Email) ||
+                        (target.LockoutEnabled &&
+                         target.LockoutEnd is { } end &&
+                         end > DateTimeOffset.UtcNow))
                     {
-                        Action = action,
-                        ActorUserId = actor.UserId,
-                        ActorEmail = adminEmail,
-                        ActorRole = IdentityRoles.Admin,
-                        CyberCaseId = expected.CaseId,
-                        EntityType = entityType,
-                        EntityId = entityId,
-                        Description = description,
-                        IsSuccessful = true
-                    },
-                    cancellationToken);
+                        return TransactionOutcome<AdminCaseReassignmentResult>.Rollback(
+                            Failure("اختر موظفًا مفعّلًا وغير مقفل مؤقتًا."));
+                    }
+
+                    var targetRoles = await db.UserRoles
+                        .Where(member =>
+                            member.UserId == targetOfficerId)
+                        .Join(
+                            db.Roles,
+                            member => member.RoleId,
+                            role => role.Id,
+                            (_, role) => role.Name)
+                        .ToListAsync(ct);
+
+                    if (!targetRoles.Contains(IdentityRoles.Officer) ||
+                        targetRoles.Contains(IdentityRoles.Admin))
+                    {
+                        return TransactionOutcome<AdminCaseReassignmentResult>.Rollback(
+                            Failure(
+                                "الموظف البديل يجب أن يحمل دور موظف؛ " +
+                                "حسابات المديرين محمية."));
+                    }
+
+                    // التحقق من أن الإسناد والحالة لم يتغيرا
+                    // منذ تحميل بيانات صفحة التأكيد.
+                    var updated = await db.CyberCases
+                        .Where(item =>
+                            item.Id == expected.CaseId &&
+                            item.Path == CasePath.FormalReport &&
+                            item.AssignedOfficerId == expected.OfficerId &&
+                            item.AssignedAtUtc == expected.AssignedAtUtc &&
+                            item.Status == expected.Status &&
+                            item.Status != CaseStatus.Resolved &&
+                            item.Status != CaseStatus.Closed)
+                        .ExecuteUpdateAsync(
+                            setters => setters
+                                .SetProperty(
+                                    item => item.AssignedOfficerId,
+                                    (Guid?)target.Id)
+                                .SetProperty(
+                                    item => item.AssignedOfficerEmail,
+                                    target.Email)
+                                .SetProperty(
+                                    item => item.AssignedAtUtc,
+                                    (DateTime?)now),
+                            ct);
+
+                    if (updated != 1)
+                    {
+                        return TransactionOutcome<AdminCaseReassignmentResult>.Rollback(
+                            Failure(
+                                "تغيّر إسناد القضية أو حالتها. " +
+                                "حدّث البيانات قبل إعادة المحاولة."));
+                    }
+
+                    var caseInfo = await db.CyberCases
+                        .AsNoTracking()
+                        .Where(item => item.Id == expected.CaseId)
+                        .Select(item => new
+                        {
+                            item.CaseNumber,
+                            item.ReporterId
+                        })
+                        .SingleAsync(ct);
+
+                    var adminEmail = await db.Users
+                        .AsNoTracking()
+                        .Where(user => user.Id == actor.UserId)
+                        .Select(user => user.Email)
+                        .SingleOrDefaultAsync(ct);
+
+                    if (string.IsNullOrWhiteSpace(adminEmail))
+                    {
+                        throw new UnauthorizedAccessException(
+                            "تعذر التحقق من حساب المدير.");
+                    }
+
+                    // إزالة أي مشاركة إضافية للمسؤول السابق،
+                    // وتحويل مشاركة الموظف الجديد إلى مسؤولية مباشرة.
+                    var collaborations = await db.CaseCollaborators
+                        .Where(item =>
+                            item.CyberCaseId == expected.CaseId &&
+                            item.IsActive &&
+                            (item.OfficerId == expected.OfficerId ||
+                             item.OfficerId == target.Id))
+                        .ToListAsync(ct);
+
+                    foreach (var item in collaborations)
+                    {
+                        item.IsActive = false;
+                        item.RemovedByAdminId = actor.UserId;
+                        item.RemovedByAdminEmail = adminEmail;
+                        item.RemovedAtUtc = now;
+
+                        item.RemovalReason = item.OfficerId == target.Id
+                            ? "أصبح الموظف مسؤولًا عن القضية بالنقل الإداري."
+                            : "انتهت مسؤولية الموظف عن القضية بالنقل الإداري.";
+                    }
+
+                    // إلغاء الطلبات المعلقة المرتبطة بالإسناد السابق.
+                    var pending = await db.CaseStaffRequests
+                        .Where(item =>
+                            item.CyberCaseId == expected.CaseId &&
+                            item.Status == CaseStaffRequestStatus.Pending)
+                        .ToListAsync(ct);
+
+                    foreach (var request in pending)
+                    {
+                        request.Status = CaseStaffRequestStatus.Cancelled;
+                        request.ReviewedByAdminId = actor.UserId;
+                        request.ReviewedByAdminEmail = adminEmail;
+                        request.ReviewedAtUtc = now;
+
+                        request.DecisionNote =
+                            $"أُلغي الطلب بسبب النقل الإداري. السبب: {cleanReason}";
+                    }
+
+                    await db.SaveChangesAsync(ct);
+
+                    foreach (var item in collaborations)
+                    {
+                        await WriteAuditAsync(
+                            AuditAction.CaseCollaboratorRemoved,
+                            nameof(CaseCollaborator),
+                            item.Id,
+                            item.RemovalReason!);
+                    }
+
+                    foreach (var request in pending)
+                    {
+                        await WriteAuditAsync(
+                            AuditAction.CaseStaffRequestCancelled,
+                            nameof(CaseStaffRequest),
+                            request.Id,
+                            "أُلغي طلب الموظفين المعلّق بسبب " +
+                            "تغيير مسؤول القضية إداريًا.");
+
+                        var requesterExists = await db.Users.AnyAsync(
+                            user => user.Id == request.RequestedByOfficerId,
+                            ct);
+
+                        if (requesterExists)
+                        {
+                            await notifications.CreateAsync(
+                                request.RequestedByOfficerId,
+                                null,
+                                NotificationType.CaseStaffRequestCancelled,
+                                "أُلغي طلب الموظفين",
+                                $"أُلغي طلبك المرتبط بالقضية {caseInfo.CaseNumber} " +
+                                "بسبب تغيير مسؤولها إداريًا.");
+                        }
+                    }
+
+                    await notifications.CreateAsync(
+                        target.Id,
+                        expected.CaseId,
+                        NotificationType.CaseAssignmentTransferred,
+                        "تم نقل قضية إليك",
+                        $"أصبحت مسؤولًا عن القضية {caseInfo.CaseNumber} " +
+                        "بقرار من المدير.");
+
+                    var previousOfficerExists = await db.Users.AnyAsync(
+                        user => user.Id == expected.OfficerId,
+                        ct);
+
+                    if (previousOfficerExists)
+                    {
+                        await notifications.CreateAsync(
+                            expected.OfficerId,
+                            null,
+                            NotificationType.CaseAssignmentTransferred,
+                            "تم نقل مسؤولية قضية",
+                            $"نقل المدير مسؤولية القضية {caseInfo.CaseNumber} " +
+                            "إلى موظف آخر.");
+                    }
+
+                    if (caseInfo.ReporterId is { } reporterId &&
+                        reporterId != Guid.Empty &&
+                        await db.Users.AnyAsync(
+                            user => user.Id == reporterId,
+                            ct))
+                    {
+                        await notifications.CreateAsync(
+                            reporterId,
+                            expected.CaseId,
+                            NotificationType.CaseAssignmentTransferred,
+                            "تحديث متابعة البلاغ",
+                            $"تم تحديث الموظف المسؤول عن بلاغك " +
+                            $"{caseInfo.CaseNumber}. سجل البلاغ محفوظ.");
+                    }
+
+                    await WriteAuditAsync(
+                        AuditAction.CaseAssignmentTransferred,
+                        nameof(CyberCase),
+                        expected.CaseId,
+                        $"نقل المدير المسؤولية من الموظف {expected.OfficerId:D} " +
+                        $"إلى {target.Id:D}. السبب: {cleanReason}");
+
+                    var current = await RequireAdminAsync(ct);
+
+                    if (current.UserId != actor.UserId)
+                    {
+                        throw new UnauthorizedAccessException(
+                            "تغيّرت جلسة المدير أثناء النقل.");
+                    }
+
+                    return TransactionOutcome<AdminCaseReassignmentResult>.Commit(
+                        new AdminCaseReassignmentResult(true, successMessage));
+
+                    Task<AuditLog> WriteAuditAsync(
+                        AuditAction action,
+                        string entityType,
+                        Guid entityId,
+                        string description) =>
+                        audit.WriteAsync(
+                            new AuditLogRequest
+                            {
+                                Action = action,
+                                ActorUserId = actor.UserId,
+                                ActorEmail = adminEmail,
+                                ActorRole = IdentityRoles.Admin,
+                                CyberCaseId = expected.CaseId,
+                                EntityType = entityType,
+                                EntityId = entityId,
+                                Description = description,
+                                IsSuccessful = true
+                            },
+                            ct);
+                },
+                async ct =>
+                {
+                    var committed = await db.CyberCases
+                        .AsNoTracking()
+                        .AnyAsync(
+                            item =>
+                                item.Id == expected.CaseId &&
+                                item.AssignedOfficerId == targetOfficerId &&
+                                item.AssignedAtUtc == now,
+                            ct);
+
+                    return committed
+                        ? new ExecutionResult<AdminCaseReassignmentResult>(
+                            true,
+                            new AdminCaseReassignmentResult(true, successMessage))
+                        : new ExecutionResult<AdminCaseReassignmentResult>(false, default!);
+                },
+                cancellationToken: cancellationToken);
         }
         catch (Exception exception)
             when (exception is DbException or DbUpdateException)
@@ -375,18 +395,6 @@ public sealed class AdminCaseReassignmentService
             _logger.LogWarning(
                 "Administrative transfer outcome unavailable. Category: {Category}",
                 exception.GetType().Name);
-
-            try
-            {
-                await transaction.RollbackAsync(CancellationToken.None);
-            }
-            catch (Exception rollbackException)
-                when (rollbackException is DbException or InvalidOperationException)
-            {
-                _logger.LogWarning(
-                    "Administrative transfer rollback unavailable. Category: {Category}",
-                    rollbackException.GetType().Name);
-            }
 
             return Failure(
                 "تعذر تأكيد نتيجة النقل. حدّث القائمة وتحقق من " +

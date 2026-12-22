@@ -14,6 +14,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
 
 namespace ACCP.Web.Pages.Account;
@@ -146,72 +147,100 @@ public sealed class EnableTwoFactorModel : PageModel
         ClearInputs();
         if (!validInput) return Error("أدخل الرمز الحالي من تطبيق المصادقة، المكوّن من 6 أرقام.");
 
-        bool incorrectCode = false;
-        string[] codes = [];
-        string continueUrl = "/admin/employees";
+        var targetUserId = user.Id;
+        var operationKey = ExecutionStrategyTransactionExtensions.NewOperationCorrelationKey();
+        var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
+        var userAgent = Request.Headers["User-Agent"].ToString();
+        string[] lastGeneratedCodes = [];
+        string lastContinueUrl = "/admin/employees";
+        ConfirmTransactionResult confirmOutcome;
         try
         {
-            await using var transaction = await _db.Database.BeginTransactionAsync(
-                IsolationLevel.Serializable, HttpContext.RequestAborted);
-            // Recheck through this transaction's connection, before any writes.
-            // The authorization service uses another scope: calling it after a
-            // user update here can wait on this transaction's own SQL Server lock.
-            user = await LoadStaffAsync(user.Id);
-            if (user is null || user.TwoFactorEnabled ||
-                !string.Equals(user.SecurityStamp, enrollment.SecurityStamp, StringComparison.Ordinal))
-                throw new EnrollmentChangedException();
+            confirmOutcome = await _db.ExecuteInRetryableTransactionAsync<ConfirmTransactionResult>(
+                IsolationLevel.Serializable,
+                async ct =>
+                {
+                    lastGeneratedCodes = [];
+                    lastContinueUrl = "/admin/employees";
 
-            if (_store is not IUserAuthenticatorKeyStore<ApplicationUser> keyStore)
-                throw new InvalidOperationException("Authenticator storage is unavailable.");
-            // Do not replace the persisted authenticator key until proof succeeds.
-            // The store stages this token in the same DbContext/transaction.
-            await keyStore.SetAuthenticatorKeyAsync(user, enrollment.Key, HttpContext.RequestAborted);
-            if (!await _users.VerifyTwoFactorTokenAsync(user,
-                    _users.Options.Tokens.AuthenticatorTokenProvider, code))
-            {
-                incorrectCode = true;
-                await transaction.RollbackAsync(HttpContext.RequestAborted);
-                _db.ChangeTracker.Clear();
-            }
-            else
-            {
-                var roles = await _users.GetRolesAsync(user);
-                var isOfficer = roles.Contains(IdentityRoles.Officer);
-                if (!roles.Contains(IdentityRoles.Admin))
-                    continueUrl = "/officer/dashboard";
-                Ensure(await _users.SetTwoFactorEnabledAsync(user, true));
-                if (isOfficer)
+                    // Recheck through this transaction's connection, before any writes.
+                    // The authorization service uses another scope: calling it after a
+                    // user update here can wait on this transaction's own SQL Server lock.
+                    var currentUser = await LoadStaffAsync(targetUserId);
+                    if (currentUser is null || currentUser.TwoFactorEnabled ||
+                        !string.Equals(currentUser.SecurityStamp, enrollment.SecurityStamp, StringComparison.Ordinal))
+                        throw new EnrollmentChangedException();
+
+                    if (_store is not IUserAuthenticatorKeyStore<ApplicationUser> keyStore)
+                        throw new InvalidOperationException("Authenticator storage is unavailable.");
+                    // Do not replace the persisted authenticator key until proof succeeds.
+                    // The store stages this token in the same DbContext/transaction.
+                    await keyStore.SetAuthenticatorKeyAsync(currentUser, enrollment.Key, ct);
+                    if (!await _users.VerifyTwoFactorTokenAsync(currentUser,
+                            _users.Options.Tokens.AuthenticatorTokenProvider, code))
+                    {
+                        return TransactionOutcome<ConfirmTransactionResult>.Rollback(
+                            new ConfirmTransactionResult(true, null, "/admin/employees", []));
+                    }
+
+                    var roles = await _users.GetRolesAsync(currentUser);
+                    var isOfficer = roles.Contains(IdentityRoles.Officer);
+                    var attemptContinueUrl = roles.Contains(IdentityRoles.Admin)
+                        ? "/admin/employees"
+                        : "/officer/dashboard";
+                    string[] attemptCodes = [];
+
+                    Ensure(await _users.SetTwoFactorEnabledAsync(currentUser, true));
+                    if (isOfficer)
+                    {
+                        // No backup credentials are generated for OFFICER accounts,
+                        // including ADMIN/OFFICER accounts. Clear any historical codes
+                        // within the same transaction that enables the verified key.
+                        if (_store is not IUserTwoFactorRecoveryCodeStore<ApplicationUser> recoveryStore)
+                            throw new InvalidOperationException("Recovery credential storage is unavailable.");
+                        await recoveryStore.ReplaceCodesAsync(currentUser, Array.Empty<string>(), ct);
+                    }
+                    else
+                    {
+                        attemptCodes = (await _users.GenerateNewTwoFactorRecoveryCodesAsync(currentUser, 10))?.ToArray() ?? [];
+                        if (attemptCodes.Length != 10)
+                            throw new InvalidOperationException("Recovery code creation failed.");
+                    }
+                    Ensure(await _users.ResetAccessFailedCountAsync(currentUser));
+                    Ensure(await _users.UpdateSecurityStampAsync(currentUser));
+                    await _audit.WriteAsync(new AuditLogRequest
+                    {
+                        Action = AuditAction.TwoFactorEnabled,
+                        ActorUserId = currentUser.Id, ActorEmail = currentUser.Email,
+                        ActorRole = roles.Contains(IdentityRoles.Admin) ? IdentityRoles.Admin : IdentityRoles.Officer,
+                        EntityType = nameof(ApplicationUser), EntityId = currentUser.Id,
+                        Description = isOfficer
+                            ? "تم تفعيل المصادقة الثنائية بكود تطبيق التحقق لحساب الموظف."
+                            : "تم تفعيل المصادقة الثنائية وإنشاء رموز الاسترداد للحساب.",
+                        IsSuccessful = true,
+                        IpAddress = ipAddress,
+                        UserAgent = userAgent,
+                        CorrelationId = operationKey
+                    }, ct);
+
+                    lastGeneratedCodes = attemptCodes;
+                    lastContinueUrl = attemptContinueUrl;
+                    return TransactionOutcome<ConfirmTransactionResult>.Commit(
+                        new ConfirmTransactionResult(false, currentUser, attemptContinueUrl, attemptCodes));
+                },
+                async ct =>
                 {
-                    // No backup credentials are generated for OFFICER accounts,
-                    // including ADMIN/OFFICER accounts. Clear any historical codes
-                    // within the same transaction that enables the verified key.
-                    if (_store is not IUserTwoFactorRecoveryCodeStore<ApplicationUser> recoveryStore)
-                        throw new InvalidOperationException("Recovery credential storage is unavailable.");
-                    await recoveryStore.ReplaceCodesAsync(user, Array.Empty<string>(), HttpContext.RequestAborted);
-                }
-                else
-                {
-                    codes = (await _users.GenerateNewTwoFactorRecoveryCodesAsync(user, 10))?.ToArray() ?? [];
-                    if (codes.Length != 10) throw new InvalidOperationException("Recovery code creation failed.");
-                }
-                Ensure(await _users.ResetAccessFailedCountAsync(user));
-                Ensure(await _users.UpdateSecurityStampAsync(user));
-                await _audit.WriteAsync(new AuditLogRequest
-                {
-                    Action = AuditAction.TwoFactorEnabled,
-                    ActorUserId = user.Id, ActorEmail = user.Email,
-                    ActorRole = roles.Contains(IdentityRoles.Admin) ? IdentityRoles.Admin : IdentityRoles.Officer,
-                    EntityType = nameof(ApplicationUser), EntityId = user.Id,
-                    Description = isOfficer
-                        ? "تم تفعيل المصادقة الثنائية بكود تطبيق التحقق لحساب الموظف."
-                        : "تم تفعيل المصادقة الثنائية وإنشاء رموز الاسترداد للحساب.",
-                    IsSuccessful = true,
-                    IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString(),
-                    UserAgent = Request.Headers["User-Agent"].ToString(),
-                    CorrelationId = HttpContext.TraceIdentifier
-                }, HttpContext.RequestAborted);
-                await transaction.CommitAsync(HttpContext.RequestAborted);
-            }
+                    var committed = await _db.HasCommittedAuditAsync(
+                        AuditAction.TwoFactorEnabled, targetUserId, operationKey, ct);
+                    if (!committed)
+                        return new ExecutionResult<ConfirmTransactionResult>(false, default!);
+
+                    var reloadedUser = await _db.Users.SingleAsync(item => item.Id == targetUserId, ct);
+                    return new ExecutionResult<ConfirmTransactionResult>(
+                        true,
+                        new ConfirmTransactionResult(false, reloadedUser, lastContinueUrl, lastGeneratedCodes));
+                },
+                cancellationToken: HttpContext.RequestAborted);
         }
         catch (EnrollmentChangedException)
         {
@@ -221,7 +250,7 @@ public sealed class EnableTwoFactorModel : PageModel
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             _logger.LogError(exception,
-                "Failed to confirm two-factor enrollment for account {UserId}.", user?.Id);
+                "Failed to confirm two-factor enrollment for account {UserId}.", targetUserId);
             _db.ChangeTracker.Clear();
             // Transaction disposal rolls back the key, MFA flag, codes and stamps.
             // Preserve the password-verified ticket and pending key so a transient
@@ -230,7 +259,7 @@ public sealed class EnableTwoFactorModel : PageModel
                 "تعذر حفظ التفعيل الآن. احتفظ بمفتاح الربط نفسه، ثم أدخل الرمز الحالي من التطبيق وحاول مجددًا.");
         }
 
-        if (incorrectCode)
+        if (confirmOutcome.IncorrectCode)
         {
             // Transaction has been disposed; do not save its unverified key.
             user = await GetStaffAsync();
@@ -242,6 +271,10 @@ public sealed class EnableTwoFactorModel : PageModel
                 return await EndSessionAsync();
             return Error("رمز التحقق غير صحيح. أدخل الرمز الحالي من تطبيق المصادقة.");
         }
+
+        user = confirmOutcome.User!;
+        var codes = confirmOutcome.RecoveryCodes;
+        var continueUrl = confirmOutcome.ContinueUrl;
 
         HideEnrollment();
         DeleteEnrollment();
@@ -425,6 +458,8 @@ public sealed class EnableTwoFactorModel : PageModel
     }
 
     private sealed record Enrollment(Guid UserId, string SecurityStamp, string Key);
+    private sealed record ConfirmTransactionResult(
+        bool IncorrectCode, ApplicationUser? User, string ContinueUrl, string[] RecoveryCodes);
     private sealed class EnrollmentChangedException : Exception { }
 
     public sealed class InputModel
