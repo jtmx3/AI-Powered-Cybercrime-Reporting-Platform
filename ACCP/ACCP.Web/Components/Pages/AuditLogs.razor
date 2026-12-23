@@ -203,10 +203,10 @@
                                 @foreach (AuditLog auditLog in auditLogs)
                                 {
                                     <tr @key="auditLog.Id">
-                                        <td class="text-nowrap">
-                                            @(auditLog.CreatedAtUtc
+                                        <td class="text-nowrap audit-timestamp-cell">
+                                            <bdi dir="ltr">@(auditLog.CreatedAtUtc
                                                 .ToLocalTime()
-                                                .ToString("yyyy-MM-dd HH:mm:ss"))
+                                                .ToString("yyyy-MM-dd HH:mm:ss"))</bdi>
                                         </td>
 
                                         <td>
@@ -281,11 +281,14 @@
                                                 </div>
                                             }
 
-                                            @if (!string.IsNullOrWhiteSpace(
-                                                auditLog.IpAddress))
+                                            @if (!string.IsNullOrWhiteSpace(auditLog.IpAddress) &&
+                                                !string.Equals(
+                                                    auditLog.ActorRole,
+                                                    "USER",
+                                                    StringComparison.OrdinalIgnoreCase))
                                             {
                                                 <div class="text-muted small mt-1">
-                                                    عنوان الشبكة: @auditLog.IpAddress
+                                                    عنوان الشبكة: <bdi dir="ltr">@auditLog.IpAddress</bdi>
                                                 </div>
                                             }
                                         </td>

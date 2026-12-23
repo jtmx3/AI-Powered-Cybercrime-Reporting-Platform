@@ -75,6 +75,7 @@ public sealed class AuthorizedCaseService : ICaseService
                 Id = item.Id, CaseNumber = item.CaseNumber, Title = item.Title,
                 IncidentType = item.IncidentType, SeverityLevel = item.SeverityLevel,
                 Path = item.Path, Status = item.Status, CreatedAtUtc = item.CreatedAtUtc,
+                ReporterId = item.ReporterId,
                 AssignedOfficerId = item.AssignedOfficerId,
                 AssignedOfficerEmail = item.AssignedOfficerEmail
             }).ToListAsync());

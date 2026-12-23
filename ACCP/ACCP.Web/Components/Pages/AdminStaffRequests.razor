@@ -66,7 +66,7 @@
     }
     else
     {
-        <div class="wathiq-kpi-grid">
+        <div class="wathiq-kpi-grid wathiq-kpi-grid--4">
             @foreach (var status in Enum.GetValues<CaseStaffRequestStatus>())
             {
                 <div class="kpi-card @StatusKpiClass(status)" @key="status">

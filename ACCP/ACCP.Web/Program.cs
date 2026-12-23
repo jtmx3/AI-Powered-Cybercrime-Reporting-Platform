@@ -1318,17 +1318,45 @@ static async Task WriteEvidenceAuditAsync(
             .ToListAsync();
     }
 
+    bool isCaseReporter = false;
+    if (actorUserId is { } reporterCandidateId && reporterCandidateId != Guid.Empty)
+    {
+        if (cyberCaseId is { } targetCaseId && targetCaseId != Guid.Empty)
+        {
+            isCaseReporter = await dbContext.CyberCases
+                .AsNoTracking()
+                .AnyAsync(c => c.Id == targetCaseId && c.ReporterId == reporterCandidateId);
+        }
+        else if (entityId is { } targetEntityId && targetEntityId != Guid.Empty)
+        {
+            if (string.Equals(entityType, nameof(ACCP.Domain.Entities.Evidence), StringComparison.OrdinalIgnoreCase))
+            {
+                isCaseReporter = await dbContext.EvidenceItems
+                    .AsNoTracking()
+                    .AnyAsync(e => e.Id == targetEntityId && e.CyberCase.ReporterId == reporterCandidateId);
+            }
+            else if (string.Equals(entityType, nameof(ACCP.Domain.Entities.EvidenceRevision), StringComparison.OrdinalIgnoreCase))
+            {
+                isCaseReporter = await dbContext.EvidenceRevisions
+                    .AsNoTracking()
+                    .AnyAsync(r => r.Id == targetEntityId && r.Evidence.CyberCase.ReporterId == reporterCandidateId);
+            }
+        }
+    }
+
     string actorRole =
-        roles.Contains(IdentityRoles.Officer)
-            ? IdentityRoles.Officer
-            : roles.Contains(IdentityRoles.User)
-                ? IdentityRoles.User
-                : roles.Contains(IdentityRoles.Admin)
-                    ? IdentityRoles.Admin
-                    : "UNKNOWN";
+        isCaseReporter
+            ? IdentityRoles.User
+            : roles.Contains(IdentityRoles.Officer)
+                ? IdentityRoles.Officer
+                : roles.Contains(IdentityRoles.User)
+                    ? IdentityRoles.User
+                    : roles.Contains(IdentityRoles.Admin)
+                        ? IdentityRoles.Admin
+                        : "UNKNOWN";
 
     string? auditedActorEmail =
-        actorRole is IdentityRoles.Admin or IdentityRoles.Officer
+        !isCaseReporter && actorRole is IdentityRoles.Admin or IdentityRoles.Officer
             ? actorEmail
             : null;
 

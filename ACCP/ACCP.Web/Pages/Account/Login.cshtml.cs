@@ -470,6 +470,11 @@ public class LoginModel : PageModel
             ? attemptedEmail
             : user.Email;
 
+        bool isReporterRole = string.Equals(
+            actorRole,
+            IdentityRoles.User,
+            StringComparison.OrdinalIgnoreCase);
+
         string? auditedActorEmail =
             actorRole is IdentityRoles.Admin or IdentityRoles.Officer
                 ? actorEmail
@@ -489,10 +494,12 @@ public class LoginModel : PageModel
                     : "فشلت محاولة تسجيل الدخول.",
                 IsSuccessful = isSuccessful,
                 FailureReason = failureReason,
-                IpAddress = HttpContext.Connection
-                    .RemoteIpAddress?.ToString(),
-                UserAgent =
-                    Request.Headers["User-Agent"].ToString(),
+                IpAddress = isReporterRole
+                    ? null
+                    : HttpContext.Connection.RemoteIpAddress?.ToString(),
+                UserAgent = isReporterRole
+                    ? null
+                    : Request.Headers["User-Agent"].ToString(),
                 CorrelationId = HttpContext.TraceIdentifier
             });
     }

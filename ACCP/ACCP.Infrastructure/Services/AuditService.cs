@@ -48,11 +48,24 @@ public sealed class AuditService : IAuditService
             CleanOptional(request.ActorRole, 50)
             ?? "SYSTEM";
 
-        // Protect reporter privacy: never persist a reporter's email in new audit entries.
+        // Protect reporter privacy: never persist reporter email, IP, or user agent in new audit entries.
+        bool isReporterActor =
+            string.Equals(actorRole, "USER", StringComparison.OrdinalIgnoreCase);
+
         string? actorEmail =
-            string.Equals(actorRole, "USER", StringComparison.OrdinalIgnoreCase)
+            isReporterActor
                 ? null
                 : CleanOptional(request.ActorEmail, 256);
+
+        string? ipAddress =
+            isReporterActor
+                ? null
+                : CleanOptional(request.IpAddress, 45);
+
+        string? userAgent =
+            isReporterActor
+                ? null
+                : CleanOptional(request.UserAgent, 500);
 
         Guid? actorUserId =
             request.ActorUserId is { } userId &&
@@ -94,8 +107,8 @@ public sealed class AuditService : IAuditService
                         ? null
                         : _piiMasking.MaskSensitiveText(request.FailureReason),
                     500),
-                IpAddress = CleanOptional(request.IpAddress, 45),
-                UserAgent = CleanOptional(request.UserAgent, 500),
+                IpAddress = ipAddress,
+                UserAgent = userAgent,
                 CorrelationId = originalCorrelationId,
                 CreatedAtUtc = AuditHashChain.NormalizeTimestampUtc(DateTime.UtcNow)
             };
@@ -160,8 +173,8 @@ public sealed class AuditService : IAuditService
                         ? null
                         : _piiMasking.MaskSensitiveText(request.FailureReason),
                     500),
-                IpAddress = CleanOptional(request.IpAddress, 45),
-                UserAgent = CleanOptional(request.UserAgent, 500),
+                IpAddress = ipAddress,
+                UserAgent = userAgent,
                 CreatedAtUtc = nowUtc
             };
 
@@ -264,8 +277,8 @@ public sealed class AuditService : IAuditService
                             cleanSearchTerm))
                     .Select(cyberCase => cyberCase.Id);
 
-            // Only staff roles (ADMIN/OFFICER/SUPERVISOR) are searchable by actor identity.
-            // Never allow staff search queries to correlate historical reporter emails or user IDs.
+            // Only staff roles (ADMIN/OFFICER/SUPERVISOR) are searchable by actor identity,
+            // and never on cases owned by that actor as the reporter (dual-role accounts).
             IQueryable<Guid> staffUserIds =
                 _dbContext.UserRoles
                     .Join(
@@ -286,7 +299,11 @@ public sealed class AuditService : IAuditService
                 query = query.Where(auditLog =>
                     (auditLog.ActorRole != "USER" &&
                      auditLog.ActorUserId == searchedId &&
-                     staffUserIds.Contains(searchedId)) ||
+                     staffUserIds.Contains(searchedId) &&
+                     !(auditLog.CyberCaseId.HasValue &&
+                       _dbContext.CyberCases.Any(c =>
+                           c.Id == auditLog.CyberCaseId.Value &&
+                           c.ReporterId == auditLog.ActorUserId))) ||
                     auditLog.CyberCaseId == searchedId ||
                     (auditLog.EntityId == searchedId &&
                      (auditLog.EntityType != "ApplicationUser" ||
@@ -295,7 +312,12 @@ public sealed class AuditService : IAuditService
                      auditLog.ActorRole != "UNKNOWN" &&
                      auditLog.ActorEmail != null &&
                      auditLog.ActorEmail.Contains(
-                         cleanSearchTerm)) ||
+                         cleanSearchTerm) &&
+                     !(auditLog.CyberCaseId.HasValue &&
+                       auditLog.ActorUserId.HasValue &&
+                       _dbContext.CyberCases.Any(c =>
+                           c.Id == auditLog.CyberCaseId.Value &&
+                           c.ReporterId == auditLog.ActorUserId))) ||
                     auditLog.ActorRole.Contains(
                         cleanSearchTerm) ||
                     auditLog.EntityType.Contains(
@@ -316,7 +338,12 @@ public sealed class AuditService : IAuditService
                      auditLog.ActorRole != "UNKNOWN" &&
                      auditLog.ActorEmail != null &&
                      auditLog.ActorEmail.Contains(
-                         cleanSearchTerm)) ||
+                         cleanSearchTerm) &&
+                     !(auditLog.CyberCaseId.HasValue &&
+                       auditLog.ActorUserId.HasValue &&
+                       _dbContext.CyberCases.Any(c =>
+                           c.Id == auditLog.CyberCaseId.Value &&
+                           c.ReporterId == auditLog.ActorUserId))) ||
                     auditLog.ActorRole.Contains(
                         cleanSearchTerm) ||
                     auditLog.EntityType.Contains(

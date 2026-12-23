@@ -1,5 +1,22 @@
 /* WATHIQ — Admin Security Audit Logs (page-specific accents; shared tokens & components come from app.css) */
 
+.audit-logs-page .table-responsive {
+    overflow-x: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--w-border-input) var(--w-bg);
+}
+
+.audit-logs-page .table {
+    min-width: 960px;
+}
+
+.audit-logs-page .audit-timestamp-cell {
+    direction: ltr;
+    unicode-bidi: isolate;
+    text-align: start;
+    font-variant-numeric: tabular-nums;
+}
+
 .audit-logs-page code {
     color: var(--w-teal);
     font-size: 0.78rem;
@@ -16,6 +33,6 @@
 
 @media (max-width: 767.98px) {
     .audit-logs-page .audit-details-cell {
-        min-width: 180px;
+        min-width: 200px;
     }
 }

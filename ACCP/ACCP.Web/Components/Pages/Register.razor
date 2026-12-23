@@ -104,7 +104,6 @@
     private string successMessage = string.Empty;
     private bool isSubmitting;
     private string? requestIpAddress;
-    private string? requestUserAgent;
     private string? requestCorrelationId;
     protected override void OnInitialized()
     {
@@ -115,9 +114,6 @@
             httpContext?.Connection
                 .RemoteIpAddress
                 ?.ToString();
-        requestUserAgent =
-            httpContext?.Request.Headers[
-                "User-Agent"].ToString();
         requestCorrelationId =
             httpContext?.TraceIdentifier;
     }
@@ -271,8 +267,8 @@
                         : "فشلت محاولة إنشاء حساب مستخدم جديد.",
                     IsSuccessful = isSuccessful,
                     FailureReason = failureReason,
-                    IpAddress = requestIpAddress,
-                    UserAgent = requestUserAgent,
+                    IpAddress = null,
+                    UserAgent = null,
                     CorrelationId = requestCorrelationId
                 });
         }

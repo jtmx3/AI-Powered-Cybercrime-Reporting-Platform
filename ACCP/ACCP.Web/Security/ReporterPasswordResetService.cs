@@ -95,8 +95,6 @@ public sealed class ReporterPasswordResetService
         var context = _http.HttpContext;
         var operationKey = ExecutionStrategyTransactionExtensions.NewOperationCorrelationKey(
             context?.TraceIdentifier);
-        var ipAddress = context?.Connection.RemoteIpAddress?.ToString();
-        var userAgent = context?.Request.Headers["User-Agent"].ToString();
         try
         {
             // Authorization, password/stamp changes, and the audit commit
@@ -141,8 +139,8 @@ public sealed class ReporterPasswordResetService
                         EntityId = user.Id,
                         Description = "تمت استعادة كلمة مرور حساب المشتكي عبر رابط البريد الإلكتروني.",
                         IsSuccessful = true,
-                        IpAddress = ipAddress,
-                        UserAgent = userAgent,
+                        IpAddress = null,
+                        UserAgent = null,
                         CorrelationId = operationKey
                     }, ct);
                     return TransactionOutcome<ReporterPasswordResetResult>.Commit(

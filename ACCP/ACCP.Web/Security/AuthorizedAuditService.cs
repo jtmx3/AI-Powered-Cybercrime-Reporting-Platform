@@ -160,7 +160,7 @@ public sealed class AuthorizedAuditService : IAuditService
         CancellationToken cancellationToken)
     {
         // Identify accounts that hold any staff role so staff accountability remains intact
-        // while pure reporter accounts (and historical reporter entries) are redacted in-memory.
+        // while pure reporter accounts and dual-role reporter-owned case events are redacted in-memory.
         var staffUserIds = (await db.UserRoles
             .AsNoTracking()
             .Join(
@@ -216,6 +216,105 @@ public sealed class AuthorizedAuditService : IAuditService
                 .ToListAsync(cancellationToken))
                 .ToHashSet(StringComparer.Ordinal);
 
+        // Resolve reporter ownership for every case/evidence/intake entity referenced by these logs
+        // so dual-role accounts (USER + OFFICER/ADMIN) acting on their own report are also redacted.
+        var evidenceEntityIds = logs
+            .Where(l => string.Equals(l.EntityType, nameof(Evidence), StringComparison.OrdinalIgnoreCase) &&
+                        l.EntityId.HasValue && l.EntityId.Value != Guid.Empty)
+            .Select(l => l.EntityId!.Value)
+            .Distinct()
+            .ToList();
+
+        var evidenceCaseById = evidenceEntityIds.Count == 0
+            ? new Dictionary<Guid, Guid>()
+            : await db.EvidenceItems
+                .AsNoTracking()
+                .Where(e => evidenceEntityIds.Contains(e.Id))
+                .Select(e => new { e.Id, e.CyberCaseId })
+                .ToDictionaryAsync(e => e.Id, e => e.CyberCaseId, cancellationToken);
+
+        var revisionEntityIds = logs
+            .Where(l => string.Equals(l.EntityType, nameof(EvidenceRevision), StringComparison.OrdinalIgnoreCase) &&
+                        l.EntityId.HasValue && l.EntityId.Value != Guid.Empty)
+            .Select(l => l.EntityId!.Value)
+            .Distinct()
+            .ToList();
+
+        var revisionCaseById = revisionEntityIds.Count == 0
+            ? new Dictionary<Guid, Guid>()
+            : await db.EvidenceRevisions
+                .AsNoTracking()
+                .Where(r => revisionEntityIds.Contains(r.Id))
+                .Select(r => new { r.Id, r.Evidence.CyberCaseId })
+                .ToDictionaryAsync(r => r.Id, r => r.CyberCaseId, cancellationToken);
+
+        var attachmentEntityIds = logs
+            .Where(l => string.Equals(l.EntityType, nameof(IntakeMessageAttachment), StringComparison.OrdinalIgnoreCase) &&
+                        l.EntityId.HasValue && l.EntityId.Value != Guid.Empty)
+            .Select(l => l.EntityId!.Value)
+            .Distinct()
+            .ToList();
+
+        var attachmentReporterById = attachmentEntityIds.Count == 0
+            ? new Dictionary<Guid, Guid>()
+            : await db.IntakeMessageAttachments
+                .AsNoTracking()
+                .Where(a => attachmentEntityIds.Contains(a.Id))
+                .Select(a => new { a.Id, a.Message.Conversation.ReporterId })
+                .ToDictionaryAsync(a => a.Id, a => a.ReporterId, cancellationToken);
+
+        var conversationEntityIds = logs
+            .Where(l => string.Equals(l.EntityType, nameof(IntakeConversation), StringComparison.OrdinalIgnoreCase) &&
+                        l.EntityId.HasValue && l.EntityId.Value != Guid.Empty)
+            .Select(l => l.EntityId!.Value)
+            .Distinct()
+            .ToList();
+
+        var conversationReporterById = conversationEntityIds.Count == 0
+            ? new Dictionary<Guid, Guid>()
+            : await db.IntakeConversations
+                .AsNoTracking()
+                .Where(c => conversationEntityIds.Contains(c.Id))
+                .Select(c => new { c.Id, c.ReporterId })
+                .ToDictionaryAsync(c => c.Id, c => c.ReporterId, cancellationToken);
+
+        var referencedCaseIds = logs
+            .SelectMany(log => new[]
+            {
+                log.CyberCaseId,
+                string.Equals(log.EntityType, nameof(CyberCase), StringComparison.OrdinalIgnoreCase)
+                    ? log.EntityId
+                    : null
+            })
+            .Where(id => id.HasValue && id.Value != Guid.Empty)
+            .Select(id => id!.Value)
+            .Concat(evidenceCaseById.Values)
+            .Concat(revisionCaseById.Values)
+            .Distinct()
+            .ToList();
+
+        var caseReporterById = referencedCaseIds.Count == 0
+            ? new Dictionary<Guid, Guid>()
+            : await db.CyberCases
+                .AsNoTracking()
+                .Where(c => referencedCaseIds.Contains(c.Id) && c.ReporterId != null)
+                .Select(c => new { c.Id, ReporterId = c.ReporterId!.Value })
+                .ToDictionaryAsync(c => c.Id, c => c.ReporterId, cancellationToken);
+
+        var targetReporterIds = caseReporterById.Values
+            .Concat(attachmentReporterById.Values)
+            .Concat(conversationReporterById.Values)
+            .Distinct()
+            .ToList();
+
+        var targetReporterNormalizedEmails = targetReporterIds.Count == 0
+            ? new Dictionary<Guid, string>()
+            : await db.Users
+                .AsNoTracking()
+                .Where(u => targetReporterIds.Contains(u.Id) && u.NormalizedEmail != null)
+                .Select(u => new { u.Id, Email = u.NormalizedEmail! })
+                .ToDictionaryAsync(u => u.Id, u => u.Email, cancellationToken);
+
         foreach (var log in logs)
         {
             var isReporterRole = string.Equals(log.ActorRole, IdentityRoles.User, StringComparison.OrdinalIgnoreCase);
@@ -229,19 +328,37 @@ public sealed class AuthorizedAuditService : IAuditService
                 !string.IsNullOrWhiteSpace(log.ActorEmail) &&
                 reporterOnlyNormalizedEmails.Contains(log.ActorEmail.Trim().ToUpperInvariant());
 
+            Guid? targetReporterId = ResolveTargetReporterId(
+                log,
+                caseReporterById,
+                evidenceCaseById,
+                revisionCaseById,
+                attachmentReporterById,
+                conversationReporterById);
+
+            var actorIsTargetCaseReporter =
+                targetReporterId.HasValue &&
+                ((log.ActorUserId.HasValue && log.ActorUserId.Value == targetReporterId.Value) ||
+                 (!string.IsNullOrWhiteSpace(log.ActorEmail) &&
+                  targetReporterNormalizedEmails.TryGetValue(targetReporterId.Value, out var reporterEmail) &&
+                  string.Equals(log.ActorEmail.Trim().ToUpperInvariant(), reporterEmail, StringComparison.Ordinal)));
+
             if (isReporterRole ||
                 actorIsReporter ||
                 entityIsReporter ||
                 emailBelongsToReporter ||
+                actorIsTargetCaseReporter ||
                 log.Action == AuditAction.ReporterIdentityDisclosed)
             {
                 log.ActorEmail = null;
                 log.ActorUserId = null;
+                log.IpAddress = null;
+                log.UserAgent = null;
                 if (string.Equals(log.EntityType, nameof(ApplicationUser), StringComparison.OrdinalIgnoreCase))
                 {
                     log.EntityId = null;
                 }
-                if (isReporterRole || actorIsReporter || entityIsReporter)
+                if (isReporterRole || actorIsReporter || entityIsReporter || actorIsTargetCaseReporter)
                 {
                     log.ActorRole = IdentityRoles.User;
                 }
@@ -261,5 +378,61 @@ public sealed class AuthorizedAuditService : IAuditService
                 log.FailureReason = _piiMasking.MaskSensitiveText(log.FailureReason);
             }
         }
+    }
+
+    private static Guid? ResolveTargetReporterId(
+        AuditLog log,
+        Dictionary<Guid, Guid> caseReporterById,
+        Dictionary<Guid, Guid> evidenceCaseById,
+        Dictionary<Guid, Guid> revisionCaseById,
+        Dictionary<Guid, Guid> attachmentReporterById,
+        Dictionary<Guid, Guid> conversationReporterById)
+    {
+        if (log.CyberCaseId.HasValue &&
+            caseReporterById.TryGetValue(log.CyberCaseId.Value, out var byCaseId))
+        {
+            return byCaseId;
+        }
+
+        if (!log.EntityId.HasValue || log.EntityId.Value == Guid.Empty)
+        {
+            return null;
+        }
+
+        var entityId = log.EntityId.Value;
+
+        if (string.Equals(log.EntityType, nameof(CyberCase), StringComparison.OrdinalIgnoreCase) &&
+            caseReporterById.TryGetValue(entityId, out var byCaseEntity))
+        {
+            return byCaseEntity;
+        }
+
+        if (string.Equals(log.EntityType, nameof(Evidence), StringComparison.OrdinalIgnoreCase) &&
+            evidenceCaseById.TryGetValue(entityId, out var evidenceCaseId) &&
+            caseReporterById.TryGetValue(evidenceCaseId, out var byEvidence))
+        {
+            return byEvidence;
+        }
+
+        if (string.Equals(log.EntityType, nameof(EvidenceRevision), StringComparison.OrdinalIgnoreCase) &&
+            revisionCaseById.TryGetValue(entityId, out var revisionCaseId) &&
+            caseReporterById.TryGetValue(revisionCaseId, out var byRevision))
+        {
+            return byRevision;
+        }
+
+        if (string.Equals(log.EntityType, nameof(IntakeMessageAttachment), StringComparison.OrdinalIgnoreCase) &&
+            attachmentReporterById.TryGetValue(entityId, out var byAttachment))
+        {
+            return byAttachment;
+        }
+
+        if (string.Equals(log.EntityType, nameof(IntakeConversation), StringComparison.OrdinalIgnoreCase) &&
+            conversationReporterById.TryGetValue(entityId, out var byConversation))
+        {
+            return byConversation;
+        }
+
+        return null;
     }
 }

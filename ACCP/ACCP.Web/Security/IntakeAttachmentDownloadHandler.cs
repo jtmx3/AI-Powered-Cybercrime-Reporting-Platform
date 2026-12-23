@@ -302,17 +302,37 @@ public static class IntakeAttachmentDownloadHandler
                 .ToListAsync(cancellationToken);
         }
 
+        bool isReporterOwner = false;
+        if (actorUserId is { } reporterCandidateId && reporterCandidateId != Guid.Empty)
+        {
+            if (cyberCaseId is { } targetCaseId && targetCaseId != Guid.Empty)
+            {
+                isReporterOwner = await dbContext.CyberCases
+                    .AsNoTracking()
+                    .AnyAsync(c => c.Id == targetCaseId && c.ReporterId == reporterCandidateId, cancellationToken);
+            }
+
+            if (!isReporterOwner && entityId is { } targetAttachmentId && targetAttachmentId != Guid.Empty)
+            {
+                isReporterOwner = await dbContext.IntakeMessageAttachments
+                    .AsNoTracking()
+                    .AnyAsync(a => a.Id == targetAttachmentId && a.Message.Conversation.ReporterId == reporterCandidateId, cancellationToken);
+            }
+        }
+
         string actorRole =
-            roles.Contains(IdentityRoles.Officer)
-                ? IdentityRoles.Officer
-                : roles.Contains(IdentityRoles.User)
-                    ? IdentityRoles.User
-                    : roles.Contains(IdentityRoles.Admin)
-                        ? IdentityRoles.Admin
-                        : "UNKNOWN";
+            isReporterOwner
+                ? IdentityRoles.User
+                : roles.Contains(IdentityRoles.Officer)
+                    ? IdentityRoles.Officer
+                    : roles.Contains(IdentityRoles.User)
+                        ? IdentityRoles.User
+                        : roles.Contains(IdentityRoles.Admin)
+                            ? IdentityRoles.Admin
+                            : "UNKNOWN";
 
         string? auditedActorEmail =
-            actorRole is IdentityRoles.Admin or IdentityRoles.Officer
+            !isReporterOwner && actorRole is IdentityRoles.Admin or IdentityRoles.Officer
                 ? actorEmail
                 : null;
 

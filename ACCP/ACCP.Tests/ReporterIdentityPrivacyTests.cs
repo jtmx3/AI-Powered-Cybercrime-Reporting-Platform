@@ -295,12 +295,16 @@ public sealed class ReporterIdentityPrivacyTests
                 EntityType = nameof(ApplicationUser),
                 EntityId = users.ReporterId,
                 Description = "تسجيل دخول مشتكي جديد.",
-                IsSuccessful = true
+                IsSuccessful = true,
+                IpAddress = "198.51.100.42",
+                UserAgent = "Mozilla/5.0 ReporterBrowser"
             });
             Assert.Null(written.ActorEmail);
+            Assert.Null(written.IpAddress);
+            Assert.Null(written.UserAgent);
         }
 
-        // Verify ReporterPasswordResetService also stores null ActorEmail for reporter reset.
+        // Verify ReporterPasswordResetService also stores null ActorEmail, IpAddress, and UserAgent for reporter reset.
         var spySender = new SpyEmailSender();
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -308,13 +312,16 @@ public sealed class ReporterIdentityPrivacyTests
                 ["AccountRecovery:PublicBaseUrl"] = "https://wathiq.example.test"
             })
             .Build();
+        var httpContext = new DefaultHttpContext();
+        httpContext.Connection.RemoteIpAddress = System.Net.IPAddress.Parse("198.51.100.43");
+        httpContext.Request.Headers.UserAgent = "ReporterResetBrowser";
         var resetService = new ReporterPasswordResetService(
             env.Services.GetRequiredService<IServiceScopeFactory>(),
             spySender,
             env.Services.GetRequiredService<IDataProtectionProvider>(),
             config,
             new TestHostEnvironment(),
-            new HttpContextAccessor());
+            new HttpContextAccessor { HttpContext = httpContext });
 
         await resetService.RequestResetAsync(users.ReporterEmail);
         var link = Assert.Single(spySender.Deliveries).ResetLink;
@@ -328,10 +335,336 @@ public sealed class ReporterIdentityPrivacyTests
             .Where(a => a.ActorRole == IdentityRoles.User)
             .ToListAsync();
         Assert.Equal(2, reporterLogs.Count);
-        Assert.All(reporterLogs, log => Assert.Null(log.ActorEmail));
+        Assert.All(reporterLogs, log =>
+        {
+            Assert.Null(log.ActorEmail);
+            Assert.Null(log.IpAddress);
+            Assert.Null(log.UserAgent);
+        });
 
         var report = await new AuditIntegrityService(db, env.KeyProvider).VerifyChainAsync();
         Assert.True(report.IsIntact);
+    }
+
+    [Fact]
+    public async Task AuthorizedAuditService_RedactsHistoricalReporterIp_AndDualRoleReporterCaseEvents_WhilePreservingStaffAccountability()
+    {
+        await using var env = await PrivacyTestEnvironment.CreateAsync();
+        var users = await env.SeedUsersAsync();
+
+        // Create a dual-role account that holds BOTH USER and OFFICER (and another holding USER + ADMIN).
+        Guid dualOfficerId;
+        const string dualOfficerEmail = "dual.reporter.officer@example.test";
+        Guid dualOwnedCaseId;
+        Guid dualOwnedEvidenceId;
+        Guid dualOwnedAttachmentId;
+        Guid otherCaseId;
+
+        await using (var seedScope = env.Services.CreateAsyncScope())
+        {
+            var userManager = seedScope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            var db = seedScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+
+            var dualAccount = new ApplicationUser
+            {
+                Id = Guid.NewGuid(),
+                FullName = "موظف مزدوج الدور",
+                UserName = dualOfficerEmail,
+                Email = dualOfficerEmail,
+                IsActive = true,
+                TwoFactorEnabled = true
+            };
+            Assert.True((await userManager.CreateAsync(dualAccount, "DualRole!Pass#2026")).Succeeded);
+            Assert.True((await userManager.AddToRoleAsync(dualAccount, IdentityRoles.User)).Succeeded);
+            Assert.True((await userManager.AddToRoleAsync(dualAccount, IdentityRoles.Officer)).Succeeded);
+            dualOfficerId = dualAccount.Id;
+
+            // Case 1: Reported by the dual-role account itself.
+            dualOwnedCaseId = Guid.NewGuid();
+            dualOwnedEvidenceId = Guid.NewGuid();
+            var dualOwnedCase = new CyberCase
+            {
+                Id = dualOwnedCaseId,
+                CaseNumber = "ACCP-DUAL-OWNED-001",
+                Title = "بلاغ شخصي",
+                Description = "تفاصيل البلاغ",
+                IncidentType = "Fraud",
+                Path = CasePath.FormalReport,
+                Status = CaseStatus.InProgress,
+                ReporterId = dualOfficerId,
+                AssignedOfficerId = users.OfficerId,
+                AssignedOfficerEmail = users.OfficerEmail,
+                EvidenceItems =
+                [
+                    new Evidence
+                    {
+                        Id = dualOwnedEvidenceId,
+                        CyberCaseId = dualOwnedCaseId,
+                        OriginalFileName = "proof.png",
+                        StorageKey = "enc/proof.bin",
+                        ContentType = "image/png",
+                        Sha256Hash = new string('B', 64),
+                        FileSizeBytes = 256,
+                        Type = EvidenceType.Image,
+                        IsRestricted = false
+                    }
+                ]
+            };
+
+            // Intake conversation + message + attachment owned by the dual-role account (without CyberCaseId on audit row).
+            var convId = Guid.NewGuid();
+            var msgId = Guid.NewGuid();
+            dualOwnedAttachmentId = Guid.NewGuid();
+            var conv = new IntakeConversation
+            {
+                Id = convId,
+                ReporterId = dualOfficerId,
+                Title = "محادثة استقبال",
+                Status = IntakeConversationStatus.OfficerActive,
+                CyberCaseId = dualOwnedCaseId,
+                RowVersion = [1]
+            };
+            var msg = new IntakeConversationMessage
+            {
+                Id = msgId,
+                ConversationId = convId,
+                Role = IntakeMessageRole.Reporter,
+                AuthorUserId = dualOfficerId,
+                Content = "مرفق",
+                SequenceNumber = 1,
+                OperationId = Guid.NewGuid()
+            };
+            var att = new IntakeMessageAttachment
+            {
+                Id = dualOwnedAttachmentId,
+                ConversationId = convId,
+                MessageId = msgId,
+                ReporterId = dualOfficerId,
+                Kind = IntakeAttachmentKind.Image,
+                OriginalFileName = "intake.png",
+                ContentType = "image/png",
+                Sha256Hash = new string('C', 64),
+                FileSizeBytes = 128,
+                Data = [1, 2, 3, 4]
+            };
+
+            // Case 2: Reported by a different reporter, handled by the dual-role account acting as OFFICER.
+            otherCaseId = Guid.NewGuid();
+            var otherCase = new CyberCase
+            {
+                Id = otherCaseId,
+                CaseNumber = "ACCP-OTHER-CASE-002",
+                Title = "بلاغ مستخدم آخر",
+                Description = "تفاصيل",
+                IncidentType = "Threat",
+                Path = CasePath.FormalReport,
+                Status = CaseStatus.InProgress,
+                ReporterId = users.ReporterId,
+                AssignedOfficerId = dualOfficerId,
+                AssignedOfficerEmail = dualOfficerEmail
+            };
+
+            db.CyberCases.AddRange(dualOwnedCase, otherCase);
+            db.IntakeConversations.Add(conv);
+            db.IntakeConversationMessages.Add(msg);
+            db.IntakeMessageAttachments.Add(att);
+            await db.SaveChangesAsync();
+
+            var prevHash = AuditHashChain.GenesisHash;
+            var baseTime = AuditHashChain.NormalizeTimestampUtc(DateTime.UtcNow.AddMinutes(-20));
+
+            AuditLog Seal(AuditLog log)
+            {
+                var sealHex = AuditHashChain.ComputeSealHex(log, null, prevHash, env.KeyProvider);
+                log.CorrelationId = AuditHashChain.FormatSealedCorrelationId(sealHex, null);
+                prevHash = sealHex;
+                return log;
+            }
+
+            // 1) Historical pure-reporter login with raw IP & UserAgent stored in DB.
+            db.AuditLogs.Add(Seal(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                Action = AuditAction.UserLoggedIn,
+                ActorUserId = users.ReporterId,
+                ActorEmail = users.ReporterEmail,
+                ActorRole = IdentityRoles.User,
+                EntityType = nameof(ApplicationUser),
+                EntityId = users.ReporterId,
+                Description = "تسجيل دخول تاريخي للمشتكي.",
+                IsSuccessful = true,
+                IpAddress = "203.0.113.10",
+                UserAgent = "HistoricalReporterUA",
+                CreatedAtUtc = baseTime
+            }));
+
+            // 2) Historical dual-role event on their OWN case logged with OFFICER role, email, and IP!
+            db.AuditLogs.Add(Seal(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                Action = AuditAction.EvidenceViewed,
+                ActorUserId = dualOfficerId,
+                ActorEmail = dualOfficerEmail,
+                ActorRole = IdentityRoles.Officer,
+                CyberCaseId = dualOwnedCaseId,
+                EntityType = nameof(Evidence),
+                EntityId = dualOwnedEvidenceId,
+                Description = "عرض دليل على بلاغه الشخصي.",
+                IsSuccessful = true,
+                IpAddress = "203.0.113.77",
+                UserAgent = "DualReporterUA",
+                CreatedAtUtc = baseTime.AddSeconds(10)
+            }));
+
+            // 3) Historical dual-role intake attachment download WITHOUT CyberCaseId (linked via EntityId).
+            db.AuditLogs.Add(Seal(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                Action = AuditAction.EvidenceViewed,
+                ActorUserId = dualOfficerId,
+                ActorEmail = dualOfficerEmail,
+                ActorRole = IdentityRoles.Officer,
+                CyberCaseId = null,
+                EntityType = nameof(IntakeMessageAttachment),
+                EntityId = dualOwnedAttachmentId,
+                Description = "تنزيل مرفق استقبال خاص به.",
+                IsSuccessful = true,
+                IpAddress = "203.0.113.78",
+                UserAgent = "DualReporterUA",
+                CreatedAtUtc = baseTime.AddSeconds(20)
+            }));
+
+            // 4) Legitimate staff action by the SAME dual-role account on ANOTHER user's case (must keep accountability).
+            db.AuditLogs.Add(Seal(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                Action = AuditAction.CaseStatusChanged,
+                ActorUserId = dualOfficerId,
+                ActorEmail = dualOfficerEmail,
+                ActorRole = IdentityRoles.Officer,
+                CyberCaseId = otherCaseId,
+                EntityType = nameof(CyberCase),
+                EntityId = otherCaseId,
+                Description = "تحديث حالة قضية أخرى بواسطة الموظف.",
+                IsSuccessful = true,
+                IpAddress = "198.51.100.88",
+                UserAgent = "StaffOfficeBrowser",
+                CreatedAtUtc = baseTime.AddSeconds(30)
+            }));
+
+            await db.SaveChangesAsync();
+        }
+
+        var adminAudit = env.CreateAuthorizedAuditService(users.AdminId, users.AdminStamp, [IdentityRoles.Admin]);
+
+        var latest = await adminAudit.GetLatestAsync(50);
+        Assert.Equal(4, latest.Count);
+
+        // 1) Pure reporter historical login: email, ID, IP, UserAgent all redacted.
+        var reporterLogin = Assert.Single(latest, l => l.Action == AuditAction.UserLoggedIn);
+        Assert.Null(reporterLogin.ActorEmail);
+        Assert.Null(reporterLogin.ActorUserId);
+        Assert.Null(reporterLogin.EntityId);
+        Assert.Null(reporterLogin.IpAddress);
+        Assert.Null(reporterLogin.UserAgent);
+        Assert.Equal(IdentityRoles.User, reporterLogin.ActorRole);
+
+        // 2) Dual-role account acting on OWN case: redacted to anonymous USER with null email/ID/IP/UA!
+        var dualOwnedCaseLog = Assert.Single(latest, l => l.CyberCaseId == dualOwnedCaseId);
+        Assert.Null(dualOwnedCaseLog.ActorEmail);
+        Assert.Null(dualOwnedCaseLog.ActorUserId);
+        Assert.Null(dualOwnedCaseLog.IpAddress);
+        Assert.Null(dualOwnedCaseLog.UserAgent);
+        Assert.Equal(IdentityRoles.User, dualOwnedCaseLog.ActorRole);
+
+        // 3) Dual-role account downloading OWN intake attachment (no CyberCaseId): also redacted!
+        var dualAttachmentLog = Assert.Single(latest, l => l.EntityType == nameof(IntakeMessageAttachment));
+        Assert.Null(dualAttachmentLog.ActorEmail);
+        Assert.Null(dualAttachmentLog.ActorUserId);
+        Assert.Null(dualAttachmentLog.IpAddress);
+        Assert.Null(dualAttachmentLog.UserAgent);
+        Assert.Equal(IdentityRoles.User, dualAttachmentLog.ActorRole);
+
+        // 4) Dual-role account acting as OFFICER on OTHER user's case: accountability preserved!
+        var staffWorkLog = Assert.Single(latest, l => l.CyberCaseId == otherCaseId);
+        Assert.Equal(dualOfficerEmail, staffWorkLog.ActorEmail);
+        Assert.Equal(dualOfficerId, staffWorkLog.ActorUserId);
+        Assert.Equal(IdentityRoles.Officer, staffWorkLog.ActorRole);
+        Assert.Equal("198.51.100.88", staffWorkLog.IpAddress);
+
+        // 5) Searching by dual-role email or UserId must return ONLY the staff work log, NEVER their own report!
+        var byDualEmail = await adminAudit.SearchAsync(searchTerm: dualOfficerEmail);
+        var singleEmailHit = Assert.Single(byDualEmail);
+        Assert.Equal(otherCaseId, singleEmailHit.CyberCaseId);
+
+        var byDualId = await adminAudit.SearchAsync(searchTerm: dualOfficerId.ToString());
+        var singleIdHit = Assert.Single(byDualId);
+        Assert.Equal(otherCaseId, singleIdHit.CyberCaseId);
+
+        // 6) Historical DB rows remain untouched and HMAC chain stays 100% intact.
+        await using var verifyScope = env.Services.CreateAsyncScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+        var report = await new AuditIntegrityService(verifyDb, env.KeyProvider).VerifyChainAsync();
+        Assert.True(report.IsIntact);
+        Assert.Equal(4, report.VerifiedSealedCount);
+    }
+
+    [Fact]
+    public async Task AuthorizedCaseService_GetAllForReporterAsync_IncludesOwnerReporterId_AndNeverLeaksToStaff()
+    {
+        await using var env = await PrivacyTestEnvironment.CreateAsync();
+        var users = await env.SeedUsersAsync();
+        var reporterCase = await env.SeedHistoricallyDisclosedCaseAsync(users);
+
+        // Seed a second reporter + case to confirm strict owner scoping.
+        Guid otherReporterId;
+        await using (var scope = env.Services.CreateAsyncScope())
+        {
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
+            var otherReporter = new ApplicationUser
+            {
+                Id = Guid.NewGuid(),
+                FullName = "مشتكي آخر",
+                UserName = "other.reporter@example.test",
+                Email = "other.reporter@example.test",
+                IsActive = true
+            };
+            Assert.True((await userManager.CreateAsync(otherReporter, "Other!Pass#2026")).Succeeded);
+            Assert.True((await userManager.AddToRoleAsync(otherReporter, IdentityRoles.User)).Succeeded);
+            otherReporterId = otherReporter.Id;
+
+            db.CyberCases.Add(new CyberCase
+            {
+                Id = Guid.NewGuid(),
+                CaseNumber = "ACCP-OTHER-REP-009",
+                Title = "بلاغ مشتكي آخر",
+                Description = "تفاصيل",
+                IncidentType = "Other",
+                Path = CasePath.FormalReport,
+                Status = CaseStatus.New,
+                ReporterId = otherReporterId
+            });
+            await db.SaveChangesAsync();
+        }
+
+        // Reporter listing must include ReporterId matching the owner (required by Cases.razor fail-closed check).
+        var reporterService = env.CreateAuthorizedCaseService(users.ReporterId, users.ReporterStamp, [IdentityRoles.User]);
+        var reporterList = await reporterService.GetAllForReporterAsync(users.ReporterId);
+
+        var ownedItem = Assert.Single(reporterList);
+        Assert.Equal(reporterCase.Id, ownedItem.Id);
+        Assert.Equal(users.ReporterId, ownedItem.ReporterId);
+        Assert.All(reporterList, item => Assert.Equal(users.ReporterId, item.ReporterId));
+
+        // Asking for another reporter's list returns empty.
+        Assert.Empty(await reporterService.GetAllForReporterAsync(otherReporterId));
+
+        // Officer listing must NEVER expose ReporterId on any returned case.
+        var officerService = env.CreateAuthorizedCaseService(users.OfficerId, users.OfficerStamp, [IdentityRoles.Officer]);
+        var officerList = await officerService.GetAllForOfficerAsync();
+        Assert.NotEmpty(officerList);
+        Assert.All(officerList, item => Assert.Null(item.ReporterId));
     }
 
     private static void AssertStaffCaseRedacted(CyberCase? item, string reporterEmail, string reporterName)
@@ -609,6 +942,10 @@ public sealed class ReporterIdentityPrivacyTests
                 .IsRequired()
                 .ValueGeneratedNever();
             builder.Entity<CaseStaffRequest>()
+                .Property(item => item.RowVersion)
+                .IsRequired()
+                .ValueGeneratedNever();
+            builder.Entity<IntakeConversation>()
                 .Property(item => item.RowVersion)
                 .IsRequired()
                 .ValueGeneratedNever();

@@ -296,15 +296,19 @@ public sealed class LoginTwoFactorModel : PageModel
     {
         var role = await _userManager.IsInRoleAsync(user, IdentityRoles.Admin) ? IdentityRoles.Admin
             : await _userManager.IsInRoleAsync(user, IdentityRoles.Officer) ? IdentityRoles.Officer : IdentityRoles.User;
+        var isStaffRole = role is IdentityRoles.Admin or IdentityRoles.Officer;
         await _audit.WriteAsync(new AuditLogRequest
         {
             Action = successful ? AuditAction.UserLoggedIn : AuditAction.UserLoginFailed,
-            ActorUserId = user.Id, ActorEmail = user.Email, ActorRole = role,
+            ActorUserId = user.Id,
+            ActorEmail = isStaffRole ? user.Email : null,
+            ActorRole = role,
             EntityType = nameof(ApplicationUser), EntityId = user.Id,
             Description = successful ? "تم تسجيل الدخول بالمصادقة الثنائية." : "فشلت محاولة التحقق من العامل الثاني.",
             IsSuccessful = successful, FailureReason = reason,
-            IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString(),
-            UserAgent = Request.Headers["User-Agent"].ToString(), CorrelationId = HttpContext.TraceIdentifier
+            IpAddress = isStaffRole ? HttpContext.Connection.RemoteIpAddress?.ToString() : null,
+            UserAgent = isStaffRole ? Request.Headers["User-Agent"].ToString() : null,
+            CorrelationId = HttpContext.TraceIdentifier
         });
     }
 

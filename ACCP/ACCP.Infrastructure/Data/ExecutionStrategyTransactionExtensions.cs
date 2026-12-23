@@ -190,10 +190,45 @@ public static class ExecutionStrategyTransactionExtensions
         var snapshot = new Dictionary<object, TrackedEntrySnapshot>(ReferenceEqualityComparer.Instance);
         foreach (var entry in context.ChangeTracker.Entries())
         {
+            var modifiedProperties = entry.Properties
+                .Where(property => property.IsModified)
+                .Select(property => property.Metadata.Name)
+                .ToHashSet(StringComparer.Ordinal);
+
+            var loadedReferences = new Dictionary<string, object?>(StringComparer.Ordinal);
+            foreach (var reference in entry.References)
+            {
+                if (reference.IsLoaded)
+                {
+                    loadedReferences[reference.Metadata.Name] = reference.CurrentValue;
+                }
+            }
+
+            var loadedCollections = new Dictionary<string, HashSet<object>>(StringComparer.Ordinal);
+            foreach (var collection in entry.Collections)
+            {
+                if (collection.IsLoaded && collection.CurrentValue is not null)
+                {
+                    var items = new HashSet<object>(ReferenceEqualityComparer.Instance);
+                    foreach (var item in collection.CurrentValue)
+                    {
+                        if (item is not null)
+                        {
+                            items.Add(item);
+                        }
+                    }
+
+                    loadedCollections[collection.Metadata.Name] = items;
+                }
+            }
+
             snapshot[entry.Entity] = new TrackedEntrySnapshot(
                 entry.State,
                 entry.CurrentValues.Clone(),
-                entry.State == EntityState.Added ? null : entry.OriginalValues.Clone());
+                entry.State == EntityState.Added ? null : entry.OriginalValues.Clone(),
+                modifiedProperties,
+                loadedReferences,
+                loadedCollections);
         }
 
         return snapshot;
@@ -204,31 +239,128 @@ public static class ExecutionStrategyTransactionExtensions
         Dictionary<object, TrackedEntrySnapshot> preAttemptSnapshot)
     {
         context.ChangeTracker.DetectChanges();
-        foreach (var entry in context.ChangeTracker.Entries().ToList())
-        {
-            if (!preAttemptSnapshot.TryGetValue(entry.Entity, out var prior))
-            {
-                // Detach any entity newly loaded or staged during the rolled-back attempt
-                // so a subsequent SaveChanges outside the transaction cannot persist it.
-                entry.State = EntityState.Detached;
-                continue;
-            }
 
-            if (entry.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
+        var previousAutoDetect = context.ChangeTracker.AutoDetectChangesEnabled;
+        context.ChangeTracker.AutoDetectChangesEnabled = false;
+        try
+        {
+            var newlyTrackedEntries = context.ChangeTracker.Entries()
+                .Where(entry => !preAttemptSnapshot.ContainsKey(entry.Entity))
+                .ToList();
+
+            var newlyTracked = new HashSet<object>(
+                newlyTrackedEntries.Select(entry => entry.Entity),
+                ReferenceEqualityComparer.Instance);
+
+            // 1) Clean navigation references on pre-attempt tracked entities BEFORE detaching
+            //    newly tracked entities so EF Core fixup cannot re-track or cascade-delete them.
+            foreach (var (entity, prior) in preAttemptSnapshot)
             {
-                entry.CurrentValues.SetValues(prior.CurrentValues);
-                if (prior.OriginalValues is not null)
+                var entry = context.Entry(entity);
+
+                foreach (var reference in entry.References)
                 {
-                    entry.OriginalValues.SetValues(prior.OriginalValues);
+                    if (prior.LoadedReferences.TryGetValue(reference.Metadata.Name, out var priorTarget))
+                    {
+                        if (!ReferenceEquals(reference.CurrentValue, priorTarget))
+                        {
+                            reference.CurrentValue = priorTarget;
+                        }
+                    }
+                    else if (reference.CurrentValue is not null && newlyTracked.Contains(reference.CurrentValue))
+                    {
+                        reference.CurrentValue = null;
+                    }
                 }
 
-                entry.State = prior.State;
+                foreach (var collection in entry.Collections)
+                {
+                    if (collection.CurrentValue is null)
+                    {
+                        continue;
+                    }
+
+                    var hasPriorCollection = prior.LoadedCollections.TryGetValue(
+                        collection.Metadata.Name,
+                        out var priorItems);
+
+                    var toRemove = new List<object>();
+                    foreach (var item in collection.CurrentValue)
+                    {
+                        if (item is not null &&
+                            (newlyTracked.Contains(item) ||
+                             (hasPriorCollection && !priorItems!.Contains(item))))
+                        {
+                            toRemove.Add(item);
+                        }
+                    }
+
+                    if (toRemove.Count > 0)
+                    {
+                        var accessor = collection.Metadata.GetCollectionAccessor();
+                        foreach (var item in toRemove)
+                        {
+                            accessor?.Remove(entity, item);
+                        }
+                    }
+                }
             }
+
+            // 2) Detach every entity newly loaded or staged during the rolled-back attempt,
+            //    even if SaveChanges inside the transaction moved it from Added to Unchanged.
+            foreach (var entry in newlyTrackedEntries)
+            {
+                entry.State = EntityState.Detached;
+            }
+
+            // 3) Restore every pre-attempt tracked entity unconditionally — including entities
+            //    whose SaveChanges inside the transaction transitioned them to Unchanged or Detached.
+            foreach (var (entity, prior) in preAttemptSnapshot)
+            {
+                var entry = context.Entry(entity);
+
+                if (prior.State == EntityState.Added)
+                {
+                    entry.CurrentValues.SetValues(prior.CurrentValues);
+                    entry.State = EntityState.Added;
+                }
+                else
+                {
+                    entry.CurrentValues.SetValues(prior.CurrentValues);
+                    if (entry.State == EntityState.Detached)
+                    {
+                        entry.State = EntityState.Unchanged;
+                    }
+
+                    if (prior.OriginalValues is not null)
+                    {
+                        entry.OriginalValues.SetValues(prior.OriginalValues);
+                    }
+
+                    entry.CurrentValues.SetValues(prior.CurrentValues);
+                    entry.State = prior.State;
+
+                    if (prior.State == EntityState.Modified)
+                    {
+                        foreach (var property in entry.Properties)
+                        {
+                            property.IsModified = prior.ModifiedProperties.Contains(property.Metadata.Name);
+                        }
+                    }
+                }
+            }
+        }
+        finally
+        {
+            context.ChangeTracker.AutoDetectChangesEnabled = previousAutoDetect;
         }
     }
 
     private sealed record TrackedEntrySnapshot(
         EntityState State,
         PropertyValues CurrentValues,
-        PropertyValues? OriginalValues);
+        PropertyValues? OriginalValues,
+        HashSet<string> ModifiedProperties,
+        Dictionary<string, object?> LoadedReferences,
+        Dictionary<string, HashSet<object>> LoadedCollections);
 }

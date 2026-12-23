@@ -250,7 +250,7 @@ else
         Guid historyId = Guid.NewGuid();
         DateTime changedAtUtc = DateTime.UtcNow;
 
-        return await ExecuteCaseTransactionAsync<bool>(
+        bool updated = await ExecuteCaseTransactionAsync<bool>(
             async ct =>
             {
                 CyberCase? cyberCase =
@@ -270,7 +270,6 @@ else
                 CaseStatus oldStatus = cyberCase.Status;
                 if (oldStatus == newStatus)
                 {
-                    RefreshTrackedCaseStatus(id, newStatus);
                     return TransactionOutcome<bool>.Rollback(true);
                 }
                 if (!ACCP.Domain.Policies.CaseStatusWorkflow.CanTransition(
@@ -303,7 +302,6 @@ else
                     return TransactionOutcome<bool>.Commit(false);
                 }
 
-                RefreshTrackedCaseStatus(id, newStatus);
                 var history = new CaseStatusHistory
                 {
                     Id = historyId,
@@ -348,6 +346,13 @@ else
                     .AnyAsync(item => item.Id == historyId, ct);
                 return new ExecutionResult<bool>(committed, committed);
             });
+
+        if (updated)
+        {
+            RefreshTrackedCaseStatus(id, newStatus);
+        }
+
+        return updated;
     }
     // ExecuteUpdate bypasses tracking. Keep the status current so a later
     // SaveChanges cannot write a stale status back into the case.

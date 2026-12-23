@@ -71,8 +71,11 @@ public class LogoutModel : PageModel
 
         await _signInManager.SignOutAsync();
 
+        bool isStaffRole =
+            actorRole is IdentityRoles.Admin or IdentityRoles.Officer;
+
         string? auditedActorEmail =
-            actorRole is IdentityRoles.Admin or IdentityRoles.Officer
+            isStaffRole
                 ? actorEmail
                 : null;
 
@@ -88,8 +91,8 @@ public class LogoutModel : PageModel
                 Description =
                     "تم تسجيل الخروج بنجاح.",
                 IsSuccessful = true,
-                IpAddress = ipAddress,
-                UserAgent = userAgent,
+                IpAddress = isStaffRole ? ipAddress : null,
+                UserAgent = isStaffRole ? userAgent : null,
                 CorrelationId = correlationId
             });
 

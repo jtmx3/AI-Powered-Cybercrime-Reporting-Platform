@@ -782,6 +782,119 @@ public sealed class ExecutionStrategyTransactionTests
     }
 
     [Fact]
+    public async Task Rollback_AfterSaveChangesInsideCallback_RestoresTrackedValuesAndStates_IncludingDetached()
+    {
+        var fault = new FaultInjectingTransactionInterceptor();
+        await using var env = await TestEnvironment.CreateAsync(fault);
+        var ids = await env.SeedUsersAsync();
+        var seededCase = await env.SeedAssignedCaseAsync(ids.ReporterId, ids.Officer1Id, ids.Officer1Email);
+
+        Guid existingNotificationId;
+        await using (var seedScope = env.Services.CreateAsyncScope())
+        {
+            var seedDb = seedScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+            var notif = new UserNotification
+            {
+                Id = Guid.NewGuid(),
+                RecipientUserId = ids.ReporterId,
+                CyberCaseId = seededCase.Id,
+                Type = NotificationType.CaseAssigned,
+                Title = "Existing Before Tx",
+                Message = "Must survive rollback after SaveChanges",
+                CreatedAtUtc = DateTime.UtcNow
+            };
+            seedDb.UserNotifications.Add(notif);
+            await seedDb.SaveChangesAsync();
+            existingNotificationId = notif.Id;
+        }
+
+        await using var scope = env.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
+
+        // Pre-track BOTH entities as Unchanged before the transaction starts.
+        var trackedCase = await db.CyberCases.SingleAsync(c => c.Id == seededCase.Id);
+        var trackedNotif = await db.UserNotifications.SingleAsync(n => n.Id == existingNotificationId);
+        var originalTitle = trackedCase.Title;
+        var originalStatus = trackedCase.Status;
+        var originalNotifMessage = trackedNotif.Message;
+        CaseNote? addedNote = null;
+
+        var result = await db.ExecuteInRetryableTransactionAsync<bool>(
+            isolationLevel: null,
+            async ct =>
+            {
+                // 1) Mutate pre-tracked entity and call SaveChanges INSIDE the transaction
+                //    so EF Core AcceptAllChanges transitions it back to Unchanged with uncommitted values!
+                trackedCase.Title = "Uncommitted Title After SaveChanges";
+                trackedCase.Status = CaseStatus.InProgress;
+
+                // 2) Delete pre-tracked entity and call SaveChanges INSIDE the transaction
+                //    so EF Core AcceptAllChanges transitions it to Detached!
+                db.UserNotifications.Remove(trackedNotif);
+
+                // 3) Add a new entity (and link it via navigation) then SaveChanges INSIDE the transaction
+                //    so it also transitions from Added to Unchanged!
+                addedNote = new CaseNote
+                {
+                    Id = Guid.NewGuid(),
+                    CyberCaseId = seededCase.Id,
+                    Content = "Uncommitted Note After SaveChanges",
+                    OfficerId = ids.Officer1Id,
+                    OfficerEmail = ids.Officer1Email,
+                    CreatedAtUtc = DateTime.UtcNow
+                };
+                db.Set<CaseNote>().Add(addedNote);
+                trackedCase.InternalNotes.Add(addedNote);
+
+                await db.SaveChangesAsync(ct);
+
+                // Confirm EF Core actually transitioned all three before we roll back.
+                Assert.Equal(EntityState.Unchanged, db.Entry(trackedCase).State);
+                Assert.Equal(EntityState.Detached, db.Entry(trackedNotif).State);
+                Assert.Equal(EntityState.Unchanged, db.Entry(addedNote).State);
+
+                return TransactionOutcome<bool>.Rollback(false);
+            },
+            _ => Task.FromResult(new ExecutionResult<bool>(false, false)),
+            clearChangeTrackerBeforeAttempt: false);
+
+        Assert.False(result);
+
+        // Pre-tracked modified entity must have BOTH CLR value and OriginalValues restored to pre-tx state.
+        Assert.Equal(EntityState.Unchanged, db.Entry(trackedCase).State);
+        Assert.Equal(originalTitle, trackedCase.Title);
+        Assert.Equal(originalStatus, trackedCase.Status);
+        Assert.Equal(originalTitle, db.Entry(trackedCase).OriginalValues.GetValue<string>(nameof(CyberCase.Title)));
+        Assert.DoesNotContain(addedNote!, trackedCase.InternalNotes);
+
+        // Pre-tracked deleted entity (which became Detached after SaveChanges) must be restored cleanly.
+        Assert.Equal(EntityState.Unchanged, db.Entry(trackedNotif).State);
+        Assert.Equal(originalNotifMessage, trackedNotif.Message);
+
+        // Newly added entity must be Detached so it cannot leak later.
+        Assert.Equal(EntityState.Detached, db.Entry(addedNote!).State);
+
+        // A later SaveChanges outside the rolled-back transaction must NOT persist any rolled-back value!
+        var leakedWrites = await db.SaveChangesAsync();
+        Assert.Equal(0, leakedWrites);
+
+        // Even after mutating an unrelated property and saving, the rolled-back status/title must NOT leak.
+        trackedNotif.IsRead = true;
+        var validWrites = await db.SaveChangesAsync();
+        Assert.Equal(1, validWrites);
+
+        await using var verifyScope = env.Services.CreateAsyncScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+        var dbCase = await verifyDb.CyberCases.AsNoTracking().SingleAsync(c => c.Id == seededCase.Id);
+        Assert.Equal(originalTitle, dbCase.Title);
+        Assert.Equal(originalStatus, dbCase.Status);
+        Assert.Equal(0, await verifyDb.Set<CaseNote>().CountAsync());
+        var dbNotif = await verifyDb.UserNotifications.AsNoTracking().SingleAsync(n => n.Id == existingNotificationId);
+        Assert.True(dbNotif.IsRead);
+        Assert.Equal(originalNotifMessage, dbNotif.Message);
+    }
+
+    [Fact]
     public async Task OperationCorrelationKey_PreservesHttpTraceId_FitsAuditHashChainLimit_AndMatchesHasCommittedAudit()
     {
         var fault = new FaultInjectingTransactionInterceptor();
