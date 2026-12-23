@@ -464,6 +464,27 @@ public sealed class AuthorizedAuditService : IAuditService
                     ? targetReporterId.Value
                     : null;
 
+            (string? NormalizedEmail, string? FullName) scrubbedInfo = default;
+            var hasResolvedTargetUser =
+                scrubTargetUserId.HasValue &&
+                targetUserInfoById.TryGetValue(scrubTargetUserId.Value, out scrubbedInfo);
+
+            // Fail-closed for historical ReporterIdentityDisclosed records whose reporter identity
+            // cannot be resolved from CyberCaseId, EntityId, or another trusted reference:
+            // preserve independent staff actor fields while replacing Description/FailureReason with generic text.
+            if (log.Action == AuditAction.ReporterIdentityDisclosed && !hasResolvedTargetUser)
+            {
+                log.CyberCaseId = null;
+                log.EntityId = null;
+                log.Description = "تم إخفاء تفاصيل سجل الإفصاح التاريخي حمايةً لخصوصية المشتكي.";
+                if (!string.IsNullOrEmpty(log.FailureReason))
+                {
+                    log.FailureReason = "تم إخفاء تفاصيل سبب الفشل حمايةً لخصوصية المشتكي.";
+                }
+
+                continue;
+            }
+
             if (scrubTargetUserId.HasValue)
             {
                 log.Description = ScrubTargetIdentifier(log.Description, scrubTargetUserId.Value);
@@ -475,14 +496,8 @@ public sealed class AuthorizedAuditService : IAuditService
 
             if (entityTargetsReporterOrUserRole || isFullReporterRedaction || isDistinctStaffReporterDisclosure)
             {
-                string? knownTargetEmail = null;
-                string? knownTargetFullName = null;
-                if (scrubTargetUserId.HasValue &&
-                    targetUserInfoById.TryGetValue(scrubTargetUserId.Value, out var scrubbedInfo))
-                {
-                    knownTargetEmail = scrubbedInfo.NormalizedEmail;
-                    knownTargetFullName = scrubbedInfo.FullName;
-                }
+                string? knownTargetEmail = hasResolvedTargetUser ? scrubbedInfo.NormalizedEmail : null;
+                string? knownTargetFullName = hasResolvedTargetUser ? scrubbedInfo.FullName : null;
 
                 var preservedStaffEmail =
                     (isDistinctStaffManagingUserTarget || isDistinctStaffReporterDisclosure)
@@ -495,8 +510,7 @@ public sealed class AuthorizedAuditService : IAuditService
                     log.FailureReason = ScrubTargetEmails(log.FailureReason, knownTargetEmail, preservedStaffEmail);
                 }
 
-                if (log.Action == AuditAction.ReporterIdentityDisclosed &&
-                    !string.IsNullOrWhiteSpace(knownTargetFullName) &&
+                if (!string.IsNullOrWhiteSpace(knownTargetFullName) &&
                     knownTargetFullName.Trim().Length >= 2)
                 {
                     var cleanName = knownTargetFullName.Trim();
