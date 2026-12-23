@@ -11,7 +11,8 @@ public sealed class OllamaAssistantOptions
     public bool Enabled { get; set; }
     public string Endpoint { get; set; } = "http://127.0.0.1:11434";
     public string Model { get; set; } = "accp-jais:latest";
-    public int TimeoutSeconds { get; set; } = 120;
+    // The first request may load a multi-gigabyte local model into memory.
+    public int TimeoutSeconds { get; set; } = 240;
 
     public Uri GetValidatedEndpoint()
     {

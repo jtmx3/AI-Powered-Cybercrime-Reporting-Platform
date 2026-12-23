@@ -1400,7 +1400,7 @@
             }
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(45));
+            timeout.CancelAfter(TimeSpan.FromSeconds(210));
 
             await AssistantWorkflow.ReplyAsync(conversationId, operationId, timeout.Token).WaitAsync(timeout.Token);
             if (!IsCurrent(version)) return;
@@ -1409,6 +1409,15 @@
             await RestoreConversationAsync(conversationId, version, token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (IsCurrent(version))
+        {
+            Logger.LogWarning("Intake assistant turn exceeded its response timeout.");
+            assessment = null;
+            assessmentId = null;
+            error = pendingSaved
+                ? "استغرق رد المساعد وقتًا أطول من المهلة. رسالتك محفوظة؛ أعد المحاولة ولا ترسلها كرسالة جديدة."
+                : "استغرق رد المساعد وقتًا أطول من المهلة. حاول مرة أخرى.";
+        }
         catch (Exception exception) when (IsCurrent(version))
         {
             Logger.LogWarning("Intake turn unavailable. Failure category: {Category}", exception.GetType().Name);
