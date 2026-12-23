@@ -329,14 +329,6 @@ public sealed class AuthorizedAuditService : IAuditService
             .Distinct()
             .ToList();
 
-        var targetReporterNormalizedEmails = targetReporterIds.Count == 0
-            ? new Dictionary<Guid, string>()
-            : await db.Users
-                .AsNoTracking()
-                .Where(u => targetReporterIds.Contains(u.Id) && u.NormalizedEmail != null)
-                .Select(u => new { u.Id, Email = u.NormalizedEmail! })
-                .ToDictionaryAsync(u => u.Id, u => u.Email, cancellationToken);
-
         var targetUserEntityIds = logs
             .Where(l => string.Equals(l.EntityType, nameof(ApplicationUser), StringComparison.OrdinalIgnoreCase) &&
                         l.EntityId.HasValue && l.EntityId.Value != Guid.Empty)
@@ -344,13 +336,21 @@ public sealed class AuthorizedAuditService : IAuditService
             .Distinct()
             .ToList();
 
-        var targetUserNormalizedEmails = targetUserEntityIds.Count == 0
-            ? new Dictionary<Guid, string>()
+        var targetUserLookupIds = targetReporterIds
+            .Concat(targetUserEntityIds)
+            .Distinct()
+            .ToList();
+
+        var targetUserInfoById = targetUserLookupIds.Count == 0
+            ? new Dictionary<Guid, (string? NormalizedEmail, string? FullName)>()
             : await db.Users
                 .AsNoTracking()
-                .Where(u => targetUserEntityIds.Contains(u.Id) && u.NormalizedEmail != null)
-                .Select(u => new { u.Id, Email = u.NormalizedEmail! })
-                .ToDictionaryAsync(u => u.Id, u => u.Email, cancellationToken);
+                .Where(u => targetUserLookupIds.Contains(u.Id))
+                .Select(u => new { u.Id, u.NormalizedEmail, u.FullName })
+                .ToDictionaryAsync(
+                    u => u.Id,
+                    u => (u.NormalizedEmail, FullName: (string?)u.FullName),
+                    cancellationToken);
 
         foreach (var log in logs)
         {
@@ -358,6 +358,7 @@ public sealed class AuthorizedAuditService : IAuditService
             var isReporterRole = string.Equals(log.ActorRole, IdentityRoles.User, StringComparison.OrdinalIgnoreCase);
             var isUnknownRole = string.Equals(log.ActorRole, "UNKNOWN", StringComparison.OrdinalIgnoreCase);
             var actorIsStaffRole = IsStaffRole(log.ActorRole);
+            var hasActorIdentity = log.ActorUserId.HasValue || !string.IsNullOrWhiteSpace(log.ActorEmail);
             var actorIsReporter = log.ActorUserId.HasValue && reporterOnlyIds.Contains(log.ActorUserId.Value);
             var isUserEntity =
                 string.Equals(log.EntityType, nameof(ApplicationUser), StringComparison.OrdinalIgnoreCase) &&
@@ -384,8 +385,9 @@ public sealed class AuthorizedAuditService : IAuditService
                 isUserEntity &&
                 ((log.ActorUserId.HasValue && log.ActorUserId.Value == originalEntityId!.Value) ||
                  (!string.IsNullOrWhiteSpace(log.ActorEmail) &&
-                  targetUserNormalizedEmails.TryGetValue(originalEntityId!.Value, out var targetUserEmail) &&
-                  string.Equals(log.ActorEmail.Trim().ToUpperInvariant(), targetUserEmail, StringComparison.Ordinal)));
+                  targetUserInfoById.TryGetValue(originalEntityId!.Value, out var targetUserInfo) &&
+                  !string.IsNullOrWhiteSpace(targetUserInfo.NormalizedEmail) &&
+                  string.Equals(log.ActorEmail.Trim().ToUpperInvariant(), targetUserInfo.NormalizedEmail, StringComparison.Ordinal)));
 
             Guid? targetReporterId = ResolveTargetReporterId(
                 log,
@@ -399,20 +401,26 @@ public sealed class AuthorizedAuditService : IAuditService
                 targetReporterId.HasValue &&
                 ((log.ActorUserId.HasValue && log.ActorUserId.Value == targetReporterId.Value) ||
                  (!string.IsNullOrWhiteSpace(log.ActorEmail) &&
-                  targetReporterNormalizedEmails.TryGetValue(targetReporterId.Value, out var reporterEmail) &&
-                  string.Equals(log.ActorEmail.Trim().ToUpperInvariant(), reporterEmail, StringComparison.Ordinal)));
+                  targetUserInfoById.TryGetValue(targetReporterId.Value, out var targetReporterInfo) &&
+                  !string.IsNullOrWhiteSpace(targetReporterInfo.NormalizedEmail) &&
+                  string.Equals(log.ActorEmail.Trim().ToUpperInvariant(), targetReporterInfo.NormalizedEmail, StringComparison.Ordinal)));
 
-            var isDistinctStaffManagingUserTarget =
-                entityTargetsReporterOrUserRole &&
+            var isDistinctStaffActor =
                 actorIsStaffRole &&
+                hasActorIdentity &&
                 !isReporterRole &&
                 !isUnknownRole &&
                 !actorIsReporter &&
                 !emailBelongsToReporter &&
                 !isUserRoleAuthEvent &&
                 !actorIsTargetCaseReporter &&
-                !actorIsSameUserAsEntity &&
-                log.Action != AuditAction.ReporterIdentityDisclosed;
+                !actorIsSameUserAsEntity;
+
+            var isDistinctStaffManagingUserTarget =
+                entityTargetsReporterOrUserRole && isDistinctStaffActor;
+
+            var isDistinctStaffReporterDisclosure =
+                log.Action == AuditAction.ReporterIdentityDisclosed && isDistinctStaffActor;
 
             var isFullReporterRedaction = false;
             if (isDistinctStaffManagingUserTarget)
@@ -421,6 +429,11 @@ public sealed class AuthorizedAuditService : IAuditService
                 // that could correlate this account-management event with the target USER account.
                 log.EntityId = null;
                 log.CyberCaseId = null;
+            }
+            else if (isDistinctStaffReporterDisclosure)
+            {
+                // Preserve independent staff accountability on historical disclosure logs
+                // while scrubbing reporter PII from Description/FailureReason below.
             }
             else if (isReporterRole ||
                 actorIsReporter ||
@@ -445,29 +458,53 @@ public sealed class AuthorizedAuditService : IAuditService
                 log.ActorEmail = null;
             }
 
-            if (entityTargetsReporterOrUserRole && originalEntityId.HasValue)
+            Guid? scrubTargetUserId = entityTargetsReporterOrUserRole && originalEntityId.HasValue
+                ? originalEntityId.Value
+                : (isDistinctStaffReporterDisclosure || isFullReporterRedaction) && targetReporterId.HasValue
+                    ? targetReporterId.Value
+                    : null;
+
+            if (scrubTargetUserId.HasValue)
             {
-                log.Description = ScrubTargetIdentifier(log.Description, originalEntityId.Value);
+                log.Description = ScrubTargetIdentifier(log.Description, scrubTargetUserId.Value);
                 if (!string.IsNullOrEmpty(log.FailureReason))
                 {
-                    log.FailureReason = ScrubTargetIdentifier(log.FailureReason, originalEntityId.Value);
+                    log.FailureReason = ScrubTargetIdentifier(log.FailureReason, scrubTargetUserId.Value);
                 }
             }
 
-            if (entityTargetsReporterOrUserRole || isFullReporterRedaction)
+            if (entityTargetsReporterOrUserRole || isFullReporterRedaction || isDistinctStaffReporterDisclosure)
             {
-                var knownTargetEmail =
-                    entityTargetsReporterOrUserRole &&
-                    originalEntityId.HasValue &&
-                    targetUserNormalizedEmails.TryGetValue(originalEntityId.Value, out var resolvedTargetEmail)
-                        ? resolvedTargetEmail
+                string? knownTargetEmail = null;
+                string? knownTargetFullName = null;
+                if (scrubTargetUserId.HasValue &&
+                    targetUserInfoById.TryGetValue(scrubTargetUserId.Value, out var scrubbedInfo))
+                {
+                    knownTargetEmail = scrubbedInfo.NormalizedEmail;
+                    knownTargetFullName = scrubbedInfo.FullName;
+                }
+
+                var preservedStaffEmail =
+                    (isDistinctStaffManagingUserTarget || isDistinctStaffReporterDisclosure)
+                        ? log.ActorEmail
                         : null;
-                var preservedStaffEmail = isDistinctStaffManagingUserTarget ? log.ActorEmail : null;
 
                 log.Description = ScrubTargetEmails(log.Description, knownTargetEmail, preservedStaffEmail);
                 if (!string.IsNullOrEmpty(log.FailureReason))
                 {
                     log.FailureReason = ScrubTargetEmails(log.FailureReason, knownTargetEmail, preservedStaffEmail);
+                }
+
+                if (log.Action == AuditAction.ReporterIdentityDisclosed &&
+                    !string.IsNullOrWhiteSpace(knownTargetFullName) &&
+                    knownTargetFullName.Trim().Length >= 2)
+                {
+                    var cleanName = knownTargetFullName.Trim();
+                    log.Description = log.Description.Replace(cleanName, "[REDACTED_NAME]", StringComparison.OrdinalIgnoreCase);
+                    if (!string.IsNullOrEmpty(log.FailureReason))
+                    {
+                        log.FailureReason = log.FailureReason.Replace(cleanName, "[REDACTED_NAME]", StringComparison.OrdinalIgnoreCase);
+                    }
                 }
             }
 
@@ -482,8 +519,10 @@ public sealed class AuthorizedAuditService : IAuditService
         }
     }
 
+    // Use ASCII alphanumeric lookahead (?![A-Za-z0-9]) instead of Unicode \b so emails
+    // directly followed by Arabic letters (e.g. old.alias@victim-mail.testالمشتكي) or punctuation are scrubbed.
     private static readonly Regex EmailOrMaskedEmailRegex = new(
-        @"(?i)(?<![A-Za-z0-9._%+\-*])[A-Za-z0-9._%+\-*]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b",
+        @"(?i)(?<![A-Za-z0-9._%+\-*])[A-Za-z0-9._%+\-*]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}(?![A-Za-z0-9])",
         RegexOptions.Compiled,
         TimeSpan.FromMilliseconds(500));
 

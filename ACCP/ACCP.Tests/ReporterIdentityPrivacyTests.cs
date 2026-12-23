@@ -1198,6 +1198,311 @@ public sealed class ReporterIdentityPrivacyTests
         Assert.Equal(8, integrity.VerifiedSealedCount);
     }
 
+    [Fact]
+    public async Task HistoricalEmailFollowedDirectlyByArabicText_AndReporterIdentityDisclosed_StaffVsReporterActors_AreHandledCorrectly()
+    {
+        await using var env = await PrivacyTestEnvironment.CreateAsync();
+        var users = await env.SeedUsersAsync();
+        var reporterCase = await env.SeedHistoricallyDisclosedCaseAsync(users);
+
+        Guid dualUserId;
+        Guid dualOwnedCaseId;
+        const string dualCurrentEmail = "dual.current@example.test";
+        const string historicalAliasEmail = "old.alias@victim-mail.test";
+        const string emailJoinedWithArabic = "old.alias@victim-mail.testالمشتكي";
+
+        await using (var setupScope = env.Services.CreateAsyncScope())
+        {
+            var userManager = setupScope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            var db = setupScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+
+            var dualUser = new ApplicationUser
+            {
+                Id = Guid.NewGuid(),
+                FullName = "حساب مزدوج للاختبار",
+                UserName = dualCurrentEmail,
+                Email = dualCurrentEmail,
+                IsActive = true,
+                TwoFactorEnabled = true
+            };
+            Assert.True((await userManager.CreateAsync(dualUser, "DualHist!Pass#2026")).Succeeded);
+            Assert.True((await userManager.AddToRoleAsync(dualUser, IdentityRoles.User)).Succeeded);
+            Assert.True((await userManager.AddToRoleAsync(dualUser, IdentityRoles.Officer)).Succeeded);
+            dualUserId = dualUser.Id;
+
+            dualOwnedCaseId = Guid.NewGuid();
+            db.CyberCases.Add(new CyberCase
+            {
+                Id = dualOwnedCaseId,
+                CaseNumber = "ACCP-DUAL-DISC-901",
+                Title = "بلاغ خاص بحساب مزدوج",
+                Description = "تفاصيل",
+                IncidentType = "Fraud",
+                Path = CasePath.FormalReport,
+                Status = CaseStatus.InProgress,
+                ReporterId = dualUserId,
+                AssignedOfficerId = users.OfficerId,
+                AssignedOfficerEmail = users.OfficerEmail
+            });
+            await db.SaveChangesAsync();
+
+            var prevHash = AuditHashChain.GenesisHash;
+            var baseTime = AuditHashChain.NormalizeTimestampUtc(DateTime.UtcNow.AddMinutes(-10));
+            AuditLog Seal(AuditLog entry)
+            {
+                var sealHex = AuditHashChain.ComputeSealHex(entry, null, prevHash, env.KeyProvider);
+                entry.CorrelationId = AuditHashChain.FormatSealedCorrelationId(sealHex, null);
+                prevHash = sealHex;
+                return entry;
+            }
+
+            // 1) Staff account-management event targeting dual-role USER+OFFICER with an OLD alias email
+            //    directly followed by Arabic text (no space) in BOTH Description and FailureReason.
+            db.AuditLogs.Add(Seal(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                Action = AuditAction.AccountEmailChanged,
+                ActorUserId = users.AdminId,
+                ActorEmail = users.AdminEmail,
+                ActorRole = IdentityRoles.Admin,
+                EntityType = nameof(ApplicationUser),
+                EntityId = dualUserId,
+                Description = $"تحديث قديم: {emailJoinedWithArabic} تم الحفظ.",
+                IsSuccessful = false,
+                FailureReason = $"تعارض بريد سابق {emailJoinedWithArabic}.",
+                IpAddress = "198.51.100.59",
+                CreatedAtUtc = baseTime
+            }));
+
+            // 2) Historical ReporterIdentityDisclosed where an INDEPENDENT OFFICER acted on a reporter's case:
+            //    MUST preserve officer accountability while redacting reporter PII (name, GUID, current & Arabic-adjacent alias email).
+            db.AuditLogs.Add(Seal(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                Action = AuditAction.ReporterIdentityDisclosed,
+                ActorUserId = users.OfficerId,
+                ActorEmail = users.OfficerEmail,
+                ActorRole = IdentityRoles.Officer,
+                CyberCaseId = reporterCase.Id,
+                EntityType = nameof(CyberCase),
+                EntityId = reporterCase.Id,
+                Description = $"إفصاح إداري عن {users.ReporterName} ({users.ReporterId}) {emailJoinedWithArabic} و {users.ReporterEmail}.",
+                IsSuccessful = true,
+                IpAddress = "198.51.100.60",
+                UserAgent = "OfficerBrowser/1.0",
+                CreatedAtUtc = baseTime.AddSeconds(5)
+            }));
+
+            // 3) Historical ReporterIdentityDisclosed where an INDEPENDENT ADMIN targeted ApplicationUser = reporter:
+            //    MUST preserve admin accountability, nullify EntityId/CyberCaseId, and scrub reporter PII.
+            db.AuditLogs.Add(Seal(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                Action = AuditAction.ReporterIdentityDisclosed,
+                ActorUserId = users.AdminId,
+                ActorEmail = users.AdminEmail,
+                ActorRole = IdentityRoles.Admin,
+                EntityType = nameof(ApplicationUser),
+                EntityId = users.ReporterId,
+                Description = $"سجل إفصاح على حساب {users.ReporterName} {emailJoinedWithArabic}.",
+                IsSuccessful = true,
+                IpAddress = "198.51.100.61",
+                UserAgent = "AdminBrowser/1.0",
+                CreatedAtUtc = baseTime.AddSeconds(10)
+            }));
+
+            // 4) Historical ReporterIdentityDisclosed where the REPORTER themselves was the actor:
+            //    MUST fully redact actor identity, IP, UA, CyberCaseId, EntityId, and Description PII.
+            db.AuditLogs.Add(Seal(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                Action = AuditAction.ReporterIdentityDisclosed,
+                ActorUserId = users.ReporterId,
+                ActorEmail = users.ReporterEmail,
+                ActorRole = IdentityRoles.User,
+                CyberCaseId = reporterCase.Id,
+                EntityType = nameof(CyberCase),
+                EntityId = reporterCase.Id,
+                Description = $"إفصاح ذاتي من {users.ReporterName} {emailJoinedWithArabic}.",
+                IsSuccessful = true,
+                IpAddress = "203.0.113.62",
+                UserAgent = "ReporterBrowser/1.0",
+                CreatedAtUtc = baseTime.AddSeconds(15)
+            }));
+
+            // 5) Historical ReporterIdentityDisclosed where a DUAL-ROLE USER+OFFICER acted on their OWN case:
+            //    MUST fully redact actor identity, IP, UA, CyberCaseId, and EntityId!
+            db.AuditLogs.Add(Seal(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                Action = AuditAction.ReporterIdentityDisclosed,
+                ActorUserId = dualUserId,
+                ActorEmail = dualCurrentEmail,
+                ActorRole = IdentityRoles.Officer,
+                CyberCaseId = dualOwnedCaseId,
+                EntityType = nameof(CyberCase),
+                EntityId = dualOwnedCaseId,
+                Description = $"إفصاح ذاتي لحساب مزدوج {emailJoinedWithArabic}.",
+                IsSuccessful = true,
+                IpAddress = "203.0.113.63",
+                UserAgent = "DualSelfBrowser/1.0",
+                CreatedAtUtc = baseTime.AddSeconds(20)
+            }));
+
+            await db.SaveChangesAsync();
+        }
+
+        var adminAudit = env.CreateAuthorizedAuditService(users.AdminId, users.AdminStamp, [IdentityRoles.Admin]);
+        var latest = await adminAudit.GetLatestAsync(50);
+        Assert.Equal(5, latest.Count);
+
+        // Verify entry 1 (AccountEmailChanged with Arabic-adjacent old alias email):
+        var acctChangeLog = Assert.Single(latest, l => l.Action == AuditAction.AccountEmailChanged);
+        Assert.Equal(users.AdminId, acctChangeLog.ActorUserId);
+        Assert.Equal(users.AdminEmail, acctChangeLog.ActorEmail);
+        Assert.Equal(IdentityRoles.Admin, acctChangeLog.ActorRole);
+        Assert.Null(acctChangeLog.EntityId);
+        Assert.Contains("[REDACTED_EMAIL]المشتكي", acctChangeLog.Description, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED_EMAIL]المشتكي", acctChangeLog.FailureReason, StringComparison.Ordinal);
+
+        // Verify entry 2 (Independent OFFICER ReporterIdentityDisclosed on CyberCase):
+        var officerDisclosureLog = Assert.Single(
+            latest,
+            l => l.Action == AuditAction.ReporterIdentityDisclosed && l.ActorRole == IdentityRoles.Officer);
+        Assert.Equal(users.OfficerId, officerDisclosureLog.ActorUserId);
+        Assert.Equal(users.OfficerEmail, officerDisclosureLog.ActorEmail);
+        Assert.Equal("198.51.100.60", officerDisclosureLog.IpAddress);
+        Assert.Equal(reporterCase.Id, officerDisclosureLog.CyberCaseId);
+        Assert.Contains("[REDACTED_NAME]", officerDisclosureLog.Description, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED_EMAIL]المشتكي", officerDisclosureLog.Description, StringComparison.Ordinal);
+
+        // Verify entry 3 (Independent ADMIN ReporterIdentityDisclosed on ApplicationUser):
+        var adminDisclosureLog = Assert.Single(
+            latest,
+            l => l.Action == AuditAction.ReporterIdentityDisclosed && l.ActorRole == IdentityRoles.Admin);
+        Assert.Equal(users.AdminId, adminDisclosureLog.ActorUserId);
+        Assert.Equal(users.AdminEmail, adminDisclosureLog.ActorEmail);
+        Assert.Equal("198.51.100.61", adminDisclosureLog.IpAddress);
+        Assert.Null(adminDisclosureLog.EntityId);
+        Assert.Null(adminDisclosureLog.CyberCaseId);
+        Assert.Contains("[REDACTED_NAME]", adminDisclosureLog.Description, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED_EMAIL]المشتكي", adminDisclosureLog.Description, StringComparison.Ordinal);
+
+        // Verify entries 4 & 5 (Reporter self-disclosure AND Dual-role self-disclosure on own case):
+        var reporterSelfLogs = latest
+            .Where(l => l.Action == AuditAction.ReporterIdentityDisclosed && l.ActorRole == IdentityRoles.User)
+            .ToList();
+        Assert.Equal(2, reporterSelfLogs.Count);
+        Assert.All(reporterSelfLogs, entry =>
+        {
+            Assert.Null(entry.ActorUserId);
+            Assert.Null(entry.ActorEmail);
+            Assert.Null(entry.IpAddress);
+            Assert.Null(entry.UserAgent);
+            Assert.Null(entry.CyberCaseId);
+            Assert.Null(entry.EntityId);
+        });
+
+        // Assert ZERO forbidden reporter/alias tokens appear anywhere in ANY returned DTO.
+        var forbiddenTokens = new[]
+        {
+            historicalAliasEmail,
+            emailJoinedWithArabic,
+            "old.alias",
+            "ol***@victim-mail.test",
+            "ol***",
+            "victim-mail.test",
+            users.ReporterEmail,
+            "sa***@example.test",
+            users.ReporterName,
+            users.ReporterId.ToString(),
+            users.ReporterId.ToString("N")[..8],
+            dualCurrentEmail,
+            dualUserId.ToString(),
+            dualUserId.ToString("N")[..8],
+            dualOwnedCaseId.ToString(),
+            dualOwnedCaseId.ToString("N")[..8],
+            "203.0.113.62",
+            "203.0.113.63"
+        };
+
+        Assert.All(latest, entry =>
+        {
+            foreach (var field in new[] { entry.Description, entry.FailureReason ?? string.Empty, entry.ActorEmail ?? string.Empty, entry.IpAddress ?? string.Empty })
+            {
+                foreach (var forbidden in forbiddenTokens)
+                {
+                    Assert.DoesNotContain(forbidden, field, StringComparison.OrdinalIgnoreCase);
+                }
+            }
+        });
+
+        // Search by Arabic-adjacent email, bare alias email, partial alias, domain, reporter name/email/ID,
+        // or dual-role self identity must return ZERO rows!
+        foreach (var query in new[]
+        {
+            emailJoinedWithArabic,
+            historicalAliasEmail,
+            "old.alias",
+            "ol***@victim-mail.test",
+            "victim-mail.test",
+            users.ReporterEmail,
+            users.ReporterName,
+            users.ReporterId.ToString(),
+            dualCurrentEmail,
+            dualUserId.ToString(),
+            dualOwnedCaseId.ToString()
+        })
+        {
+            Assert.Empty(await adminAudit.SearchAsync(searchTerm: query));
+        }
+
+        // Staff accountability search still works for the independent Officer and Admin!
+        var byOfficer = await adminAudit.SearchAsync(searchTerm: users.OfficerEmail);
+        var officerMatch = Assert.Single(byOfficer);
+        Assert.Equal(AuditAction.ReporterIdentityDisclosed, officerMatch.Action);
+        Assert.Equal(users.OfficerId, officerMatch.ActorUserId);
+
+        var byAdmin = await adminAudit.SearchAsync(searchTerm: users.AdminEmail);
+        Assert.Equal(2, byAdmin.Count);
+        Assert.Contains(byAdmin, l => l.Action == AuditAction.AccountEmailChanged && l.EntityId is null);
+        Assert.Contains(byAdmin, l => l.Action == AuditAction.ReporterIdentityDisclosed && l.EntityId is null);
+
+        // Render the real AuditLogs.razor UI via HtmlRenderer and verify both preserved staff accountability
+        // and zero leaked alias/reporter PII in raw and decoded HTML!
+        var uiServices = new ServiceCollection();
+        uiServices.AddSingleton<IAuditService>(adminAudit);
+        uiServices.AddSingleton<IAuditIntegrityService>(new StubAuditIntegrityService());
+        await using var uiProvider = uiServices.BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(uiProvider, NullLoggerFactory.Instance);
+        var renderedHtml = await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var output = await renderer.RenderComponentAsync<AuditLogsStaticHost>();
+            return output.ToHtmlString();
+        });
+        var decodedHtml = System.Net.WebUtility.HtmlDecode(renderedHtml);
+
+        Assert.Contains(users.OfficerEmail, decodedHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(users.AdminEmail, decodedHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("198.51.100.60", decodedHtml, StringComparison.Ordinal);
+        Assert.Contains("198.51.100.61", decodedHtml, StringComparison.Ordinal);
+
+        foreach (var html in new[] { renderedHtml, decodedHtml })
+        {
+            foreach (var forbidden in forbiddenTokens)
+            {
+                Assert.DoesNotContain(forbidden, html, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        // Database rows remain untouched and HMAC chain remains 100% intact!
+        await using var verifyScope = env.Services.CreateAsyncScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+        var integrity = await new AuditIntegrityService(verifyDb, env.KeyProvider).VerifyChainAsync();
+        Assert.True(integrity.IsIntact);
+        Assert.Equal(5, integrity.VerifiedSealedCount);
+    }
+
     private sealed class AuditLogsAccessor : AuditLogs
     {
         public Task RunInitializedAsync() => OnInitializedAsync();
