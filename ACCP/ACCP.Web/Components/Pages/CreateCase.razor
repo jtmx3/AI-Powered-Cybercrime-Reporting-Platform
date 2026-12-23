@@ -1409,7 +1409,7 @@
             }
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(210));
+            timeout.CancelAfter(TimeSpan.FromSeconds(130));
 
             failureStage = "generate-assistant-reply";
             await AssistantWorkflow.ReplyAsync(conversationId, operationId, timeout.Token).WaitAsync(timeout.Token);

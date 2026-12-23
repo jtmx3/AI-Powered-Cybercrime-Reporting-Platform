@@ -11,8 +11,8 @@ public sealed class OllamaAssistantOptions
     public bool Enabled { get; set; }
     public string Endpoint { get; set; } = "http://127.0.0.1:11434";
     public string Model { get; set; } = "accp-jais:latest";
-    // The first request may load a multi-gigabyte local model into memory.
-    public int TimeoutSeconds { get; set; } = 240;
+    // Leave time for a cold local model load without allowing multi-minute hangs.
+    public int TimeoutSeconds { get; set; } = 120;
 
     public Uri GetValidatedEndpoint()
     {
@@ -57,6 +57,36 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
     {
         PropertyNameCaseInsensitive = true
     };
+    private static readonly JsonElement ResponseSchema = JsonDocument.Parse("""
+        {
+          "type": "object",
+          "properties": {
+            "message": { "type": "string", "maxLength": 500 },
+            "assessment": {
+              "anyOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "properties": {
+                    "title": { "type": "string", "maxLength": 200 },
+                    "summary": { "type": "string", "maxLength": 1200 },
+                    "incidentType": {
+                      "type": "string",
+                      "enum": ["Blackmail", "Fraud", "AccountHacking", "IdentityTheft", "Threat", "Other"]
+                    },
+                    "riskPercentage": { "type": "number", "minimum": 0, "maximum": 100 },
+                    "riskExplanation": { "type": "string", "maxLength": 500 }
+                  },
+                  "required": ["title", "summary", "incidentType", "riskPercentage", "riskExplanation"],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": ["message", "assessment"],
+          "additionalProperties": false
+        }
+        """).RootElement.Clone();
 
     private readonly HttpClient _httpClient;
     private readonly OllamaAssistantOptions _options;
@@ -99,9 +129,9 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
             _options.Model,
             messages,
             Stream: false,
-            Format: "json",
+            Format: ResponseSchema,
             Think: false,
-            Options: new OllamaGenerationOptions(Temperature: 0.2, NumPredict: 700));
+            Options: new OllamaGenerationOptions(Temperature: 0.2, NumPredict: 512));
 
         var result = await SendChatRequestAsync(endpoint, request, cancellationToken);
         if (string.IsNullOrWhiteSpace(result.Content) ||
@@ -121,7 +151,7 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
                 Think = false,
                 Options = new OllamaGenerationOptions(
                     Temperature: 0.2,
-                    NumPredict: 2048)
+                    NumPredict: 768)
             };
             result = await SendChatRequestAsync(
                 endpoint,
@@ -131,6 +161,11 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
 
         if (string.IsNullOrWhiteSpace(result.Content))
         {
+            _logger.LogWarning(
+                "Ollama returned no final content after the bounded retry. Model: {Model}. Thinking length: {ThinkingLength}. Done reason: {DoneReason}.",
+                _options.Model,
+                result.ThinkingLength,
+                result.DoneReason);
             LogInvalidResponse(
                 $"EmptyMessageContentAfterFallback_{result.DoneReason}");
             throw InvalidModelResponse();
@@ -381,7 +416,7 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
 
 
         4. أسلوب جمع المعلومات:
-           - تحدث بالعربية الواضحة القريبة من لهجة المستخدم، وكن هادئاً ومختصراً وغير حُكمي.
+           - تحدث بالعربية الواضحة القريبة من لهجة المستخدم، وكن هادئاً ومختصراً وغير حُكمي. اجعل الرسالة جملة أو جملتين قصيرتين (حد أقصى 500 حرف).
            - اسأل سؤالاً واحداً فقط في كل رد، ولا تكرر سؤالاً أجاب عنه المستخدم أو قال إنه لا يعرفه.
            - اختر أسئلة المتابعة وفق نوع الواقعة: الاحتيال المالي (طريقة التواصل والتحويل ووقوع الخسارة)، اختراق الحساب (الحساب المتأثر واستمرار الوصول غير المصرح)، انتحال الشخصية (الحساب أو الهوية المنتحلة والمنصة والاستخدام)، الابتزاز (وجود تهديد أو طلب مستمر)، التهديد (طبيعته واستمراره). إذا لم يتضح النوع، اسأل المستخدم سؤالاً قصيراً لتحديده.
            - لا تطلب كلمات مرور أو رموز تحقق أو بيانات دفع سرية، ولا تطلب وصفاً جنسياً تفصيلياً أو صوراً حميمية. إذا ذكر المستخدم احتمال أن شخصاً قاصراً متورط، لا تطلب منه إرسال أو إعادة نشر أي محتوى حميم.
@@ -393,7 +428,7 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
         5. تنسيق الإخراج الإلزامي:
            - أعد كائن JSON واحداً فقط، دون Markdown أو نص خارجه، بهذه البنية:
              {"message":"نص الرد للمستخدم","assessment":null}
-           - عند اكتمال المعلومات، يمكن أن يكون assessment كائناً بهذه الحقول فقط:
+           - عند اكتمال المعلومات، يمكن أن يكون assessment كائناً بهذه الحقول فقط. اجعل الملخص موجزاً (1200 حرف كحد أقصى) والتفسير موجزاً (500 حرف كحد أقصى):
              {"message":"رسالة قصيرة","assessment":{"title":"عنوان موجز","summary":"ملخص الوقائع المذكورة فقط","incidentType":"Fraud","riskPercentage":50,"riskExplanation":"سبب تقدير الفرز"}}
            - incidentType يجب أن تكون واحدة فقط من: Blackmail أو Fraud أو AccountHacking أو IdentityTheft أو Threat أو Other.
            - riskPercentage رقم بين 0 و100، ولا تذكر النسبة على أنها احتمال إدانة أو وقوع جريمة.
@@ -418,7 +453,7 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
         string Model,
         IReadOnlyList<OllamaMessage> Messages,
         bool Stream,
-        string Format,
+        JsonElement Format,
         [property: JsonPropertyName("think")]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         bool? Think,

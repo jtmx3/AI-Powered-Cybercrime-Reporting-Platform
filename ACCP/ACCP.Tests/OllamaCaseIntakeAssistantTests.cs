@@ -33,10 +33,13 @@ public sealed class OllamaCaseIntakeAssistantTests
         using var sent = JsonDocument.Parse(requestJson!);
         Assert.Equal("accp-jais:latest", sent.RootElement.GetProperty("model").GetString());
         Assert.False(sent.RootElement.GetProperty("stream").GetBoolean());
-        Assert.Equal("json", sent.RootElement.GetProperty("format").GetString());
+        var schema = sent.RootElement.GetProperty("format");
+        Assert.Equal("object", schema.GetProperty("type").GetString());
+        Assert.Equal("string", schema.GetProperty("properties").GetProperty("message").GetProperty("type").GetString());
+        Assert.Equal("null", schema.GetProperty("properties").GetProperty("assessment").GetProperty("anyOf")[0].GetProperty("type").GetString());
         Assert.False(sent.RootElement.GetProperty("think").GetBoolean());
         Assert.Equal("system", sent.RootElement.GetProperty("messages")[0].GetProperty("role").GetString());
-        Assert.Equal(700, sent.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32());
+        Assert.Equal(512, sent.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32());
     }
 
     [Fact]
@@ -82,7 +85,7 @@ public sealed class OllamaCaseIntakeAssistantTests
         Assert.NotNull(fallbackRequestJson);
         using var fallback = JsonDocument.Parse(fallbackRequestJson!);
         Assert.False(fallback.RootElement.GetProperty("think").GetBoolean());
-        Assert.Equal(2048, fallback.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32());
+        Assert.Equal(768, fallback.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32());
     }
 
     [Fact]
@@ -110,7 +113,7 @@ public sealed class OllamaCaseIntakeAssistantTests
         Assert.NotNull(fallbackRequestJson);
         using var fallback = JsonDocument.Parse(fallbackRequestJson!);
         Assert.False(fallback.RootElement.GetProperty("think").GetBoolean());
-        Assert.Equal(2048, fallback.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32());
+        Assert.Equal(768, fallback.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32());
     }
 
     [Fact]
