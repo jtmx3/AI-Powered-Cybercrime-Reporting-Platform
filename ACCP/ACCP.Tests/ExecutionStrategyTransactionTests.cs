@@ -1237,6 +1237,122 @@ public sealed class ExecutionStrategyTransactionTests
     }
 
     [Fact]
+    public async Task Rollback_OrderedListNavigation_RestoresExactOriginalSequenceAfterRollbackDetectChangesAndSaveChanges()
+    {
+        var fault = new FaultInjectingTransactionInterceptor();
+        await using var env = await TestEnvironment.CreateAsync(fault);
+        var ids = await env.SeedUsersAsync();
+        var caseA = await env.SeedAssignedCaseAsync(ids.ReporterId, ids.Officer1Id, ids.Officer1Email);
+        var caseB = await env.SeedAssignedCaseAsync(ids.ReporterId, ids.Officer1Id, ids.Officer1Email);
+
+        Guid note1Id;
+        Guid note2Id;
+        Guid note3Id;
+        await using (var seedScope = env.Services.CreateAsyncScope())
+        {
+            var seedDb = seedScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+            var t0 = DateTime.UtcNow.AddMinutes(-3);
+            var n1 = new CaseNote
+            {
+                Id = Guid.NewGuid(),
+                CyberCaseId = caseA.Id,
+                Content = "Ordered note 1 (first)",
+                OfficerId = ids.Officer1Id,
+                OfficerEmail = ids.Officer1Email,
+                CreatedAtUtc = t0
+            };
+            var n2 = new CaseNote
+            {
+                Id = Guid.NewGuid(),
+                CyberCaseId = caseA.Id,
+                Content = "Ordered note 2 (kept middle)",
+                OfficerId = ids.Officer1Id,
+                OfficerEmail = ids.Officer1Email,
+                CreatedAtUtc = t0.AddMinutes(1)
+            };
+            var n3 = new CaseNote
+            {
+                Id = Guid.NewGuid(),
+                CyberCaseId = caseA.Id,
+                Content = "Ordered note 3 (last)",
+                OfficerId = ids.Officer1Id,
+                OfficerEmail = ids.Officer1Email,
+                CreatedAtUtc = t0.AddMinutes(2)
+            };
+            seedDb.Set<CaseNote>().AddRange(n1, n2, n3);
+            await seedDb.SaveChangesAsync();
+            note1Id = n1.Id;
+            note2Id = n2.Id;
+            note3Id = n3.Id;
+        }
+
+        await using var scope = env.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
+
+        // Load tracked cases and 3 notes in an explicit ordered sequence [note1, note2, note3]
+        // (InternalNotes is a List<CaseNote>, an ordered IList collection).
+        var trackedCaseA = await db.CyberCases.SingleAsync(c => c.Id == caseA.Id);
+        var trackedCaseB = await db.CyberCases.SingleAsync(c => c.Id == caseB.Id);
+        var note1 = await db.Set<CaseNote>().SingleAsync(n => n.Id == note1Id);
+        var note2 = await db.Set<CaseNote>().SingleAsync(n => n.Id == note2Id);
+        var note3 = await db.Set<CaseNote>().SingleAsync(n => n.Id == note3Id);
+
+        Assert.IsAssignableFrom<IList<CaseNote>>(trackedCaseA.InternalNotes);
+        var originalOrder = trackedCaseA.InternalNotes.ToList();
+        Assert.Equal([note1, note2, note3], originalOrder);
+
+        var result = await db.ExecuteInRetryableTransactionAsync<bool>(
+            isolationLevel: null,
+            async ct =>
+            {
+                // Move index 0 (note1) to caseB, keep index 1 (note2) in place, and delete index 2 (note3).
+                trackedCaseA.InternalNotes.Remove(note1);
+                note1.CyberCaseId = trackedCaseB.Id;
+                note1.CyberCase = trackedCaseB;
+                trackedCaseB.InternalNotes.Add(note1);
+
+                trackedCaseA.InternalNotes.Remove(note3);
+                db.Set<CaseNote>().Remove(note3);
+
+                await db.SaveChangesAsync(ct);
+
+                Assert.Equal([note2], trackedCaseA.InternalNotes.ToList());
+                Assert.Equal([note1], trackedCaseB.InternalNotes.ToList());
+                Assert.Equal(EntityState.Detached, db.Entry(note3).State);
+
+                return TransactionOutcome<bool>.Rollback(false);
+            },
+            _ => Task.FromResult(new ExecutionResult<bool>(false, false)),
+            clearChangeTrackerBeforeAttempt: false);
+
+        Assert.False(result);
+
+        // 1) Immediately after rollback: exact original List sequence [note1, note2, note3] is restored!
+        Assert.True(originalOrder.SequenceEqual(trackedCaseA.InternalNotes));
+        Assert.Empty(trackedCaseB.InternalNotes);
+        Assert.Equal(caseA.Id, note1.CyberCaseId);
+        Assert.Same(trackedCaseA, note1.CyberCase);
+        Assert.Equal(caseA.Id, note3.CyberCaseId);
+        Assert.Same(trackedCaseA, note3.CyberCase);
+
+        // 2) After DetectChanges(): order and Unchanged state remain exact!
+        db.ChangeTracker.DetectChanges();
+        Assert.True(originalOrder.SequenceEqual(trackedCaseA.InternalNotes));
+        Assert.Empty(trackedCaseB.InternalNotes);
+        Assert.All(db.ChangeTracker.Entries(), e => Assert.Equal(EntityState.Unchanged, e.State));
+
+        // 3) After SaveChanges(): zero leaked writes and exact sequence preserved!
+        Assert.Equal(0, await db.SaveChangesAsync());
+        Assert.True(originalOrder.SequenceEqual(trackedCaseA.InternalNotes));
+
+        await using var verifyScope = env.Services.CreateAsyncScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+        var dbNotes = await verifyDb.Set<CaseNote>().AsNoTracking().ToListAsync();
+        Assert.Equal(3, dbNotes.Count);
+        Assert.All(dbNotes, n => Assert.Equal(caseA.Id, n.CyberCaseId));
+    }
+
+    [Fact]
     public async Task ExceptionAfterSaveChangesInsideCallback_RetriesCleanlyOnTransientFault_AndClearsTrackerOnNonRetryableFault()
     {
         var fault = new FaultInjectingTransactionInterceptor();

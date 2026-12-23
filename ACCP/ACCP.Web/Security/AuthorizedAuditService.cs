@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using ACCP.Application.Auditing;
 using ACCP.Application.Security;
 using ACCP.Domain.Entities;
@@ -413,6 +414,7 @@ public sealed class AuthorizedAuditService : IAuditService
                 !actorIsSameUserAsEntity &&
                 log.Action != AuditAction.ReporterIdentityDisclosed;
 
+            var isFullReporterRedaction = false;
             if (isDistinctStaffManagingUserTarget)
             {
                 // Preserve the acting staff/admin accountability record while removing every identifier
@@ -428,6 +430,7 @@ public sealed class AuthorizedAuditService : IAuditService
                 actorIsTargetCaseReporter ||
                 log.Action == AuditAction.ReporterIdentityDisclosed)
             {
+                isFullReporterRedaction = true;
                 log.ActorEmail = null;
                 log.ActorUserId = null;
                 log.IpAddress = null;
@@ -451,6 +454,23 @@ public sealed class AuthorizedAuditService : IAuditService
                 }
             }
 
+            if (entityTargetsReporterOrUserRole || isFullReporterRedaction)
+            {
+                var knownTargetEmail =
+                    entityTargetsReporterOrUserRole &&
+                    originalEntityId.HasValue &&
+                    targetUserNormalizedEmails.TryGetValue(originalEntityId.Value, out var resolvedTargetEmail)
+                        ? resolvedTargetEmail
+                        : null;
+                var preservedStaffEmail = isDistinctStaffManagingUserTarget ? log.ActorEmail : null;
+
+                log.Description = ScrubTargetEmails(log.Description, knownTargetEmail, preservedStaffEmail);
+                if (!string.IsNullOrEmpty(log.FailureReason))
+                {
+                    log.FailureReason = ScrubTargetEmails(log.FailureReason, knownTargetEmail, preservedStaffEmail);
+                }
+            }
+
             if (!string.IsNullOrEmpty(log.Description))
             {
                 log.Description = _piiMasking.MaskSensitiveText(log.Description);
@@ -460,6 +480,36 @@ public sealed class AuthorizedAuditService : IAuditService
                 log.FailureReason = _piiMasking.MaskSensitiveText(log.FailureReason);
             }
         }
+    }
+
+    private static readonly Regex EmailOrMaskedEmailRegex = new(
+        @"(?i)(?<![A-Za-z0-9._%+\-*])[A-Za-z0-9._%+\-*]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b",
+        RegexOptions.Compiled,
+        TimeSpan.FromMilliseconds(500));
+
+    private string ScrubTargetEmails(string text, string? knownTargetEmail, string? preservedStaffEmail)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return text;
+        }
+
+        var result = text;
+        if (!string.IsNullOrWhiteSpace(knownTargetEmail))
+        {
+            result = result.Replace(knownTargetEmail, "[REDACTED_EMAIL]", StringComparison.OrdinalIgnoreCase);
+            var maskedKnown = _piiMasking.MaskEmail(knownTargetEmail);
+            if (!string.IsNullOrWhiteSpace(maskedKnown))
+            {
+                result = result.Replace(maskedKnown, "[REDACTED_EMAIL]", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        return EmailOrMaskedEmailRegex.Replace(result, match =>
+            !string.IsNullOrWhiteSpace(preservedStaffEmail) &&
+            string.Equals(match.Value, preservedStaffEmail.Trim(), StringComparison.OrdinalIgnoreCase)
+                ? match.Value
+                : "[REDACTED_EMAIL]");
     }
 
     private static bool IsStaffRole(string? role) =>

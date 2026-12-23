@@ -1005,8 +1005,10 @@ public sealed class ReporterIdentityPrivacyTests
             users.OfficerId, "officer.renamed@example.test", pureOfficerToken);
         Assert.True(pureOfficerEmailChange.Succeeded);
 
-        // Also write a staff management audit log targeting pure USER (users.ReporterId)
-        // and one containing the target dualOfficerId directly in historical Description text.
+        // Also write:
+        // - write-time-masked audit logs (AuditService.WriteAsync stores du***@example.test / sa***@example.test in DB)
+        // - a raw historical sealed audit log containing unmasked target emails in both Description and FailureReason
+        const string dualDistinctDomainEmail = "dual.legacy@victim-mail.test";
         await using (var auditScope = env.Services.CreateAsyncScope())
         {
             var auditWriter = auditScope.ServiceProvider.GetRequiredService<IAuditService>();
@@ -1019,7 +1021,8 @@ public sealed class ReporterIdentityPrivacyTests
                 EntityType = nameof(ApplicationUser),
                 EntityId = users.ReporterId,
                 Description = $"تعطيل إداري لحساب {users.ReporterId} ({users.ReporterEmail}).",
-                IsSuccessful = true,
+                IsSuccessful = false,
+                FailureReason = $"فشل تحديث الحساب المرتبط بالبريد {users.ReporterEmail}.",
                 IpAddress = "198.51.100.77"
             });
 
@@ -1032,14 +1035,43 @@ public sealed class ReporterIdentityPrivacyTests
                 EntityType = nameof(ApplicationUser),
                 EntityId = dualOfficerId,
                 Description = $"تحديث تاريخي للحساب {dualOfficerId} ({dualChangedEmail}).",
-                IsSuccessful = true,
+                IsSuccessful = false,
+                FailureReason = $"تعارض بريد مع {dualChangedEmail}.",
                 IpAddress = "198.51.100.78"
             });
+
+            // Raw historical row bypassing write-time masking (both full target email and distinct-domain old email).
+            var db = auditScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+            var latestSealed = await db.AuditLogs
+                .AsNoTracking()
+                .OrderByDescending(x => x.CreatedAtUtc)
+                .FirstAsync();
+            Assert.True(AuditHashChain.TryParseSeal(latestSealed.CorrelationId, out var prevHash, out _));
+
+            var rawHistorical = new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                Action = AuditAction.AccountPasswordReset,
+                ActorUserId = users.AdminId,
+                ActorEmail = users.AdminEmail,
+                ActorRole = IdentityRoles.Admin,
+                EntityType = nameof(ApplicationUser),
+                EntityId = dualOfficerId,
+                Description = $"إعادة تعيين تاريخية للبريد {dualDistinctDomainEmail} إلى {dualChangedEmail}.",
+                IsSuccessful = false,
+                FailureReason = $"رفض مؤقت لحساب {dualDistinctDomainEmail}.",
+                IpAddress = "198.51.100.79",
+                CreatedAtUtc = AuditHashChain.NormalizeTimestampUtc(latestSealed.CreatedAtUtc.AddSeconds(1))
+            };
+            var sealHex = AuditHashChain.ComputeSealHex(rawHistorical, null, prevHash, env.KeyProvider);
+            rawHistorical.CorrelationId = AuditHashChain.FormatSealedCorrelationId(sealHex, null);
+            db.AuditLogs.Add(rawHistorical);
+            await db.SaveChangesAsync();
         }
 
         var adminAudit = env.CreateAuthorizedAuditService(users.AdminId, users.AdminStamp, [IdentityRoles.Admin]);
         var latest = await adminAudit.GetLatestAsync(50);
-        Assert.Equal(7, latest.Count);
+        Assert.Equal(8, latest.Count);
 
         // Pure OFFICER event retains BOTH acting Admin accountability AND target EntityId.
         var pureOfficerLog = Assert.Single(latest, l => l.EntityId == users.OfficerId);
@@ -1048,12 +1080,13 @@ public sealed class ReporterIdentityPrivacyTests
         Assert.Equal(users.AdminEmail, pureOfficerLog.ActorEmail);
         Assert.Equal(IdentityRoles.Admin, pureOfficerLog.ActorRole);
 
-        // All 6 management events targeting USER or USER+OFFICER:
+        // All 7 management events targeting USER or USER+OFFICER:
         // - MUST scrub EntityId and CyberCaseId to null
-        // - MUST scrub any embedded target GUID / email from Description
+        // - MUST completely remove target GUIDs AND target emails (no partial du***@example.test / sa***@example.test)
+        //   from BOTH Description and FailureReason
         // - MUST preserve the acting ADMIN accountability record (ActorUserId, ActorEmail, ActorRole = ADMIN)
         var userTargetLogs = latest.Where(l => l.Id != pureOfficerLog.Id).ToList();
-        Assert.Equal(6, userTargetLogs.Count);
+        Assert.Equal(7, userTargetLogs.Count);
         Assert.Contains(userTargetLogs, l => l.Action == AuditAction.AccountEmailChanged);
         Assert.Contains(userTargetLogs, l => l.Action == AuditAction.AccountPasswordReset);
         Assert.Contains(userTargetLogs, l => l.Action == AuditAction.AccountDeactivated);
@@ -1061,6 +1094,22 @@ public sealed class ReporterIdentityPrivacyTests
 
         var dualShortId = dualOfficerId.ToString("N")[..8];
         var reporterShortId = users.ReporterId.ToString("N")[..8];
+        var forbiddenEmailTokens = new[]
+        {
+            dualInitialEmail,
+            dualChangedEmail,
+            dualDistinctDomainEmail,
+            users.ReporterEmail,
+            "du***@example.test",
+            "du***@victim-mail.test",
+            "sa***@example.test",
+            "du***",
+            "sa***",
+            "victim-mail.test",
+            "dual.staff",
+            "dual.legacy"
+        };
+
         Assert.All(userTargetLogs, log =>
         {
             Assert.Null(log.EntityId);
@@ -1068,38 +1117,51 @@ public sealed class ReporterIdentityPrivacyTests
             Assert.Equal(users.AdminId, log.ActorUserId);
             Assert.Equal(users.AdminEmail, log.ActorEmail);
             Assert.Equal(IdentityRoles.Admin, log.ActorRole);
-            Assert.DoesNotContain(dualOfficerId.ToString(), log.Description, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain(dualShortId, log.Description, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain(users.ReporterId.ToString(), log.Description, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain(reporterShortId, log.Description, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain(dualChangedEmail, log.Description, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain(users.ReporterEmail, log.Description, StringComparison.OrdinalIgnoreCase);
+
+            foreach (var text in new[] { log.Description, log.FailureReason ?? string.Empty })
+            {
+                Assert.DoesNotContain(dualOfficerId.ToString(), text, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain(dualShortId, text, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain(users.ReporterId.ToString(), text, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain(reporterShortId, text, StringComparison.OrdinalIgnoreCase);
+                foreach (var forbidden in forbiddenEmailTokens)
+                {
+                    Assert.DoesNotContain(forbidden, text, StringComparison.OrdinalIgnoreCase);
+                }
+            }
         });
 
-        // Search by target dual-role USER+OFFICER ID (full or 8-char short) or pure USER ID must return ZERO rows!
+        Assert.Contains(userTargetLogs, l => l.Description.Contains("[REDACTED_EMAIL]", StringComparison.Ordinal));
+        Assert.Contains(userTargetLogs, l => (l.FailureReason ?? string.Empty).Contains("[REDACTED_EMAIL]", StringComparison.Ordinal));
+
+        // Search by target IDs, full emails, partially masked emails (du***@example.test / du***),
+        // local-part prefixes, or distinct target domain must return ZERO rows!
         Assert.Empty(await adminAudit.SearchAsync(searchTerm: dualOfficerId.ToString()));
         Assert.Empty(await adminAudit.SearchAsync(searchTerm: dualShortId));
-        Assert.Empty(await adminAudit.SearchAsync(searchTerm: dualInitialEmail));
-        Assert.Empty(await adminAudit.SearchAsync(searchTerm: dualChangedEmail));
         Assert.Empty(await adminAudit.SearchAsync(searchTerm: users.ReporterId.ToString()));
         Assert.Empty(await adminAudit.SearchAsync(searchTerm: reporterShortId));
+        foreach (var forbidden in forbiddenEmailTokens)
+        {
+            Assert.Empty(await adminAudit.SearchAsync(searchTerm: forbidden));
+        }
 
         // Search by pure OFFICER ID still returns the pure officer management log.
         var byPureOfficerId = await adminAudit.SearchAsync(searchTerm: users.OfficerId.ToString());
         Assert.Equal(users.OfficerId, Assert.Single(byPureOfficerId).EntityId);
 
-        // Search by acting ADMIN email and ID returns all 7 admin events, with EntityId == null on all 6 USER-targeted rows.
+        // Search by acting ADMIN email and ID returns all 8 admin events, with EntityId == null on all 7 USER-targeted rows.
         var byAdminEmail = await adminAudit.SearchAsync(searchTerm: users.AdminEmail);
-        Assert.Equal(7, byAdminEmail.Count);
-        Assert.Equal(6, byAdminEmail.Count(l => l.EntityId is null));
+        Assert.Equal(8, byAdminEmail.Count);
+        Assert.Equal(7, byAdminEmail.Count(l => l.EntityId is null));
 
         var byAdminId = await adminAudit.SearchAsync(searchTerm: users.AdminId.ToString());
-        Assert.Equal(7, byAdminId.Count);
-        Assert.Equal(6, byAdminId.Count(l => l.EntityId is null));
+        Assert.Equal(8, byAdminId.Count);
+        Assert.Equal(7, byAdminId.Count(l => l.EntityId is null));
 
         // Render the real AuditLogs.razor UI via HtmlRenderer and assert:
         // - Acting ADMIN email and pure-officer short ID appear
-        // - Target USER+OFFICER and pure-USER identifiers/emails NEVER appear in raw or decoded HTML!
+        // - Target USER+OFFICER and pure-USER identifiers, full emails, and partially masked emails
+        //   (e.g. du***@example.test / sa***@example.test) NEVER appear in raw or decoded HTML!
         var uiServices = new ServiceCollection();
         uiServices.AddSingleton<IAuditService>(adminAudit);
         uiServices.AddSingleton<IAuditIntegrityService>(new StubAuditIntegrityService());
@@ -1120,11 +1182,12 @@ public sealed class ReporterIdentityPrivacyTests
         {
             Assert.DoesNotContain(dualOfficerId.ToString(), html, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain(dualShortId, html, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain(dualInitialEmail, html, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain(dualChangedEmail, html, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain(users.ReporterId.ToString(), html, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain(reporterShortId, html, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain(users.ReporterEmail, html, StringComparison.OrdinalIgnoreCase);
+            foreach (var forbidden in forbiddenEmailTokens)
+            {
+                Assert.DoesNotContain(forbidden, html, StringComparison.OrdinalIgnoreCase);
+            }
         }
 
         // Underlying database rows are untouched and HMAC hash chain remains intact!
@@ -1132,7 +1195,7 @@ public sealed class ReporterIdentityPrivacyTests
         var verifyDb = verifyScope.ServiceProvider.GetRequiredService<AccpDbContext>();
         var integrity = await new AuditIntegrityService(verifyDb, env.KeyProvider).VerifyChainAsync();
         Assert.True(integrity.IsIntact);
-        Assert.Equal(7, integrity.VerifiedSealedCount);
+        Assert.Equal(8, integrity.VerifiedSealedCount);
     }
 
     private sealed class AuditLogsAccessor : AuditLogs

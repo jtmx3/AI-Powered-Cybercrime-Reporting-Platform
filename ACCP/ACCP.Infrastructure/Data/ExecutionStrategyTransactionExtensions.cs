@@ -208,10 +208,12 @@ public static class ExecutionStrategyTransactionExtensions
             var collections = new Dictionary<string, CollectionSnapshot>(StringComparer.Ordinal);
             foreach (var collection in entry.Collections)
             {
-                HashSet<object>? items = null;
+                List<object>? items = null;
+                var isOrdered = false;
                 if (collection.CurrentValue is not null)
                 {
-                    items = new HashSet<object>(ReferenceEqualityComparer.Instance);
+                    isOrdered = IsOrderedCollection(collection.CurrentValue);
+                    items = [];
                     foreach (var item in collection.CurrentValue)
                     {
                         if (item is not null)
@@ -223,6 +225,7 @@ public static class ExecutionStrategyTransactionExtensions
 
                 collections[collection.Metadata.Name] = new CollectionSnapshot(
                     items,
+                    isOrdered,
                     collection.IsLoaded);
             }
 
@@ -316,7 +319,8 @@ public static class ExecutionStrategyTransactionExtensions
             }
 
             // 4) While detached, restore exact CLR scalar properties, references, and collections
-            //    (including navigations populated via relationship fixup with IsLoaded == false).
+            //    (including navigations populated via relationship fixup with IsLoaded == false,
+            //    and exact element order for ordered collections like List<T>).
             foreach (var (entity, prior) in preAttemptSnapshot)
             {
                 var entry = context.Entry(entity);
@@ -365,36 +369,13 @@ public static class ExecutionStrategyTransactionExtensions
                         currentCollection = accessor.GetOrCreate(entity, forMaterialization: false) as System.Collections.IEnumerable;
                     }
 
-                    var currentItems = new HashSet<object>(ReferenceEqualityComparer.Instance);
-                    var extras = new List<object>();
-                    if (currentCollection is not null)
+                    if (priorCol.IsOrdered)
                     {
-                        foreach (var item in currentCollection)
-                        {
-                            if (item is null)
-                            {
-                                continue;
-                            }
-
-                            currentItems.Add(item);
-                            if (!priorCol.Items.Contains(item))
-                            {
-                                extras.Add(item);
-                            }
-                        }
+                        RestoreOrderedCollection(entity, currentCollection, priorCol.Items, accessor);
                     }
-
-                    foreach (var extra in extras)
+                    else
                     {
-                        accessor.Remove(entity, extra);
-                    }
-
-                    foreach (var missing in priorCol.Items)
-                    {
-                        if (!currentItems.Contains(missing))
-                        {
-                            accessor.Add(entity, missing, forMaterialization: false);
-                        }
+                        RestoreUnorderedCollection(entity, currentCollection, priorCol.Items, accessor);
                     }
                 }
             }
@@ -470,6 +451,112 @@ public static class ExecutionStrategyTransactionExtensions
         }
     }
 
+    private static bool IsOrderedCollection(object collection) =>
+        collection is System.Collections.IList ||
+        collection.GetType().GetInterfaces().Any(i =>
+            i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IList<>));
+
+    private static void RestoreOrderedCollection(
+        object entity,
+        System.Collections.IEnumerable? currentCollection,
+        List<object> priorOrder,
+        Microsoft.EntityFrameworkCore.Metadata.IClrCollectionAccessor accessor)
+    {
+        if (currentCollection is null)
+        {
+            return;
+        }
+
+        var currentList = new List<object>();
+        foreach (var item in currentCollection)
+        {
+            if (item is not null)
+            {
+                currentList.Add(item);
+            }
+        }
+
+        var matchesOrder = currentList.Count == priorOrder.Count;
+        if (matchesOrder)
+        {
+            for (var i = 0; i < currentList.Count; i++)
+            {
+                if (!ReferenceEquals(currentList[i], priorOrder[i]))
+                {
+                    matchesOrder = false;
+                    break;
+                }
+            }
+        }
+
+        if (matchesOrder)
+        {
+            return;
+        }
+
+        if (currentCollection is System.Collections.IList nonGenericList && !nonGenericList.IsFixedSize)
+        {
+            nonGenericList.Clear();
+            foreach (var item in priorOrder)
+            {
+                nonGenericList.Add(item);
+            }
+
+            return;
+        }
+
+        foreach (var existing in currentList)
+        {
+            accessor.Remove(entity, existing);
+        }
+
+        foreach (var item in priorOrder)
+        {
+            accessor.Add(entity, item, forMaterialization: false);
+        }
+    }
+
+    private static void RestoreUnorderedCollection(
+        object entity,
+        System.Collections.IEnumerable? currentCollection,
+        List<object> priorItems,
+        Microsoft.EntityFrameworkCore.Metadata.IClrCollectionAccessor accessor)
+    {
+        var priorSet = new HashSet<object>(priorItems, ReferenceEqualityComparer.Instance);
+        var currentItems = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        var extras = new List<object>();
+
+        if (currentCollection is not null)
+        {
+            foreach (var item in currentCollection)
+            {
+                if (item is null)
+                {
+                    continue;
+                }
+
+                currentItems.Add(item);
+                if (!priorSet.Contains(item))
+                {
+                    extras.Add(item);
+                }
+            }
+        }
+
+        foreach (var extra in extras)
+        {
+            accessor.Remove(entity, extra);
+        }
+
+        foreach (var missing in priorSet)
+        {
+            if (!currentItems.Contains(missing))
+            {
+                accessor.Add(entity, missing, forMaterialization: false);
+            }
+        }
+    }
+
     private static void SetClrMember(
         Microsoft.EntityFrameworkCore.Metadata.IReadOnlyPropertyBase metadata,
         object entity,
@@ -487,7 +574,7 @@ public static class ExecutionStrategyTransactionExtensions
 
     private readonly record struct ReferenceSnapshot(object? Target, bool IsLoaded);
 
-    private readonly record struct CollectionSnapshot(HashSet<object>? Items, bool IsLoaded);
+    private readonly record struct CollectionSnapshot(List<object>? Items, bool IsOrdered, bool IsLoaded);
 
     private sealed record TrackedEntrySnapshot(
         EntityState State,
