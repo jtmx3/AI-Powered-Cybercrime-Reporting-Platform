@@ -18,12 +18,9 @@
 <main class="register-page" dir="rtl">
     <section class="register-card" aria-labelledby="register-title">
         <div class="register-card-head">
-            <span class="register-head-eyebrow">
-                <i class="bi bi-shield-check" aria-hidden="true"></i>
-                منصة وَثيق
-            </span>
+            <span class="register-head-eyebrow">حسابك في وَثيق</span>
             <h1 id="register-title">إنشاء حساب جديد</h1>
-            <p>أنشئ حسابك لتوثيق البلاغات ومتابعتها بسهولة وأمان.</p>
+            <p>أدخل بياناتك لإنشاء حساب ومتابعة طلباتك وبلاغاتك في وَثيق.</p>
         </div>
 
         <div class="register-card-body">
@@ -265,7 +262,7 @@
                 {
                     Action = AuditAction.AccountCreated,
                     ActorUserId = user?.Id,
-                    ActorEmail = attemptedEmail,
+                    ActorEmail = null,
                     ActorRole = IdentityRoles.User,
                     EntityType = nameof(ApplicationUser),
                     EntityId = user?.Id,

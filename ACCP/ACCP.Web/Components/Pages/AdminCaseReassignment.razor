@@ -1,4 +1,4 @@
-﻿@page "/admin/cases/{CaseId:guid}/reassign"
+@page "/admin/cases/{CaseId:guid}/reassign"
 @attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "ADMIN")]
 @rendermode InteractiveServer
 
@@ -11,14 +11,27 @@
 
 <PageTitle>نقل مسؤولية القضية | وَثيق</PageTitle>
 
-<main class="container py-4" dir="rtl" style="max-width: 850px;">
-    <h1 class="h3 mb-3">نقل مسؤولية القضية</h1>
+<main class="wathiq-page wathiq-page--narrow security-action-page admin-reassign-page" dir="rtl">
+    <header class="wathiq-page-header">
+        <div>
+            <span class="eyebrow">إدارة النظام</span>
+            <h1 class="h3 mb-0">نقل مسؤولية القضية</h1>
+        </div>
+        @if (!isSaving)
+        {
+            <div class="wathiq-page-actions">
+                <a href="/admin/workload" class="btn btn-outline-secondary">
+                    العودة إلى متابعة التوزيع
+                </a>
+            </div>
+        }
+    </header>
 
     @if (isLoading)
     {
-        <p role="status">
+        <div class="loading-state" role="status">
             جارٍ التحقق من الإسناد وتحميل الموظفين...
-        </p>
+        </div>
     }
     else if (snapshot is null)
     {
@@ -32,31 +45,35 @@
             @message
         </div>
 
-        <p>
-            القضية:
-            <bdi>@snapshot.CaseNumber</bdi>
-        </p>
+        <section class="card mb-3">
+            <div class="card-body">
+                <p class="mb-2">
+                    القضية:
+                    <span class="wathiq-bdi-pill"><bdi>@snapshot.CaseNumber</bdi></span>
+                </p>
 
-        <p>
-            الموظف الجديد:
-            <strong>@completedTargetName</strong>
-        </p>
+                <p class="mb-0">
+                    الموظف الجديد:
+                    <strong>@completedTargetName</strong>
+                </p>
+            </div>
+        </section>
     }
     else
     {
-        <section class="card shadow-sm mb-3"
+        <section class="card mb-3"
                  aria-labelledby="assignment-heading">
             <div class="card-body">
                 <h2 id="assignment-heading" class="h5">
                     الإسناد الحالي
                 </h2>
 
-                <p>
+                <p class="mb-2">
                     رقم القضية:
-                    <bdi>@snapshot.CaseNumber</bdi>
+                    <span class="wathiq-bdi-pill"><bdi>@snapshot.CaseNumber</bdi></span>
                 </p>
 
-                <p>الحالة: @StatusText(snapshot.Status)</p>
+                <p class="mb-2">الحالة: <strong>@StatusText(snapshot.Status)</strong></p>
 
                 @if (sourceOfficer is not null)
                 {
@@ -65,11 +82,13 @@
                         <strong>@sourceOfficer.FullName</strong>
                     </p>
 
-                    <p><bdi>@sourceOfficer.Email</bdi></p>
+                    <p class="mb-1"><bdi>@sourceOfficer.Email</bdi></p>
 
                     <p class="mb-0">
                         حالة الحساب:
-                        @(sourceOfficer.IsActive ? "مفعّل" : "معطّل")
+                        <span class="badge @(sourceOfficer.IsActive ? "bg-success" : "bg-danger")">
+                            @(sourceOfficer.IsActive ? "مفعّل" : "معطّل")
+                        </span>
                     </p>
                 }
                 else
@@ -169,27 +188,29 @@
                 </label>
             </div>
 
-            <button type="button"
-                    class="btn btn-danger"
-                    disabled="@(!CanSubmit)"
-                    @onclick="TransferAsync">
-                @(isSaving
-                    ? "جارٍ نقل المسؤولية..."
-                    : "تأكيد نقل المسؤولية")
-            </button>
-        </fieldset>
+            <div class="d-flex flex-wrap gap-2">
+                <button type="button"
+                        class="btn btn-danger"
+                        disabled="@(!CanSubmit)"
+                        @onclick="TransferAsync">
+                    @(isSaving
+                        ? "جارٍ نقل المسؤولية..."
+                        : "تأكيد نقل المسؤولية")
+                </button>
 
-        <button type="button"
-                class="btn btn-outline-secondary mt-3"
-                disabled="@isSaving"
-                @onclick="LoadAsync">
-            تحديث الإسناد والموظفين
-        </button>
+                <button type="button"
+                        class="btn btn-outline-secondary"
+                        disabled="@isSaving"
+                        @onclick="LoadAsync">
+                    تحديث الإسناد والموظفين
+                </button>
+            </div>
+        </fieldset>
     }
 
     @if (!isSaving)
     {
-        <div class="mt-4">
+        <div class="reassign-footer mt-4">
             <a href="/admin/workload"
                class="btn btn-outline-primary">
                 العودة إلى متابعة التوزيع

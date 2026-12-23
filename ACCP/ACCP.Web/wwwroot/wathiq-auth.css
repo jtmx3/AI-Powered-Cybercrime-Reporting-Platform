@@ -1,31 +1,7 @@
 /* ==========================================================================
    WATHIQ — OFFICIAL NAVY & TURQUOISE AUTH DESIGN SYSTEM
+   Core design tokens are loaded from wathiq-tokens.css.
    ========================================================================== */
-
-:root {
-    color-scheme: light;
-    --w-navy-deep:   #0A1E34;
-    --w-navy:        #0F2A47;
-    --w-navy-2:      #17385C;
-    --w-teal:        #0F766E;
-    --w-teal-hover:  #0D9488;
-    --w-teal-light:  #2DD4BF;
-    --w-teal-bg:     #F0FDFA;
-    --w-teal-border: #99DCD4;
-    --w-bg:          #F5F8FB;
-    --w-white:       #FFFFFF;
-    --w-border:      #E2E8F0;
-    --w-border-input:#CBD5E1;
-    --w-text:        #0F2A47;
-    --w-text-muted:  #475569;
-    --w-warn-bg:     #FFFBEB;
-    --w-warn-text:   #78350F;
-    --w-warn-border: #FDE68A;
-    --w-danger:      #B91C1C;
-    --w-danger-bg:   #FEF2F2;
-    --w-danger-bd:   #FECACA;
-    --w-font:        "IBM Plex Sans Arabic", system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
-}
 
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }

@@ -1,0 +1,52 @@
+/* ==========================================================================
+   WATHIQ — SHARED DESIGN TOKENS (SINGLE SOURCE OF TRUTH)
+   Loaded by both Blazor pages (App.razor -> app.css) and Razor auth pages
+   (Pages/Account/*.cshtml -> wathiq-auth.css).
+   ========================================================================== */
+
+:root {
+    color-scheme: light;
+
+    /* Official Navy & Turquoise Palette */
+    --w-navy-deep:    #0A1E34;
+    --w-navy:         #0F2A47;
+    --w-navy-2:       #17385C;
+
+    --w-teal:         #0F766E;
+    --w-teal-hover:   #0D9488;
+    --w-teal-light:   #2DD4BF;
+    --w-teal-bg:      #F0FDFA;
+    --w-teal-border:  #99DCD4;
+
+    /* Neutral Surfaces & Borders */
+    --w-bg:           #F5F8FB;
+    --w-white:        #FFFFFF;
+    --w-subtle:       #F8FAFC;
+    --w-header-bg:    #FAFDFE;
+    --w-border:       #E2E8F0;
+    --w-border-input: #CBD5E1;
+
+    /* Text */
+    --w-text:         #0F2A47;
+    --w-text-muted:   #475569;
+    --w-text-subtle:  #64748B;
+
+    /* Semantic Feedback */
+    --w-warn-bg:      #FFFBEB;
+    --w-warn-text:    #78350F;
+    --w-warn-border:  #FDE68A;
+    --w-warn-accent:  #D97706;
+
+    --w-danger:       #B91C1C;
+    --w-danger-hover: #991B1B;
+    --w-danger-bg:    #FEF2F2;
+    --w-danger-bd:    #FECACA;
+
+    /* Radii, Elevation & Typography */
+    --w-radius-sm:    8px;
+    --w-radius-md:    12px;
+    --w-radius-lg:    16px;
+    --w-shadow-sm:    0 2px 10px rgba(10, 30, 52, 0.04);
+    --w-shadow-md:    0 10px 28px rgba(10, 30, 52, 0.08);
+    --w-font:         "IBM Plex Sans Arabic", system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
+}

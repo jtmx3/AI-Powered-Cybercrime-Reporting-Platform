@@ -1,4 +1,4 @@
-﻿@page "/admin/staff-requests"
+@page "/admin/staff-requests"
 @attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "ADMIN")]
 @rendermode InteractiveServer
 
@@ -15,16 +15,17 @@
 
 <PageTitle>طلبات الموظفين | وَثيق</PageTitle>
 
-<div dir="rtl" class="container mt-4 mb-5">
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+<main dir="rtl" class="wathiq-page admin-staff-requests-page">
+    <header class="wathiq-page-header">
         <div>
-            <h1 class="h2 mb-1">طلبات نقل القضايا والمشاركة</h1>
+            <span class="eyebrow">إدارة النظام</span>
+            <h1 class="h3 mb-1">طلبات نقل القضايا والمشاركة</h1>
             <p class="text-muted mb-0">
                 مراجعة الطلبات الإدارية واختيار الموظف البديل أو المشارك.
             </p>
         </div>
 
-        <div class="d-flex flex-wrap gap-2">
+        <div class="wathiq-page-actions">
             <button type="button"
                     class="btn btn-outline-primary"
                     disabled="@Busy"
@@ -35,7 +36,7 @@
                 متابعة توزيع القضايا
             </a>
         </div>
-    </div>
+    </header>
 
     @if (!string.IsNullOrWhiteSpace(successMessage))
     {
@@ -53,7 +54,7 @@
 
     @if (isLoading)
     {
-        <div class="alert alert-info" role="status">
+        <div class="loading-state" role="status">
             جارٍ تحميل الطلبات...
         </div>
     }
@@ -65,23 +66,19 @@
     }
     else
     {
-        <div class="row g-3 mb-4">
+        <div class="wathiq-kpi-grid">
             @foreach (var status in Enum.GetValues<CaseStaffRequestStatus>())
             {
-                <div class="col-sm-6 col-lg-3" @key="status">
-                    <div class="card h-100">
-                        <div class="card-body">
-                            <div class="text-muted">@StatusText(status)</div>
-                            <div class="display-6 fw-bold">
-                                @requests.Count(item => item.Status == status)
-                            </div>
-                        </div>
-                    </div>
+                <div class="kpi-card @StatusKpiClass(status)" @key="status">
+                    <span class="kpi-label">@StatusText(status)</span>
+                    <strong class="kpi-value">
+                        @requests.Count(item => item.Status == status)
+                    </strong>
                 </div>
             }
         </div>
 
-        <div class="card shadow-sm mb-4">
+        <div class="card wathiq-filter-card">
             <div class="card-body">
                 <p class="text-muted small">
                     تعرض الصفحة بيانات الطلب ورقم القضية فقط.
@@ -111,8 +108,8 @@
 
         @if (FilteredRequests.Count == 0)
         {
-            <div class="alert alert-secondary">
-                لا توجد طلبات ضمن التصنيف المحدد.
+            <div class="empty-state">
+                <p class="mb-0">لا توجد طلبات ضمن التصنيف المحدد.</p>
             </div>
         }
 
@@ -120,12 +117,12 @@
         {
             var review = reviewForms[request.Id];
 
-            <div class="card shadow-sm mb-4" @key="request.Id">
+            <div class="card mb-4" @key="request.Id">
                 <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
                     <div>
                         <strong>@TypeText(request.RequestType)</strong>
                         <span class="text-muted me-2">
-                            — القضية <bdi>@request.CyberCase.CaseNumber</bdi>
+                            — القضية <span class="wathiq-bdi-pill"><bdi>@request.CyberCase.CaseNumber</bdi></span>
                         </span>
                     </div>
 
@@ -152,8 +149,7 @@
 
                         <div class="col-12">
                             <div class="text-muted small">سبب الطلب الإداري</div>
-                            <div class="border rounded bg-light p-3 mt-1"
-                                 style="white-space: pre-wrap;">@request.Reason</div>
+                            <div class="request-note-box mt-1">@request.Reason</div>
                         </div>
                     </div>
 
@@ -166,7 +162,7 @@
                             راجع رقم القضية والموظف المحدد قبل التنفيذ.
                         </div>
 
-                        <fieldset disabled="@Busy">
+                        <fieldset class="request-decision-fieldset" disabled="@Busy">
                             <div class="row g-3">
                                 <div class="col-md-6">
                                     <label class="form-label"
@@ -263,8 +259,7 @@
 
                             <div class="col-12">
                                 <div class="text-muted small">ملاحظة القرار</div>
-                                <div class="border rounded bg-light p-3 mt-1"
-                                     style="white-space: pre-wrap;">@(string.IsNullOrWhiteSpace(request.DecisionNote)
+                                <div class="request-note-box mt-1">@(string.IsNullOrWhiteSpace(request.DecisionNote)
                                         ? "لا توجد ملاحظة."
                                         : request.DecisionNote)</div>
                             </div>
@@ -274,7 +269,7 @@
             </div>
         }
     }
-</div>
+</main>
 
 @code {
     private readonly Dictionary<Guid, ReviewForm> reviewForms = [];
@@ -500,10 +495,19 @@
     private static string StatusClass(CaseStaffRequestStatus status) =>
         status switch
         {
-            CaseStaffRequestStatus.Pending => "bg-warning text-dark",
+            CaseStaffRequestStatus.Pending => "bg-warning",
             CaseStaffRequestStatus.Approved => "bg-success",
             CaseStaffRequestStatus.Rejected => "bg-danger",
             _ => "bg-secondary"
+        };
+
+    private static string StatusKpiClass(CaseStaffRequestStatus status) =>
+        status switch
+        {
+            CaseStaffRequestStatus.Pending => "kpi-card--warn",
+            CaseStaffRequestStatus.Approved => "kpi-card--teal",
+            CaseStaffRequestStatus.Rejected => "kpi-card--danger",
+            _ => "kpi-card--navy"
         };
 
     private sealed class ReviewForm

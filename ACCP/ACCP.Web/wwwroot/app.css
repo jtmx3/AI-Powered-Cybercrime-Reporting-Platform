@@ -1,48 +1,10 @@
 /* ==========================================================================
    WATHIQ — OFFICIAL NAVY & TURQUOISE ENTERPRISE DESIGN SYSTEM
-   Reference identity matched 1:1 with Home.razor / Home.razor.css
+   Core tokens live in wathiq-tokens.css (shared with wathiq-auth.css).
    ========================================================================== */
 
 :root {
-    color-scheme: light;
-
-    /* Official WATHIQ Palette */
-    --w-navy-deep:   #0A1E34;
-    --w-navy:        #0F2A47;
-    --w-navy-2:      #17385C;
-
-    --w-teal:        #0F766E;
-    --w-teal-hover:  #0D9488;
-    --w-teal-light:  #2DD4BF;
-    --w-teal-bg:     #F0FDFA;
-    --w-teal-border: #99DCD4;
-
-    --w-bg:          #F5F8FB;
-    --w-white:       #FFFFFF;
-    --w-subtle:      #F8FAFC;
-    --w-border:      #E2E8F0;
-    --w-border-input:#CBD5E1;
-
-    --w-text:        #0F2A47;
-    --w-text-muted:  #475569;
-
-    --w-warn-bg:     #FFFBEB;
-    --w-warn-text:   #78350F;
-    --w-warn-border: #FDE68A;
-    --w-warn-accent: #D97706;
-
-    --w-danger:      #B91C1C;
-    --w-danger-bg:   #FEF2F2;
-    --w-danger-bd:   #FECACA;
-
-    --w-radius-sm:   8px;
-    --w-radius-md:   12px;
-    --w-radius-lg:   16px;
-    --w-shadow-sm:   0 2px 10px rgba(10, 30, 52, 0.04);
-    --w-shadow-md:   0 10px 28px rgba(10, 30, 52, 0.08);
-    --w-font:        "IBM Plex Sans Arabic", system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
-
-    /* Legacy token aliases so all scoped stylesheets stay unified */
+    /* Legacy token aliases so existing scoped stylesheets stay unified */
     --w-navy-950:     var(--w-navy-deep);
     --w-navy-900:     var(--w-navy);
     --w-navy-800:     var(--w-navy-2);
@@ -71,13 +33,13 @@
     --wathiq-font:     var(--w-font);
 
     /* Bootstrap 5 Overrides */
-    --bs-primary: #0F2A47;
+    --bs-primary: var(--w-navy);
     --bs-primary-rgb: 15, 42, 71;
-    --bs-secondary: #475569;
-    --bs-success: #0F766E;
-    --bs-warning: #D97706;
-    --bs-danger: #B91C1C;
-    --bs-info: #0F766E;
+    --bs-secondary: var(--w-text-muted);
+    --bs-success: var(--w-teal);
+    --bs-warning: var(--w-warn-accent);
+    --bs-danger: var(--w-danger);
+    --bs-info: var(--w-teal);
     --bs-body-font-family: var(--w-font);
     --bs-body-color: var(--w-text);
     --bs-body-bg: var(--w-bg);
@@ -414,12 +376,24 @@ textarea.form-control { min-height: 92px; }
 .cases-page, .details-page, .case-details,
 .notifications-page, .officer-dashboard,
 .officer-case-page, .employee-admin,
-.admin-page, .intake, .saved-chats {
+.admin-page, .intake, .saved-chats,
+.wathiq-page {
     max-width: 100%;
     margin: 0 auto;
     padding: 0 !important;
     background: transparent !important;
     border-radius: 0 !important;
+}
+
+.wathiq-page--narrow {
+    max-width: 860px;
+}
+
+.wathiq-page-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.55rem;
 }
 
 .cases-header, .page-header, .dashboard-header,
@@ -467,28 +441,116 @@ textarea.form-control { min-height: 92px; }
 }
 
 /* KPI & Stat Cards */
+.wathiq-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.9rem;
+    margin-bottom: 1.35rem;
+}
+
 .ea-stats, .case-summary, .statistics {
     gap: 0.9rem;
     margin-bottom: 1.35rem;
 }
 
 .ea-stat, .summary-card, .stat-card, .kpi-card {
-    background: #FFFFFF;
+    background: var(--w-white);
     border: 1px solid var(--w-border);
     border-top: 3px solid var(--w-teal);
     border-radius: var(--w-radius-md);
     padding: 1.1rem 1.2rem;
     box-shadow: var(--w-shadow-sm);
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
 }
+
+.kpi-card--navy { border-top-color: var(--w-navy); }
+.kpi-card--teal { border-top-color: var(--w-teal); }
+.kpi-card--danger { border-top-color: var(--w-danger); }
+.kpi-card--warn {
+    border-top-color: var(--w-warn-accent);
+    background-color: var(--w-warn-bg);
+}
+
+.kpi-label {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--w-text-muted);
+}
+
+.kpi-value {
+    font-size: 1.65rem;
+    font-weight: 700;
+    color: var(--w-navy-deep);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2;
+}
+
+.kpi-card--teal .kpi-value { color: var(--w-teal); }
+.kpi-card--danger .kpi-value { color: var(--w-danger); }
+.kpi-card--warn .kpi-value { color: var(--w-warn-text); }
 
 .ea-stat strong, .summary-card strong, .stat-card strong, .kpi-card strong {
     color: var(--w-navy-deep);
     font-variant-numeric: tabular-nums;
 }
 
-.kpi-card--warn {
-    border-top-color: var(--w-warn-accent);
-    background-color: var(--w-warn-bg);
+.wathiq-filter-card {
+    margin-bottom: 1.35rem;
+}
+
+.wathiq-table-card {
+    overflow: hidden;
+}
+
+.wathiq-table-card .card-body {
+    padding: 0;
+}
+
+.wathiq-bdi-pill {
+    display: inline-block;
+    direction: ltr;
+    unicode-bidi: isolate;
+    color: var(--w-teal);
+    background: var(--w-teal-bg);
+    border: 1px solid var(--w-teal-border);
+    padding: 0.1rem 0.5rem;
+    border-radius: 6px;
+    font-weight: 700;
+    font-size: 0.84rem;
+}
+
+.wathiq-subcard {
+    border: 1px solid var(--w-border) !important;
+    border-radius: var(--w-radius-md) !important;
+    overflow: hidden;
+}
+
+.wathiq-subcard--primary {
+    border-color: var(--w-teal-border) !important;
+}
+
+.wathiq-subcard--primary > .card-header {
+    background-color: var(--w-teal-bg) !important;
+    border-bottom-color: var(--w-teal-border) !important;
+    color: var(--w-navy-deep) !important;
+}
+
+.wathiq-subcard--warn {
+    border-color: var(--w-warn-border) !important;
+}
+
+.wathiq-subcard--warn > .card-header {
+    background-color: var(--w-warn-bg) !important;
+    border-bottom-color: var(--w-warn-border) !important;
+    color: var(--w-warn-text) !important;
+}
+
+@media (max-width: 767.98px) {
+    .wathiq-kpi-grid {
+        grid-template-columns: 1fr;
+    }
 }
 
 .ea-panel {
@@ -730,22 +792,22 @@ textarea.form-control { min-height: 92px; }
    REGISTER PAGE — INSTITUTIONAL CARD MATCHING AUTH & HOME
    ========================================================================== */
 .register-page {
-    max-width: 490px;
+    max-width: 460px;
     margin: 0.75rem auto 2rem;
 }
 .register-card {
-    background: #FFFFFF;
+    background: var(--w-white);
     border: 1px solid var(--w-border);
-    border-radius: 16px;
+    border-radius: var(--w-radius-lg);
     overflow: hidden;
     box-shadow: var(--w-shadow-md);
 }
 .register-card-head {
     position: relative;
     overflow: hidden;
-    background: linear-gradient(135deg, #0A1E34 0%, #0F2A47 62%, #17385C 100%);
-    color: #FFFFFF;
-    padding: 1.55rem 1.85rem;
+    background: linear-gradient(135deg, var(--w-navy-deep) 0%, var(--w-navy) 62%, var(--w-navy-2) 100%);
+    color: var(--w-white);
+    padding: 1.65rem 1.85rem;
 }
 .register-card-head::after {
     content: "";

@@ -11,16 +11,15 @@
 
 <PageTitle>سجل التدقيق الأمني | وَثيق</PageTitle>
 
-<div dir="rtl" class="container-fluid mt-4 px-3 px-lg-4">
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+<main dir="rtl" class="wathiq-page audit-logs-page">
+    <header class="wathiq-page-header">
         <div>
-            <h1 class="h3 mb-1">سجل التدقيق</h1>
-            <p class="text-muted mb-0">
-                متابعة العمليات الأمنية والتحقق من سلسلة الحيازة الجنائية (HMAC-SHA256).
-            </p>
+            <span class="eyebrow">إدارة النظام</span>
+            <h1>سجل التدقيق</h1>
+            <p>مراجعة سجل العمليات الإدارية والأمنية والتحقق من سلامة السجل.</p>
         </div>
 
-        <div class="d-flex flex-wrap gap-2">
+        <div class="wathiq-page-actions">
             <button type="button"
                     class="btn btn-outline-primary"
                     disabled="@(isLoading || isVerifyingIntegrity)"
@@ -35,7 +34,7 @@
                 تحديث السجل
             </button>
         </div>
-    </div>
+    </header>
 
     @if (integrityReport is not null)
     {
@@ -43,7 +42,7 @@
         {
             <div class="alert alert-success d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4" role="status">
                 <div>
-                    <strong>✓ سلسلة الحيازة الجنائية سليمة (HMAC-SHA256):</strong>
+                    <strong>سجل التدقيق سليم:</strong>
                     تم التحقق من <strong>@integrityReport.VerifiedSealedCount</strong> سجل مختوم دون أي تلاعب أو حذف.
                     @if (integrityReport.LegacyUnsealedCount > 0)
                     {
@@ -59,7 +58,7 @@
         else
         {
             <div class="alert alert-danger mb-4" role="alert">
-                <strong>⚠ تحذير أمني حرج — تم اكتشاف تلاعب في سجل التدقيق!</strong>
+                <strong>تحذير أمني — تم اكتشاف تعارض في سجل التدقيق</strong>
                 <div class="mt-1">@integrityReport.FailureReason</div>
                 @if (integrityReport.TamperedEntryId.HasValue)
                 {
@@ -75,13 +74,13 @@
         }
     }
 
-    <div class="card border-0 shadow-sm mb-4">
+    <section class="card wathiq-filter-card" aria-label="تصفية سجل التدقيق">
         <div class="card-body">
             <div class="row g-3 align-items-end">
                 <div class="col-12 col-xl-4">
                     <label class="form-label" for="audit-search">البحث</label>
                     <input id="audit-search" class="form-control"
-                           placeholder="البريد، رقم القضية، الوصف أو المعرّف"
+                           placeholder="بريد الموظف، رقم القضية، الوصف أو المعرّف"
                            @bind="searchTerm"
                            @bind:event="oninput" />
                 </div>
@@ -142,7 +141,7 @@
                 </div>
             </div>
         </div>
-    </div>
+    </section>
 
     @if (!string.IsNullOrWhiteSpace(errorMessage))
     {
@@ -153,55 +152,39 @@
 
     @if (isLoading)
     {
-        <div class="alert alert-info">
+        <div class="loading-state" role="status">
             جارٍ تحميل سجل التدقيق...
         </div>
     }
     else
     {
-        <div class="row g-3 mb-4">
-            <div class="col-12 col-md-4">
-                <div class="card border-0 shadow-sm h-100">
-                    <div class="card-body">
-                        <div class="text-muted small">النتائج المعروضة</div>
-                        <div class="fs-3 fw-bold">@auditLogs.Count</div>
-                    </div>
-                </div>
+        <section class="wathiq-kpi-grid" aria-label="ملخص السجلات">
+            <div class="kpi-card kpi-card--navy">
+                <span class="kpi-label">النتائج المعروضة</span>
+                <strong class="kpi-value">@auditLogs.Count</strong>
             </div>
 
-            <div class="col-12 col-md-4">
-                <div class="card border-0 shadow-sm h-100">
-                    <div class="card-body">
-                        <div class="text-muted small">العمليات الناجحة</div>
-                        <div class="fs-3 fw-bold text-success">
-                            @SuccessfulCount
-                        </div>
-                    </div>
-                </div>
+            <div class="kpi-card kpi-card--teal">
+                <span class="kpi-label">العمليات الناجحة</span>
+                <strong class="kpi-value">@SuccessfulCount</strong>
             </div>
 
-            <div class="col-12 col-md-4">
-                <div class="card border-0 shadow-sm h-100">
-                    <div class="card-body">
-                        <div class="text-muted small">العمليات الفاشلة</div>
-                        <div class="fs-3 fw-bold text-danger">
-                            @FailedCount
-                        </div>
-                    </div>
-                </div>
+            <div class="kpi-card kpi-card--danger">
+                <span class="kpi-label">العمليات الفاشلة</span>
+                <strong class="kpi-value">@FailedCount</strong>
             </div>
-        </div>
+        </section>
 
         @if (auditLogs.Count == 0)
         {
-            <div class="alert alert-secondary">
+            <div class="empty-state" role="status">
                 لا توجد سجلات مطابقة لمعايير البحث الحالية.
             </div>
         }
         else
         {
-            <div class="card border-0 shadow-sm">
-                <div class="card-body p-0">
+            <section class="card wathiq-table-card" aria-label="جدول سجل التدقيق">
+                <div class="card-body">
                     <div class="table-responsive">
                         <table class="table table-hover align-middle mb-0">
                             <thead class="table-light">
@@ -249,10 +232,15 @@
 
                                         <td>
                                             <div>
-                                                @(string.IsNullOrWhiteSpace(
-                                                    auditLog.ActorEmail)
-                                                    ? "غير محدد"
-                                                    : auditLog.ActorEmail)
+                                                @(string.Equals(
+                                                    auditLog.ActorRole,
+                                                    "USER",
+                                                    StringComparison.OrdinalIgnoreCase)
+                                                    ? "المشتكي"
+                                                    : string.IsNullOrWhiteSpace(
+                                                        auditLog.ActorEmail)
+                                                        ? "غير محدد"
+                                                        : auditLog.ActorEmail)
                                             </div>
 
                                             <small class="text-muted">
@@ -281,7 +269,7 @@
                                             }
                                         </td>
 
-                                        <td style="min-width: 260px;">
+                                        <td class="audit-details-cell">
                                             <div>@auditLog.Description</div>
 
                                             @if (!auditLog.IsSuccessful &&
@@ -318,10 +306,10 @@
                         </table>
                     </div>
                 </div>
-            </div>
+            </section>
         }
     }
-</div>
+</main>
 
 @code {
     private IReadOnlyList<AuditLog> auditLogs = [];

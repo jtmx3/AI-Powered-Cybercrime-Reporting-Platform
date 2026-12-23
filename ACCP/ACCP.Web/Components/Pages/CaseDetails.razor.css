@@ -1,4 +1,4 @@
-/* WATHIQ — Case Details Dossier */
+/* WATHIQ — Case Details Dossier (tokenized with wathiq-tokens.css) */
 .case-details {
     max-width: 100%;
     margin: 0 auto;
@@ -19,7 +19,7 @@
     display: inline-flex;
     gap: 0.45rem;
     align-items: center;
-    color: #0F766E;
+    color: var(--w-teal);
     font-size: 0.84rem;
     font-weight: 700;
     text-decoration: none;
@@ -27,13 +27,13 @@
 }
 
 .back-link:hover {
-    color: #0A1E34;
+    color: var(--w-navy-deep);
     text-decoration: underline;
 }
 
 .details-header h1 {
     margin: 0 0 0.45rem;
-    color: #0A1E34;
+    color: var(--w-navy-deep);
     font-size: clamp(1.3rem, 2.3vw, 1.65rem);
     line-height: 1.45;
     overflow-wrap: anywhere;
@@ -44,15 +44,15 @@
     align-items: center;
     gap: 0.6rem;
     flex-wrap: wrap;
-    color: #475569;
+    color: var(--w-text-muted);
     font-size: 0.8rem;
 }
 
 .details-reference bdi {
-    color: #0F2A47;
+    color: var(--w-navy);
     font-weight: 700;
-    background: #F0FDFA;
-    border: 1px solid #99DCD4;
+    background: var(--w-teal-bg);
+    border: 1px solid var(--w-teal-border);
     padding: 0.14rem 0.55rem;
     border-radius: 6px;
     overflow-wrap: anywhere;
@@ -82,30 +82,30 @@
     flex-direction: column;
     gap: 0.45rem;
     min-width: 0;
-    background: #FFFFFF;
-    border: 1px solid #E2E8F0;
-    border-top: 3px solid #0F766E;
-    border-radius: 12px;
+    background: var(--w-white);
+    border: 1px solid var(--w-border);
+    border-top: 3px solid var(--w-teal);
+    border-radius: var(--w-radius-md);
     padding: 1rem 1.15rem;
-    box-shadow: 0 2px 10px rgba(10, 30, 52, 0.04);
+    box-shadow: var(--w-shadow-sm);
 }
 
 .summary-item > span {
-    color: #475569;
+    color: var(--w-text-muted);
     font-size: 0.76rem;
     font-weight: 600;
 }
 
 .summary-item strong {
     font-size: 0.96rem;
-    color: #0A1E34;
+    color: var(--w-navy-deep);
     line-height: 1.5;
     overflow-wrap: anywhere;
 }
 
-.summary-item .summary-state { color: #0F766E; }
+.summary-item .summary-state { color: var(--w-teal); }
 .summary-item .summary-date  { direction: ltr; text-align: start; font-size: 0.84rem; }
-.summary-item small          { font-size: 0.74rem; color: #475569; }
+.summary-item small          { font-size: 0.74rem; color: var(--w-text-muted); }
 
 .section-navigation {
     display: flex;
@@ -113,7 +113,7 @@
     gap: 0.5rem;
     padding: 0.65rem 0 0.95rem;
     margin-bottom: 1.2rem;
-    border-bottom: 1px solid #E2E8F0;
+    border-bottom: 1px solid var(--w-border);
 }
 
 .section-navigation a {
@@ -122,9 +122,9 @@
     min-height: 38px;
     padding: 0.4rem 0.9rem;
     border-radius: 9px;
-    color: #0F2A47;
-    background: #FFFFFF;
-    border: 1px solid #E2E8F0;
+    color: var(--w-navy);
+    background: var(--w-white);
+    border: 1px solid var(--w-border);
     font-size: 0.82rem;
     font-weight: 700;
     text-decoration: none;
@@ -132,9 +132,9 @@
 }
 
 .section-navigation a:hover {
-    color: #0F766E;
-    background: #F0FDFA;
-    border-color: #99DCD4;
+    color: var(--w-teal);
+    background: var(--w-teal-bg);
+    border-color: var(--w-teal-border);
 }
 
 .details-overview {
@@ -152,13 +152,13 @@
 .details-panel .card-header h2 {
     font-size: 1rem;
     margin: 0;
-    color: #0A1E34;
+    color: var(--w-navy-deep);
 }
 
 .details-panel .card-header small,
 .section-subtitle {
     display: block;
-    color: #475569;
+    color: var(--w-text-muted);
     font-size: 0.78rem;
     font-weight: 400;
     margin-top: 0.25rem;
@@ -167,14 +167,14 @@
 
 .details-panel h3 {
     font-size: 0.95rem;
-    color: #0A1E34;
+    color: var(--w-navy-deep);
     line-height: 1.6;
 }
 
 .incident-description {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    color: #0F2A47;
+    color: var(--w-text);
     font-size: 0.92rem;
     line-height: 1.95;
 }
@@ -186,23 +186,18 @@
     align-items: flex-start;
     gap: 1rem;
     padding-bottom: 0.75rem;
-    border-bottom: 1px solid #E2E8F0;
+    border-bottom: 1px solid var(--w-border);
 }
 .case-metadata > div:last-child { padding-bottom: 0; border-bottom: 0; }
-.case-metadata dt { font-size: 0.8rem; color: #475569; font-weight: 600; }
-.case-metadata dd { font-size: 0.84rem; color: #0A1E34; font-weight: 700; margin: 0; text-align: end; }
+.case-metadata dt { font-size: 0.8rem; color: var(--w-text-muted); font-weight: 600; }
+.case-metadata dd { font-size: 0.84rem; color: var(--w-navy-deep); font-weight: 700; margin: 0; text-align: end; }
 
-.privacy-panel .card-header {
-    border-inline-start: 4px solid #0F766E;
-}
-
-.privacy-panel .form-check,
 .evidence-item .form-check {
     padding: 0.8rem 1rem;
     padding-inline-start: 2.25rem;
     border-radius: 10px;
-    background: #F5F8FB;
-    border: 1px solid #E2E8F0;
+    background: var(--w-bg);
+    border: 1px solid var(--w-border);
 }
 
 .case-message-list {
@@ -210,9 +205,9 @@
     overflow-y: auto;
     overflow-x: hidden;
     min-height: 7rem;
-    border: 1px solid #E2E8F0;
-    border-radius: 12px;
-    background: #F5F8FB;
+    border: 1px solid var(--w-border);
+    border-radius: var(--w-radius-md);
+    background: var(--w-bg);
     padding: 1.2rem;
     margin-bottom: 1.15rem;
 }
@@ -226,35 +221,35 @@
     max-width: 80%;
     min-width: 0;
     padding: 0.9rem 1.05rem;
-    border: 1px solid #E2E8F0;
-    background: #FFFFFF;
-    color: #0F2A47;
-    border-radius: 12px;
-    box-shadow: 0 2px 6px rgba(10, 30, 52, 0.03);
+    border: 1px solid var(--w-border);
+    background: var(--w-white);
+    color: var(--w-text);
+    border-radius: var(--w-radius-md);
+    box-shadow: var(--w-shadow-sm);
 }
 
 .message-outgoing .message-bubble {
-    background: linear-gradient(135deg, #0A1E34 0%, #0F2A47 100%);
-    border-color: #0F2A47;
-    color: #FFFFFF;
+    background: linear-gradient(135deg, var(--w-navy-deep) 0%, var(--w-navy) 100%);
+    border-color: var(--w-navy);
+    color: var(--w-white);
     border-start-start-radius: 4px;
 }
 
 .message-incoming .message-bubble {
-    border-inline-start: 3.5px solid #0D9488;
+    border-inline-start: 3.5px solid var(--w-teal-hover);
     border-start-end-radius: 4px;
 }
 
 .message-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.85; font-size: 0.9rem; }
-.message-meta { font-size: 0.72rem; color: #475569; margin-top: 0.5rem; }
-.message-outgoing .message-meta { color: #CBD5E1; }
+.message-meta { font-size: 0.72rem; color: var(--w-text-muted); margin-top: 0.5rem; }
+.message-outgoing .message-meta { color: var(--w-border-input); }
 
 .evidence-panel { margin-bottom: 1.4rem; }
 .evidence-panel > .card-header .d-flex { flex-wrap: wrap; gap: 0.75rem; }
-.evidence-item { border: 1px solid #E2E8F0; border-radius: 11px; }
-.evidence-item > .card-header { background: #F5F8FB !important; padding: 0.85rem 1rem; }
-.evidence-item > .card-header strong { font-size: 0.9rem; color: #0A1E34; overflow-wrap: anywhere; }
-.evidence-item code { display: inline-block; max-width: 100%; direction: ltr; overflow-wrap: anywhere; font-size: 0.76rem; color: #0F766E; }
+.evidence-item { border: 1px solid var(--w-border); border-radius: 11px; }
+.evidence-item > .card-header { background: var(--w-bg) !important; padding: 0.85rem 1rem; }
+.evidence-item > .card-header strong { font-size: 0.9rem; color: var(--w-navy-deep); overflow-wrap: anywhere; }
+.evidence-item code { display: inline-block; max-width: 100%; direction: ltr; overflow-wrap: anywhere; font-size: 0.76rem; color: var(--w-teal); }
 
 .case-details [id^="case-"] { scroll-margin-top: 5rem; }
 
@@ -266,13 +261,13 @@
     text-align: center;
     gap: 0.75rem;
     padding: 3rem 1.25rem;
-    border: 1px solid #E2E8F0;
-    border-radius: 12px;
-    background: #FFFFFF;
+    border: 1px solid var(--w-border);
+    border-radius: var(--w-radius-md);
+    background: var(--w-white);
 }
 
-.details-loading h1 { font-size: 1.15rem; margin: 0; color: #0A1E34; }
-.details-loading p  { font-size: 0.86rem; color: #475569; margin: 0; }
+.details-loading h1 { font-size: 1.15rem; margin: 0; color: var(--w-navy-deep); }
+.details-loading p  { font-size: 0.86rem; color: var(--w-text-muted); margin: 0; }
 
 @media (max-width: 1024px) {
     .details-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }

@@ -1,4 +1,4 @@
-﻿@page "/admin/case-reopening"
+@page "/admin/case-reopening"
 @attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "ADMIN")]
 @rendermode InteractiveServer
 @implements IDisposable
@@ -10,13 +10,16 @@
 
 <PageTitle>إعادة فتح القضايا | وَثيق</PageTitle>
 
-<main class="container py-4" dir="rtl">
-    <header class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+<main class="wathiq-page admin-reopen-page" dir="rtl">
+    <header class="wathiq-page-header">
         <div>
-            <h1 class="h3">إعادة فتح القضايا</h1>
+            <span class="eyebrow">إدارة النظام</span>
+            <h1 class="h3 mb-1">إعادة فتح القضايا</h1>
             <p class="text-muted mb-0">القضايا المحلولة والمغلقة؛ إعادة الفتح تعيدها إلى قيد المعالجة.</p>
         </div>
-        <a class="btn btn-outline-secondary" href="/admin/workload">متابعة توزيع القضايا</a>
+        <div class="wathiq-page-actions">
+            <a class="btn btn-outline-secondary" href="/admin/workload">متابعة توزيع القضايا</a>
+        </div>
     </header>
     @if (!string.IsNullOrWhiteSpace(message))
     {
@@ -29,34 +32,38 @@
     }
     else
     {
-        <fieldset disabled="@busy">
-            <div class="row g-2 align-items-end mb-3">
-                <div class="col-md-8">
-                    <label for="reopen-search" class="form-label">رقم القضية كاملًا (اختياري)</label>
-                    <input id="reopen-search" class="form-control" maxlength="200" @bind="search" />
-                </div>
-                <div class="col-md-4">
-                    <button class="btn btn-primary" type="button" @onclick="SearchAsync">بحث / تحديث</button>
-                </div>
+        <div class="card wathiq-filter-card">
+            <div class="card-body">
+                <fieldset class="reopen-search-fieldset" disabled="@busy">
+                    <div class="row g-2 align-items-end">
+                        <div class="col-md-8">
+                            <label for="reopen-search" class="form-label">رقم القضية كاملًا (اختياري)</label>
+                            <input id="reopen-search" class="form-control" maxlength="200" @bind="search" />
+                        </div>
+                        <div class="col-md-4">
+                            <button class="btn btn-primary w-100" type="button" @onclick="SearchAsync">بحث / تحديث</button>
+                        </div>
+                    </div>
+                </fieldset>
             </div>
-        </fieldset>
+        </div>
         @if (busy)
         {
-            <p role="status">جارٍ تنفيذ العملية...</p>
+            <div class="loading-state mb-3" role="status">جارٍ تنفيذ العملية...</div>
         }
         @if (selected is not null)
         {
-            <section class="card shadow-sm mb-4" aria-labelledby="reopen-heading">
+            <section class="card reopen-confirm-card mb-4" aria-labelledby="reopen-heading">
                 <div class="card-body">
                     <h2 id="reopen-heading" class="h5">تأكيد إعادة الفتح</h2>
-                    <p>رقم القضية: <bdi>@selected.CaseNumber</bdi></p>
-                    <p>الحالة الحالية: @StatusText(selected.Status)</p>
+                    <p class="mb-2">رقم القضية: <span class="wathiq-bdi-pill"><bdi>@selected.CaseNumber</bdi></span></p>
+                    <p class="mb-3">الحالة الحالية: <strong>@StatusText(selected.Status)</strong></p>
                     <div class="alert alert-info">
                         يُحفظ السبب في سجل الحالة وتُرسل إشعارات المتابعة.
                         إذا تغيّر الموظف المسؤول تنتهي صلاحية المسؤول السابق، وتبقى صلاحيات المشاركين الآخرين.
                         تُلغى طلبات النقل والمشاركة المعلّقة السابقة.
                     </div>
-                    <fieldset disabled="@(busy || mustRefresh)">
+                    <fieldset class="reopen-confirm-fieldset" disabled="@(busy || mustRefresh)">
                         <div class="mb-3">
                             <label for="reopen-officer" class="form-label">الموظف المسؤول بعد إعادة الفتح</label>
                             <select id="reopen-officer" class="form-select" @bind="targetId">
@@ -74,54 +81,62 @@
                                       @bind="reason" @bind:event="oninput"></textarea>
                             <div class="form-text">من 10 إلى 1000 حرف.</div>
                         </div>
-                        <div class="form-check mb-3">
+                        <div class="form-check reopen-confirm-check mb-3">
                             <input id="reopen-confirm" class="form-check-input" type="checkbox" @bind="confirmed" />
                             <label class="form-check-label" for="reopen-confirm">
                                 راجعت رقم القضية والموظف والسبب وأوافق على إعادة فتحها.
                             </label>
                         </div>
-                        <button class="btn btn-danger" type="button" disabled="@(!CanSubmit)" @onclick="SubmitAsync">
-                            تأكيد إعادة الفتح
-                        </button>
+                        <div class="d-flex flex-wrap gap-2">
+                            <button class="btn btn-danger" type="button" disabled="@(!CanSubmit)" @onclick="SubmitAsync">
+                                تأكيد إعادة الفتح
+                            </button>
+                            <button class="btn btn-outline-secondary" type="button" disabled="@busy" @onclick="ClearSelection">
+                                إغلاق النموذج
+                            </button>
+                        </div>
                     </fieldset>
                     @if (mustRefresh)
                     {
-                        <p class="text-muted mt-3">حدّث القائمة وتحقق من الحالة الحالية قبل أي محاولة أخرى.</p>
+                        <p class="text-muted mt-3 mb-0">حدّث القائمة وتحقق من الحالة الحالية قبل أي محاولة أخرى.</p>
                     }
-                    <button class="btn btn-outline-secondary mt-3" type="button" disabled="@busy" @onclick="ClearSelection">
-                        إغلاق النموذج
-                    </button>
                 </div>
             </section>
         }
         @if (items.Count == 0 && !busy)
         {
-            <p class="alert alert-info">لا توجد قضايا محلولة أو مغلقة مطابقة.</p>
+            <div class="empty-state mb-3">
+                <p class="mb-0">لا توجد قضايا محلولة أو مغلقة مطابقة.</p>
+            </div>
         }
         else if (items.Count > 0)
         {
-            <div class="table-responsive">
-                <table class="table table-bordered align-middle">
-                    <thead><tr><th>رقم القضية</th><th>الحالة</th><th>الإجراء</th></tr></thead>
-                    <tbody>
-                        @foreach (var item in items)
-                        {
-                            <tr @key="item.CaseId">
-                                <td><bdi>@item.CaseNumber</bdi></td>
-                                <td>@StatusText(item.Status)</td>
-                                <td><button class="btn btn-sm btn-outline-primary" type="button" disabled="@(busy || mustRefresh)"
-                                            @onclick="() => SelectCase(item)">إعادة الفتح</button></td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
+            <div class="card wathiq-table-card mb-3">
+                <div class="card-body">
+                    <div class="table-responsive">
+                        <table class="table align-middle mb-0">
+                            <thead><tr><th>رقم القضية</th><th>الحالة</th><th>الإجراء</th></tr></thead>
+                            <tbody>
+                                @foreach (var item in items)
+                                {
+                                    <tr @key="item.CaseId">
+                                        <td><span class="wathiq-bdi-pill"><bdi>@item.CaseNumber</bdi></span></td>
+                                        <td><span class="badge bg-secondary">@StatusText(item.Status)</span></td>
+                                        <td><button class="btn btn-sm btn-outline-primary" type="button" disabled="@(busy || mustRefresh)"
+                                                    @onclick="() => SelectCase(item)">إعادة الفتح</button></td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
             </div>
         }
-        <div class="d-flex gap-2 align-items-center">
+        <nav class="reopen-pagination d-flex justify-content-between align-items-center gap-2" aria-label="التنقل بين صفحات القضايا">
             <button class="btn btn-outline-secondary" type="button" disabled="@(busy || page == 0)" @onclick="PreviousAsync">السابق</button>
-            <span>الصفحة @(page + 1)</span>
+            <span class="text-muted small fw-semibold">الصفحة @(page + 1)</span>
             <button class="btn btn-outline-secondary" type="button" disabled="@(busy || !hasMore)" @onclick="NextAsync">التالي</button>
-        </div>
+        </nav>
     }
 </main>
 

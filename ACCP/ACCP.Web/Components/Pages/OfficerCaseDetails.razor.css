@@ -1,137 +1,71 @@
-/* WATHIQ — Officer Case Details Dossier */
-.container {
-    max-width: 100%;
-    margin: 0 auto;
-    padding: 0 !important;
-    color: #0F2A47;
-}
+/* WATHIQ — Officer Case Details (page-specific layout; shared cards/buttons/tokens come from app.css) */
 
-.container > .d-flex:first-child {
-    flex-wrap: wrap;
-    gap: 1rem;
-    padding-bottom: 1.15rem;
-    margin-bottom: 1.4rem !important;
-    border-bottom: 1px solid #E2E8F0;
-}
-
-.container h1 {
-    margin: 0 0 0.35rem;
-    font-size: clamp(1.3rem, 2.3vw, 1.65rem);
-    font-weight: 700;
-    color: #0A1E34;
-    line-height: 1.45;
-}
-
-.container > .d-flex:first-child p {
-    font-size: 0.86rem;
-    color: #475569;
-    margin: 0;
-}
-
-.container > .d-flex:first-child strong {
-    display: inline-block;
-    direction: ltr;
-    unicode-bidi: isolate;
-    color: #0F766E;
-    background: #F0FDFA;
-    border: 1px solid #99DCD4;
-    padding: 0.1rem 0.5rem;
-    border-radius: 6px;
-}
-
-.container .card {
-    min-width: 0;
-    border: 1px solid #E2E8F0 !important;
-    border-radius: 12px !important;
-    background: #FFFFFF;
-    box-shadow: 0 2px 10px rgba(10, 30, 52, 0.04) !important;
-}
-
-.container > .card {
+.officer-case-page > .card {
     margin-bottom: 1.25rem !important;
 }
 
-.container .card-header {
-    padding: 0.95rem 1.25rem;
-    border-bottom: 1px solid #E2E8F0;
-    background: #FAFDFE !important;
-    color: #0A1E34;
-    font-size: 0.96rem;
-    font-weight: 700;
-}
-
-.container .card-header h5 {
+.officer-case-page .card-header h5 {
     font-size: 0.98rem;
     font-weight: 700;
-    color: #0A1E34;
+    color: var(--w-navy-deep);
     margin: 0;
 }
 
-.container .card-header small {
+.officer-case-page .card-header small {
     display: block;
     margin-top: 0.25rem;
     font-size: 0.78rem;
     font-weight: 400;
-    color: #475569;
+    color: var(--w-text-muted);
 }
 
-.container .card-body {
-    padding: 1.25rem;
-    min-width: 0;
-}
-
-.container > .card:first-of-type .row > div > strong {
+.officer-case-page > .card:first-of-type .row > div > strong {
     display: block;
     margin-bottom: 0.25rem;
-    color: #475569;
+    color: var(--w-text-muted);
     font-size: 0.78rem;
     font-weight: 600;
 }
 
-.container .row > div > div {
+.officer-case-page .row > div > div {
     overflow-wrap: anywhere;
-    color: #0F2A47;
+    color: var(--w-text);
     font-weight: 600;
 }
 
-.container .card-body .row {
+.officer-case-page .card-body .row {
     row-gap: 1rem;
 }
 
-.container .bg-light {
-    background-color: #F5F8FB !important;
+.officer-case-page .bg-light {
+    background-color: var(--w-bg) !important;
 }
 
-.container .border {
-    border-color: #E2E8F0 !important;
+.officer-case-page .border {
+    border-color: var(--w-border) !important;
 }
 
-.container .rounded {
+.officer-case-page .rounded {
     border-radius: 10px !important;
 }
 
-.container .text-muted {
-    color: #475569 !important;
-}
-
-.container [style*="white-space: pre-wrap"] {
+.officer-case-page [style*="white-space: pre-wrap"] {
     overflow-wrap: anywhere;
     line-height: 1.85;
 }
 
-/* Message Thread & Internal Notes Distinction */
-.container .list-group-item {
-    border-color: #E2E8F0;
+.officer-case-page .list-group-item {
+    border-color: var(--w-border);
     padding: 0.9rem 1rem;
 }
 
-.container code {
-    color: #0F766E;
+.officer-case-page code {
+    color: var(--w-teal);
     font-size: 0.78rem;
     overflow-wrap: anywhere;
 }
 
 @media (max-width: 767.98px) {
-    .container .card-body { padding: 1rem; }
-    .container .card-header { padding: 0.85rem 1rem; }
+    .officer-case-page .card-body { padding: 1rem; }
+    .officer-case-page .card-header { padding: 0.85rem 1rem; }
 }

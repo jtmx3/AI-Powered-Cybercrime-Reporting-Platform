@@ -1,4 +1,4 @@
-﻿@page "/admin/workload"
+@page "/admin/workload"
 @attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "ADMIN")]
 @rendermode InteractiveServer
 @implements IDisposable
@@ -11,13 +11,14 @@
 
 <PageTitle>متابعة توزيع القضايا | وَثيق</PageTitle>
 
-<main class="container py-4" dir="rtl">
-    <header class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+<main class="wathiq-page admin-workload-page" dir="rtl">
+    <header class="wathiq-page-header">
         <div>
-            <h1 class="h3">متابعة توزيع القضايا</h1>
+            <span class="eyebrow">إدارة النظام</span>
+            <h1 class="h3 mb-1">متابعة توزيع القضايا</h1>
             <p class="text-muted mb-0">القضايا المسندة للموظفين، باستثناء المحلولة والمغلقة.</p>
         </div>
-        <div class="d-flex gap-2">
+        <div class="wathiq-page-actions">
             <button type="button" class="btn btn-primary" disabled="@Busy" @onclick="LoadOfficersAsync">
                 تحديث البيانات
             </button>
@@ -37,26 +38,28 @@
     }
     else if (loadingOfficers)
     {
-        <p role="status">جارٍ تحميل بيانات الموظفين...</p>
+        <div class="loading-state" role="status">جارٍ تحميل بيانات الموظفين...</div>
     }
     else
     {
-        <div class="row g-3 mb-4">
-            <div class="col-md-4"><div class="card card-body h-100">
-                <span>إجمالي الموظفين</span><strong class="fs-3">@officers.Count</strong>
-            </div></div>
-            <div class="col-md-4"><div class="card card-body h-100">
-                <span>القضايا المفتوحة المسندة</span><strong class="fs-3">@officers.Sum(item => item.OpenCaseCount)</strong>
-            </div></div>
-            <div class="col-md-4"><div class="card card-body h-100 border-warning">
-                <span>قضايا مسندة لموظفين معطّلين</span>
-                <strong class="fs-3">@officers.Where(item => !item.IsActive).Sum(item => item.OpenCaseCount)</strong>
-            </div></div>
+        <div class="wathiq-kpi-grid">
+            <div class="kpi-card kpi-card--navy">
+                <span class="kpi-label">إجمالي الموظفين</span>
+                <strong class="kpi-value">@officers.Count</strong>
+            </div>
+            <div class="kpi-card kpi-card--teal">
+                <span class="kpi-label">القضايا المفتوحة المسندة</span>
+                <strong class="kpi-value">@officers.Sum(item => item.OpenCaseCount)</strong>
+            </div>
+            <div class="kpi-card kpi-card--warn">
+                <span class="kpi-label">قضايا مسندة لموظفين معطّلين</span>
+                <strong class="kpi-value">@officers.Where(item => !item.IsActive).Sum(item => item.OpenCaseCount)</strong>
+            </div>
         </div>
 
-        <section class="card shadow-sm mb-4" aria-labelledby="officers-heading">
+        <section class="card mb-4" aria-labelledby="officers-heading">
             <div class="card-body">
-                <h2 id="officers-heading" class="h5">أحمال الموظفين</h2>
+                <h2 id="officers-heading" class="h5 workload-section-heading">أحمال الموظفين</h2>
                 <div class="row g-3 my-2">
                     <div class="col-md-8">
                         <label for="workload-search" class="form-label">الاسم أو البريد</label>
@@ -73,17 +76,17 @@
                     </div>
                 </div>
 
-                <div class="table-responsive">
-                    <table class="table align-middle">
+                <div class="table-responsive workload-table-wrap">
+                    <table class="table align-middle mb-0">
                         <caption>الأعداد تشمل القضايا التي يكون الموظف مسؤولًا عنها؛ المشاركة وحدها لا تُحسب كإسناد.</caption>
                         <thead><tr><th scope="col">الموظف</th><th scope="col">الحساب</th><th scope="col">القضايا المفتوحة</th><th scope="col">الإجراء</th></tr></thead>
                         <tbody>
                             @foreach (var officer in FilteredOfficers())
                             {
-                                <tr @key="officer.OfficerId" class="@(selected?.OfficerId == officer.OfficerId ? "table-primary" : null)">
-                                    <td><strong>@officer.FullName</strong><br /><bdi>@officer.Email</bdi></td>
+                                <tr @key="officer.OfficerId" class="@(selected?.OfficerId == officer.OfficerId ? "workload-row--selected" : null)">
+                                    <td><strong>@officer.FullName</strong><br /><bdi class="text-muted small">@officer.Email</bdi></td>
                                     <td><span class="badge @(officer.IsActive ? "bg-success" : "bg-danger")">@(officer.IsActive ? "مفعّل" : "معطّل")</span></td>
-                                    <td>@officer.OpenCaseCount</td>
+                                    <td class="fw-bold">@officer.OpenCaseCount</td>
                                     <td><button type="button" class="btn btn-sm btn-outline-primary" disabled="@Busy"
                                                 @onclick="() => LoadCasesAsync(officer, 0)">عرض القضايا</button></td>
                                 </tr>
@@ -100,16 +103,16 @@
 
         @if (selected is not null)
         {
-            <section class="card shadow-sm" aria-labelledby="cases-heading">
+            <section class="card" aria-labelledby="cases-heading">
                 <div class="card-body">
-                    <h2 id="cases-heading" class="h5">القضايا المفتوحة — @selected.FullName</h2>
+                    <h2 id="cases-heading" class="h5 workload-section-heading">القضايا المفتوحة — @selected.FullName</h2>
                     @if (!selected.IsActive)
                     {
                         <div class="alert alert-warning">هذا الحساب معطّل، وما زالت القضايا التالية مسندة إليه.</div>
                     }
                     @if (loadingCases)
                     {
-                        <p role="status">جارٍ تحميل القضايا...</p>
+                        <div class="loading-state" role="status">جارٍ تحميل القضايا...</div>
                     }
                     else if (casesFailed)
                     {
@@ -117,13 +120,19 @@
                     }
                     else
                     {
-                        <div class="table-responsive">
-                            <table class="table table-striped align-middle">
+                        <div class="table-responsive workload-table-wrap">
+                            <table class="table align-middle mb-0">
                                 <thead><tr><th scope="col">رقم القضية</th><th scope="col">الحالة</th><th scope="col">تاريخ الإنشاء</th><th scope="col">وقت الإسناد</th><th scope="col">الإجراء</th></tr></thead>
                                 <tbody>
                                     @foreach (var item in cases)
                                     {
-                                        <tr @key="item.CaseId"><td><bdi>@item.CaseNumber</bdi></td><td>@StatusText(item.Status)</td><td>@FormatDate(item.CreatedAtUtc)</td><td>@FormatDate(item.AssignedAtUtc)</td><td><a href="@($"/admin/cases/{item.CaseId:D}/reassign")" class="btn btn-sm btn-outline-danger">نقل المسؤولية</a></td></tr>
+                                        <tr @key="item.CaseId">
+                                            <td><span class="wathiq-bdi-pill"><bdi>@item.CaseNumber</bdi></span></td>
+                                            <td>@StatusText(item.Status)</td>
+                                            <td>@FormatDate(item.CreatedAtUtc)</td>
+                                            <td>@FormatDate(item.AssignedAtUtc)</td>
+                                            <td><a href="@($"/admin/cases/{item.CaseId:D}/reassign")" class="btn btn-sm btn-outline-danger">نقل المسؤولية</a></td>
+                                        </tr>
                                     }
                                     @if (cases.Count == 0)
                                     {
@@ -132,9 +141,9 @@
                                 </tbody>
                             </table>
                         </div>
-                        <nav class="d-flex justify-content-center align-items-center gap-3" aria-label="صفحات قضايا الموظف">
+                        <nav class="workload-pagination d-flex justify-content-between align-items-center gap-3" aria-label="صفحات قضايا الموظف">
                             <button type="button" class="btn btn-outline-secondary" disabled="@(Busy || pageIndex == 0)" @onclick="PreviousAsync">السابق</button>
-                            <span aria-live="polite">الصفحة @(pageIndex + 1)</span>
+                            <span class="text-muted small fw-semibold" aria-live="polite">الصفحة @(pageIndex + 1)</span>
                             <button type="button" class="btn btn-outline-secondary" disabled="@(Busy || !hasMore)" @onclick="NextAsync">التالي</button>
                         </nav>
                     }
