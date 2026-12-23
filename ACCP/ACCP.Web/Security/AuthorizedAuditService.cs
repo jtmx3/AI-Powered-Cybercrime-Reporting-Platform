@@ -471,9 +471,21 @@ public sealed class AuthorizedAuditService : IAuditService
 
             // Fail-closed for historical ReporterIdentityDisclosed records whose reporter identity
             // cannot be resolved from CyberCaseId, EntityId, or another trusted reference:
-            // preserve independent staff actor fields while replacing Description/FailureReason with generic text.
+            // - If the actor holds the USER role (even alongside OFFICER/ADMIN/SUPERVISOR), we cannot prove
+            //   they are independent of the target reporter, so apply full reporter redaction.
+            // - If the actor is genuinely independent staff (no USER role), preserve staff accountability
+            //   while replacing Description/FailureReason with generic non-identifying text.
             if (log.Action == AuditAction.ReporterIdentityDisclosed && !hasResolvedTargetUser)
             {
+                if (actorHasUserRole || emailHasUserRole)
+                {
+                    log.ActorEmail = null;
+                    log.ActorUserId = null;
+                    log.IpAddress = null;
+                    log.UserAgent = null;
+                    log.ActorRole = IdentityRoles.User;
+                }
+
                 log.CyberCaseId = null;
                 log.EntityId = null;
                 log.Description = "تم إخفاء تفاصيل سجل الإفصاح التاريخي حمايةً لخصوصية المشتكي.";
