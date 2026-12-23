@@ -209,18 +209,22 @@ public sealed class EnableTwoFactorModel : PageModel
                     }
                     Ensure(await _users.ResetAccessFailedCountAsync(currentUser));
                     Ensure(await _users.UpdateSecurityStampAsync(currentUser));
+                    var hasUserRole = roles.Contains(IdentityRoles.User);
                     await _audit.WriteAsync(new AuditLogRequest
                     {
                         Action = AuditAction.TwoFactorEnabled,
-                        ActorUserId = currentUser.Id, ActorEmail = currentUser.Email,
-                        ActorRole = roles.Contains(IdentityRoles.Admin) ? IdentityRoles.Admin : IdentityRoles.Officer,
+                        ActorUserId = currentUser.Id,
+                        ActorEmail = hasUserRole ? null : currentUser.Email,
+                        ActorRole = hasUserRole
+                            ? IdentityRoles.User
+                            : roles.Contains(IdentityRoles.Admin) ? IdentityRoles.Admin : IdentityRoles.Officer,
                         EntityType = nameof(ApplicationUser), EntityId = currentUser.Id,
                         Description = isOfficer
                             ? "تم تفعيل المصادقة الثنائية بكود تطبيق التحقق لحساب الموظف."
                             : "تم تفعيل المصادقة الثنائية وإنشاء رموز الاسترداد للحساب.",
                         IsSuccessful = true,
-                        IpAddress = ipAddress,
-                        UserAgent = userAgent,
+                        IpAddress = hasUserRole ? null : ipAddress,
+                        UserAgent = hasUserRole ? null : userAgent,
                         CorrelationId = operationKey
                     }, ct);
 

@@ -278,7 +278,8 @@ public sealed class AuditService : IAuditService
                     .Select(cyberCase => cyberCase.Id);
 
             // Only staff roles (ADMIN/OFFICER/SUPERVISOR) are searchable by actor identity,
-            // and never on cases owned by that actor as the reporter (dual-role accounts).
+            // never on cases owned by that actor as the reporter, and never on auth/2FA/logout
+            // events for accounts that also hold the USER role.
             IQueryable<Guid> staffUserIds =
                 _dbContext.UserRoles
                     .Join(
@@ -292,6 +293,16 @@ public sealed class AuditService : IAuditService
                         x.Name == "SUPERVISOR")
                     .Select(x => x.UserId);
 
+            IQueryable<Guid> usersWithUserRoleIds =
+                _dbContext.UserRoles
+                    .Join(
+                        _dbContext.Roles,
+                        ur => ur.RoleId,
+                        r => r.Id,
+                        (ur, r) => new { ur.UserId, r.Name })
+                    .Where(x => x.Name == "USER")
+                    .Select(x => x.UserId);
+
             if (Guid.TryParse(
                     cleanSearchTerm,
                     out Guid searchedId))
@@ -300,6 +311,13 @@ public sealed class AuditService : IAuditService
                     (auditLog.ActorRole != "USER" &&
                      auditLog.ActorUserId == searchedId &&
                      staffUserIds.Contains(searchedId) &&
+                     !((auditLog.Action == AuditAction.UserLoggedIn ||
+                        auditLog.Action == AuditAction.UserLoginFailed ||
+                        auditLog.Action == AuditAction.UserLoggedOut ||
+                        auditLog.Action == AuditAction.TwoFactorEnabled ||
+                        auditLog.Action == AuditAction.TwoFactorRecoveryCodesRegenerated ||
+                        auditLog.Action == AuditAction.TwoFactorDisabled) &&
+                       usersWithUserRoleIds.Contains(searchedId)) &&
                      !(auditLog.CyberCaseId.HasValue &&
                        _dbContext.CyberCases.Any(c =>
                            c.Id == auditLog.CyberCaseId.Value &&
@@ -307,12 +325,27 @@ public sealed class AuditService : IAuditService
                     auditLog.CyberCaseId == searchedId ||
                     (auditLog.EntityId == searchedId &&
                      (auditLog.EntityType != "ApplicationUser" ||
-                      staffUserIds.Contains(searchedId))) ||
+                      (staffUserIds.Contains(searchedId) &&
+                       !((auditLog.Action == AuditAction.UserLoggedIn ||
+                          auditLog.Action == AuditAction.UserLoginFailed ||
+                          auditLog.Action == AuditAction.UserLoggedOut ||
+                          auditLog.Action == AuditAction.TwoFactorEnabled ||
+                          auditLog.Action == AuditAction.TwoFactorRecoveryCodesRegenerated ||
+                          auditLog.Action == AuditAction.TwoFactorDisabled) &&
+                         usersWithUserRoleIds.Contains(searchedId))))) ||
                     (auditLog.ActorRole != "USER" &&
                      auditLog.ActorRole != "UNKNOWN" &&
                      auditLog.ActorEmail != null &&
                      auditLog.ActorEmail.Contains(
                          cleanSearchTerm) &&
+                     !((auditLog.Action == AuditAction.UserLoggedIn ||
+                        auditLog.Action == AuditAction.UserLoginFailed ||
+                        auditLog.Action == AuditAction.UserLoggedOut ||
+                        auditLog.Action == AuditAction.TwoFactorEnabled ||
+                        auditLog.Action == AuditAction.TwoFactorRecoveryCodesRegenerated ||
+                        auditLog.Action == AuditAction.TwoFactorDisabled) &&
+                       auditLog.ActorUserId.HasValue &&
+                       usersWithUserRoleIds.Contains(auditLog.ActorUserId.Value)) &&
                      !(auditLog.CyberCaseId.HasValue &&
                        auditLog.ActorUserId.HasValue &&
                        _dbContext.CyberCases.Any(c =>
@@ -339,6 +372,14 @@ public sealed class AuditService : IAuditService
                      auditLog.ActorEmail != null &&
                      auditLog.ActorEmail.Contains(
                          cleanSearchTerm) &&
+                     !((auditLog.Action == AuditAction.UserLoggedIn ||
+                        auditLog.Action == AuditAction.UserLoginFailed ||
+                        auditLog.Action == AuditAction.UserLoggedOut ||
+                        auditLog.Action == AuditAction.TwoFactorEnabled ||
+                        auditLog.Action == AuditAction.TwoFactorRecoveryCodesRegenerated ||
+                        auditLog.Action == AuditAction.TwoFactorDisabled) &&
+                       auditLog.ActorUserId.HasValue &&
+                       usersWithUserRoleIds.Contains(auditLog.ActorUserId.Value)) &&
                      !(auditLog.CyberCaseId.HasValue &&
                        auditLog.ActorUserId.HasValue &&
                        _dbContext.CyberCases.Any(c =>

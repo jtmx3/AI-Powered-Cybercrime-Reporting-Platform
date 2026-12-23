@@ -895,6 +895,181 @@ public sealed class ExecutionStrategyTransactionTests
     }
 
     [Fact]
+    public async Task Rollback_PreExistingModifiedEntity_RestoresCurrentValuesOriginalValuesAndIsModifiedFlags()
+    {
+        var fault = new FaultInjectingTransactionInterceptor();
+        await using var env = await TestEnvironment.CreateAsync(fault);
+        var ids = await env.SeedUsersAsync();
+        var seededCase = await env.SeedAssignedCaseAsync(ids.ReporterId, ids.Officer1Id, ids.Officer1Email);
+
+        await using var scope = env.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
+
+        var trackedCase = await db.CyberCases.SingleAsync(c => c.Id == seededCase.Id);
+        var originalTitle = trackedCase.Title;
+        var originalDescription = trackedCase.Description;
+
+        // Modify ONLY Title before entering the transaction (so EntityState == Modified,
+        // Title.IsModified == true, Description.IsModified == false).
+        const string preAttemptTitle = "Pre-Attempt Intentional Title Edit";
+        trackedCase.Title = preAttemptTitle;
+        db.ChangeTracker.DetectChanges();
+        Assert.Equal(EntityState.Modified, db.Entry(trackedCase).State);
+        Assert.True(db.Entry(trackedCase).Property(c => c.Title).IsModified);
+        Assert.False(db.Entry(trackedCase).Property(c => c.Description).IsModified);
+
+        var result = await db.ExecuteInRetryableTransactionAsync<bool>(
+            isolationLevel: null,
+            async ct =>
+            {
+                // Further mutate Title AND Description, then SaveChanges inside the transaction
+                // so EF Core AcceptAllChanges overwrites OriginalValues and clears IsModified!
+                trackedCase.Title = "Inside-Tx Rolled-Back Title";
+                trackedCase.Description = "Inside-Tx Rolled-Back Description";
+                await db.SaveChangesAsync(ct);
+
+                Assert.Equal(EntityState.Unchanged, db.Entry(trackedCase).State);
+                Assert.False(db.Entry(trackedCase).Property(c => c.Title).IsModified);
+                Assert.False(db.Entry(trackedCase).Property(c => c.Description).IsModified);
+
+                return TransactionOutcome<bool>.Rollback(false);
+            },
+            _ => Task.FromResult(new ExecutionResult<bool>(false, false)),
+            clearChangeTrackerBeforeAttempt: false);
+
+        Assert.False(result);
+
+        // Verify exact restoration of EntityState, CurrentValues, OriginalValues, and per-property IsModified!
+        var entry = db.Entry(trackedCase);
+        Assert.Equal(EntityState.Modified, entry.State);
+        Assert.Equal(preAttemptTitle, trackedCase.Title);
+        Assert.Equal(preAttemptTitle, entry.CurrentValues.GetValue<string>(nameof(CyberCase.Title)));
+        Assert.Equal(originalTitle, entry.OriginalValues.GetValue<string>(nameof(CyberCase.Title)));
+        Assert.True(entry.Property(c => c.Title).IsModified);
+
+        Assert.Equal(originalDescription, trackedCase.Description);
+        Assert.Equal(originalDescription, entry.CurrentValues.GetValue<string>(nameof(CyberCase.Description)));
+        Assert.Equal(originalDescription, entry.OriginalValues.GetValue<string>(nameof(CyberCase.Description)));
+        Assert.False(entry.Property(c => c.Description).IsModified);
+
+        // Subsequent SaveChanges outside the transaction must persist ONLY the pre-attempt Title edit,
+        // never the rolled-back Title or Description!
+        var persisted = await db.SaveChangesAsync();
+        Assert.Equal(1, persisted);
+
+        await using var verifyScope = env.Services.CreateAsyncScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+        var finalCase = await verifyDb.CyberCases.AsNoTracking().SingleAsync(c => c.Id == seededCase.Id);
+        Assert.Equal(preAttemptTitle, finalCase.Title);
+        Assert.Equal(originalDescription, finalCase.Description);
+    }
+
+    [Fact]
+    public async Task Rollback_PreExistingRelationshipsChangedOrRemoved_RestoresNavigationAndForeignKeys()
+    {
+        var fault = new FaultInjectingTransactionInterceptor();
+        await using var env = await TestEnvironment.CreateAsync(fault);
+        var ids = await env.SeedUsersAsync();
+        var caseA = await env.SeedAssignedCaseAsync(ids.ReporterId, ids.Officer1Id, ids.Officer1Email);
+        var caseB = await env.SeedAssignedCaseAsync(ids.ReporterId, ids.Officer1Id, ids.Officer1Email);
+
+        Guid noteToReparentId;
+        Guid noteToRemoveId;
+        await using (var seedScope = env.Services.CreateAsyncScope())
+        {
+            var seedDb = seedScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+            var note1 = new CaseNote
+            {
+                Id = Guid.NewGuid(),
+                CyberCaseId = caseA.Id,
+                Content = "Existing note 1",
+                OfficerId = ids.Officer1Id,
+                OfficerEmail = ids.Officer1Email,
+                CreatedAtUtc = DateTime.UtcNow
+            };
+            var note2 = new CaseNote
+            {
+                Id = Guid.NewGuid(),
+                CyberCaseId = caseA.Id,
+                Content = "Existing note 2",
+                OfficerId = ids.Officer1Id,
+                OfficerEmail = ids.Officer1Email,
+                CreatedAtUtc = DateTime.UtcNow
+            };
+            seedDb.Set<CaseNote>().AddRange(note1, note2);
+            await seedDb.SaveChangesAsync();
+            noteToReparentId = note1.Id;
+            noteToRemoveId = note2.Id;
+        }
+
+        await using var scope = env.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
+
+        // Pre-load both cases WITH their InternalNotes collection navigations.
+        var trackedCaseA = await db.CyberCases
+            .Include(c => c.InternalNotes)
+            .SingleAsync(c => c.Id == caseA.Id);
+        var trackedCaseB = await db.CyberCases
+            .Include(c => c.InternalNotes)
+            .SingleAsync(c => c.Id == caseB.Id);
+
+        var noteToReparent = trackedCaseA.InternalNotes.Single(n => n.Id == noteToReparentId);
+        var noteToRemove = trackedCaseA.InternalNotes.Single(n => n.Id == noteToRemoveId);
+
+        var result = await db.ExecuteInRetryableTransactionAsync<bool>(
+            isolationLevel: null,
+            async ct =>
+            {
+                // 1) Re-parent an existing related entity from caseA to caseB.
+                trackedCaseA.InternalNotes.Remove(noteToReparent);
+                noteToReparent.CyberCaseId = trackedCaseB.Id;
+                noteToReparent.CyberCase = trackedCaseB;
+                trackedCaseB.InternalNotes.Add(noteToReparent);
+
+                // 2) Remove another existing related entity from caseA and delete it.
+                trackedCaseA.InternalNotes.Remove(noteToRemove);
+                db.Set<CaseNote>().Remove(noteToRemove);
+
+                await db.SaveChangesAsync(ct);
+
+                Assert.Empty(trackedCaseA.InternalNotes);
+                Assert.Contains(noteToReparent, trackedCaseB.InternalNotes);
+                Assert.Equal(EntityState.Detached, db.Entry(noteToRemove).State);
+
+                return TransactionOutcome<bool>.Rollback(false);
+            },
+            _ => Task.FromResult(new ExecutionResult<bool>(false, false)),
+            clearChangeTrackerBeforeAttempt: false);
+
+        Assert.False(result);
+
+        // Both pre-existing relationships must be fully restored in memory and ChangeTracker!
+        Assert.Equal(2, trackedCaseA.InternalNotes.Count);
+        Assert.Contains(noteToReparent, trackedCaseA.InternalNotes);
+        Assert.Contains(noteToRemove, trackedCaseA.InternalNotes);
+        Assert.Empty(trackedCaseB.InternalNotes);
+
+        Assert.Equal(caseA.Id, noteToReparent.CyberCaseId);
+        Assert.Same(trackedCaseA, noteToReparent.CyberCase);
+        Assert.Equal(EntityState.Unchanged, db.Entry(noteToReparent).State);
+        Assert.Equal(caseA.Id, db.Entry(noteToReparent).OriginalValues.GetValue<Guid>(nameof(CaseNote.CyberCaseId)));
+
+        Assert.Equal(caseA.Id, noteToRemove.CyberCaseId);
+        Assert.Same(trackedCaseA, noteToRemove.CyberCase);
+        Assert.Equal(EntityState.Unchanged, db.Entry(noteToRemove).State);
+        Assert.Equal(caseA.Id, db.Entry(noteToRemove).OriginalValues.GetValue<Guid>(nameof(CaseNote.CyberCaseId)));
+
+        // SaveChanges outside the transaction must persist ZERO unintended relationship changes.
+        Assert.Equal(0, await db.SaveChangesAsync());
+
+        await using var verifyScope = env.Services.CreateAsyncScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+        var dbNotes = await verifyDb.Set<CaseNote>().AsNoTracking().ToListAsync();
+        Assert.Equal(2, dbNotes.Count);
+        Assert.All(dbNotes, note => Assert.Equal(caseA.Id, note.CyberCaseId));
+    }
+
+    [Fact]
     public async Task OperationCorrelationKey_PreservesHttpTraceId_FitsAuditHashChainLimit_AndMatchesHasCommittedAudit()
     {
         var fault = new FaultInjectingTransactionInterceptor();

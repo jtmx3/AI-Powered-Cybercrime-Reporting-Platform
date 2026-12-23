@@ -835,20 +835,23 @@ textarea.form-control { min-height: 92px; }
     display: inline-flex;
     align-items: center;
     gap: 0.4rem;
-    color: #2DD4BF;
+    color: var(--w-teal-light);
     font-size: 0.78rem;
     font-weight: 700;
     margin-bottom: 0.35rem;
 }
 .register-card-head h1 {
-    margin: 0 0 0.25rem;
-    font-size: 1.38rem;
-    color: #FFFFFF !important;
+    margin: 0 0 0.3rem;
+    font-size: 1.4rem;
+    font-weight: 700;
+    line-height: 1.4;
+    color: var(--w-white) !important;
 }
 .register-card-head p {
     margin: 0;
-    font-size: 0.84rem;
-    color: #CBD5E1;
+    font-size: 0.85rem;
+    line-height: 1.7;
+    color: #D5E0EB;
 }
 .register-card-body {
     padding: 1.75rem 1.85rem;
@@ -856,8 +859,9 @@ textarea.form-control { min-height: 92px; }
 .register-fields { border: 0; margin: 0; padding: 0; }
 .register-field { margin-bottom: 1.05rem; }
 .register-field-help {
-    margin: 0.32rem 0 0;
-    font-size: 0.75rem;
+    margin: 0.35rem 0 0;
+    font-size: 0.76rem;
+    line-height: 1.65;
     color: var(--w-text-muted);
 }
 .register-submit, .register-primary-link {
@@ -870,18 +874,18 @@ textarea.form-control { min-height: 92px; }
     border-radius: 9px;
     background-color: var(--w-teal);
     border: 1px solid var(--w-teal);
-    color: #FFFFFF !important;
-    font-size: 0.92rem;
+    color: var(--w-white) !important;
+    font-size: 0.9rem;
     font-weight: 700;
     cursor: pointer;
     text-decoration: none;
     margin-top: 0.35rem;
-    transition: background-color 0.16s ease, transform 0.16s ease;
+    transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
 }
 .register-submit:hover, .register-primary-link:hover {
     background-color: var(--w-teal-hover);
     border-color: var(--w-teal-hover);
-    color: #FFFFFF !important;
+    color: var(--w-white) !important;
     transform: translateY(-1px);
 }
 .register-submit:disabled { opacity: 0.65; cursor: wait; }
@@ -908,7 +912,7 @@ textarea.form-control { min-height: 92px; }
     height: 46px;
     border-radius: 12px;
     background: var(--w-navy-deep);
-    color: #2DD4BF;
+    color: var(--w-teal-light);
     display: inline-flex;
     align-items: center;
     justify-content: center;

@@ -470,13 +470,23 @@ public class LoginModel : PageModel
             ? attemptedEmail
             : user.Email;
 
-        bool isReporterRole = string.Equals(
-            actorRole,
-            IdentityRoles.User,
-            StringComparison.OrdinalIgnoreCase);
+        bool hasUserRole =
+            user is not null &&
+            await _userManager.IsInRoleAsync(user, IdentityRoles.User);
+
+        bool isReporterActor =
+            hasUserRole ||
+            string.Equals(
+                actorRole,
+                IdentityRoles.User,
+                StringComparison.OrdinalIgnoreCase);
+
+        string auditedRole = isReporterActor
+            ? IdentityRoles.User
+            : actorRole;
 
         string? auditedActorEmail =
-            actorRole is IdentityRoles.Admin or IdentityRoles.Officer
+            !isReporterActor && auditedRole is IdentityRoles.Admin or IdentityRoles.Officer
                 ? actorEmail
                 : null;
 
@@ -484,20 +494,20 @@ public class LoginModel : PageModel
             new AuditLogRequest
             {
                 Action = action,
-                ActorUserId = user?.Id,
+                ActorUserId = isReporterActor ? null : user?.Id,
                 ActorEmail = auditedActorEmail,
-                ActorRole = actorRole,
+                ActorRole = auditedRole,
                 EntityType = nameof(ApplicationUser),
-                EntityId = user?.Id,
+                EntityId = isReporterActor ? null : user?.Id,
                 Description = isSuccessful
                     ? "تم تسجيل الدخول بنجاح."
                     : "فشلت محاولة تسجيل الدخول.",
                 IsSuccessful = isSuccessful,
                 FailureReason = failureReason,
-                IpAddress = isReporterRole
+                IpAddress = isReporterActor
                     ? null
                     : HttpContext.Connection.RemoteIpAddress?.ToString(),
-                UserAgent = isReporterRole
+                UserAgent = isReporterActor
                     ? null
                     : Request.Headers["User-Agent"].ToString(),
                 CorrelationId = HttpContext.TraceIdentifier

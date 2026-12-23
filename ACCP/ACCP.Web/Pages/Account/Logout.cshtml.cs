@@ -69,13 +69,20 @@ public class LogoutModel : PageModel
             await _userManager.UpdateSecurityStampAsync(currentUser);
         }
 
+        bool hasUserRole =
+            User.IsInRole(IdentityRoles.User) ||
+            (currentUser is not null &&
+             await _userManager.IsInRoleAsync(currentUser, IdentityRoles.User));
+
         await _signInManager.SignOutAsync();
 
-        bool isStaffRole =
-            actorRole is IdentityRoles.Admin or IdentityRoles.Officer;
+        string auditedRole = hasUserRole ? IdentityRoles.User : actorRole;
+        bool isPureStaffRole =
+            !hasUserRole &&
+            auditedRole is IdentityRoles.Admin or IdentityRoles.Officer;
 
         string? auditedActorEmail =
-            isStaffRole
+            isPureStaffRole
                 ? actorEmail
                 : null;
 
@@ -83,16 +90,16 @@ public class LogoutModel : PageModel
             new AuditLogRequest
             {
                 Action = AuditAction.UserLoggedOut,
-                ActorUserId = actorUserId,
+                ActorUserId = isPureStaffRole ? actorUserId : null,
                 ActorEmail = auditedActorEmail,
-                ActorRole = actorRole,
+                ActorRole = auditedRole,
                 EntityType = nameof(ApplicationUser),
-                EntityId = actorUserId,
+                EntityId = isPureStaffRole ? actorUserId : null,
                 Description =
                     "تم تسجيل الخروج بنجاح.",
                 IsSuccessful = true,
-                IpAddress = isStaffRole ? ipAddress : null,
-                UserAgent = isStaffRole ? userAgent : null,
+                IpAddress = isPureStaffRole ? ipAddress : null,
+                UserAgent = isPureStaffRole ? userAgent : null,
                 CorrelationId = correlationId
             });
 

@@ -252,22 +252,15 @@ public static class ExecutionStrategyTransactionExtensions
                 newlyTrackedEntries.Select(entry => entry.Entity),
                 ReferenceEqualityComparer.Instance);
 
-            // 1) Clean navigation references on pre-attempt tracked entities BEFORE detaching
-            //    newly tracked entities so EF Core fixup cannot re-track or cascade-delete them.
-            foreach (var (entity, prior) in preAttemptSnapshot)
+            // 1) Strip newly tracked entities from pre-attempt navigations BEFORE detaching them
+            //    so EF Core fixup cannot re-track or cascade-delete them.
+            foreach (var (entity, _) in preAttemptSnapshot)
             {
                 var entry = context.Entry(entity);
 
                 foreach (var reference in entry.References)
                 {
-                    if (prior.LoadedReferences.TryGetValue(reference.Metadata.Name, out var priorTarget))
-                    {
-                        if (!ReferenceEquals(reference.CurrentValue, priorTarget))
-                        {
-                            reference.CurrentValue = priorTarget;
-                        }
-                    }
-                    else if (reference.CurrentValue is not null && newlyTracked.Contains(reference.CurrentValue))
+                    if (reference.CurrentValue is not null && newlyTracked.Contains(reference.CurrentValue))
                     {
                         reference.CurrentValue = null;
                     }
@@ -280,16 +273,10 @@ public static class ExecutionStrategyTransactionExtensions
                         continue;
                     }
 
-                    var hasPriorCollection = prior.LoadedCollections.TryGetValue(
-                        collection.Metadata.Name,
-                        out var priorItems);
-
                     var toRemove = new List<object>();
                     foreach (var item in collection.CurrentValue)
                     {
-                        if (item is not null &&
-                            (newlyTracked.Contains(item) ||
-                             (hasPriorCollection && !priorItems!.Contains(item))))
+                        if (item is not null && newlyTracked.Contains(item))
                         {
                             toRemove.Add(item);
                         }
@@ -346,6 +333,76 @@ public static class ExecutionStrategyTransactionExtensions
                         {
                             property.IsModified = prior.ModifiedProperties.Contains(property.Metadata.Name);
                         }
+                    }
+                }
+            }
+
+            // 4) Restore pre-attempt reference and collection relationships (including re-adding
+            //    existing items removed or re-parented inside the rolled-back transaction),
+            //    then re-enforce the exact pre-attempt EntityState and IsModified flags.
+            foreach (var (entity, prior) in preAttemptSnapshot)
+            {
+                var entry = context.Entry(entity);
+
+                foreach (var reference in entry.References)
+                {
+                    if (prior.LoadedReferences.TryGetValue(reference.Metadata.Name, out var priorTarget) &&
+                        !ReferenceEquals(reference.CurrentValue, priorTarget))
+                    {
+                        reference.CurrentValue = priorTarget;
+                    }
+                }
+
+                foreach (var collection in entry.Collections)
+                {
+                    if (!prior.LoadedCollections.TryGetValue(collection.Metadata.Name, out var priorItems) ||
+                        collection.CurrentValue is null)
+                    {
+                        continue;
+                    }
+
+                    var currentItems = new HashSet<object>(ReferenceEqualityComparer.Instance);
+                    var extras = new List<object>();
+                    foreach (var item in collection.CurrentValue)
+                    {
+                        if (item is null)
+                        {
+                            continue;
+                        }
+
+                        currentItems.Add(item);
+                        if (!priorItems.Contains(item))
+                        {
+                            extras.Add(item);
+                        }
+                    }
+
+                    var accessor = collection.Metadata.GetCollectionAccessor();
+                    if (accessor is null)
+                    {
+                        continue;
+                    }
+
+                    foreach (var extra in extras)
+                    {
+                        accessor.Remove(entity, extra);
+                    }
+
+                    foreach (var missing in priorItems)
+                    {
+                        if (!currentItems.Contains(missing))
+                        {
+                            accessor.Add(entity, missing, forMaterialization: false);
+                        }
+                    }
+                }
+
+                entry.State = prior.State;
+                if (prior.State == EntityState.Modified)
+                {
+                    foreach (var property in entry.Properties)
+                    {
+                        property.IsModified = prior.ModifiedProperties.Contains(property.Metadata.Name);
                     }
                 }
             }

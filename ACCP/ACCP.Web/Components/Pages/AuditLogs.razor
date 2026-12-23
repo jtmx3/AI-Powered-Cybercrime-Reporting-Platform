@@ -202,6 +202,11 @@
                             <tbody>
                                 @foreach (AuditLog auditLog in auditLogs)
                                 {
+                                    bool isReporterLog = string.Equals(
+                                        auditLog.ActorRole,
+                                        "USER",
+                                        StringComparison.OrdinalIgnoreCase);
+
                                     <tr @key="auditLog.Id">
                                         <td class="text-nowrap audit-timestamp-cell">
                                             <bdi dir="ltr">@(auditLog.CreatedAtUtc
@@ -232,10 +237,7 @@
 
                                         <td>
                                             <div>
-                                                @(string.Equals(
-                                                    auditLog.ActorRole,
-                                                    "USER",
-                                                    StringComparison.OrdinalIgnoreCase)
+                                                @(isReporterLog
                                                     ? "المشتكي"
                                                     : string.IsNullOrWhiteSpace(
                                                         auditLog.ActorEmail)
@@ -249,7 +251,7 @@
                                         </td>
 
                                         <td>
-                                            @if (auditLog.CyberCaseId.HasValue)
+                                            @if (!isReporterLog && auditLog.CyberCaseId.HasValue)
                                             {
                                                 <a class="btn btn-sm btn-outline-primary mb-1"
                                                    href="@($"/officer/cases/{auditLog.CyberCaseId.Value}")">
@@ -281,11 +283,7 @@
                                                 </div>
                                             }
 
-                                            @if (!string.IsNullOrWhiteSpace(auditLog.IpAddress) &&
-                                                !string.Equals(
-                                                    auditLog.ActorRole,
-                                                    "USER",
-                                                    StringComparison.OrdinalIgnoreCase))
+                                            @if (!isReporterLog && !string.IsNullOrWhiteSpace(auditLog.IpAddress))
                                             {
                                                 <div class="text-muted small mt-1">
                                                     عنوان الشبكة: <bdi dir="ltr">@auditLog.IpAddress</bdi>
@@ -296,7 +294,7 @@
                                         <td>
                                             <div>@GetEntityText(auditLog.EntityType)</div>
 
-                                            @if (auditLog.EntityId.HasValue)
+                                            @if (!isReporterLog && auditLog.EntityId.HasValue)
                                             {
                                                 <code class="small">
                                                     @GetShortId(auditLog.EntityId.Value)

@@ -294,20 +294,24 @@ public sealed class LoginTwoFactorModel : PageModel
 
     private async Task WriteAuditAsync(ApplicationUser user, bool successful, string? reason)
     {
-        var role = await _userManager.IsInRoleAsync(user, IdentityRoles.Admin) ? IdentityRoles.Admin
+        var hasUserRole = await _userManager.IsInRoleAsync(user, IdentityRoles.User);
+        var role = hasUserRole
+            ? IdentityRoles.User
+            : await _userManager.IsInRoleAsync(user, IdentityRoles.Admin) ? IdentityRoles.Admin
             : await _userManager.IsInRoleAsync(user, IdentityRoles.Officer) ? IdentityRoles.Officer : IdentityRoles.User;
-        var isStaffRole = role is IdentityRoles.Admin or IdentityRoles.Officer;
+        var isPureStaffRole = !hasUserRole && role is IdentityRoles.Admin or IdentityRoles.Officer;
         await _audit.WriteAsync(new AuditLogRequest
         {
             Action = successful ? AuditAction.UserLoggedIn : AuditAction.UserLoginFailed,
-            ActorUserId = user.Id,
-            ActorEmail = isStaffRole ? user.Email : null,
+            ActorUserId = isPureStaffRole ? user.Id : null,
+            ActorEmail = isPureStaffRole ? user.Email : null,
             ActorRole = role,
-            EntityType = nameof(ApplicationUser), EntityId = user.Id,
+            EntityType = nameof(ApplicationUser),
+            EntityId = isPureStaffRole ? user.Id : null,
             Description = successful ? "تم تسجيل الدخول بالمصادقة الثنائية." : "فشلت محاولة التحقق من العامل الثاني.",
             IsSuccessful = successful, FailureReason = reason,
-            IpAddress = isStaffRole ? HttpContext.Connection.RemoteIpAddress?.ToString() : null,
-            UserAgent = isStaffRole ? Request.Headers["User-Agent"].ToString() : null,
+            IpAddress = isPureStaffRole ? HttpContext.Connection.RemoteIpAddress?.ToString() : null,
+            UserAgent = isPureStaffRole ? Request.Headers["User-Agent"].ToString() : null,
             CorrelationId = HttpContext.TraceIdentifier
         });
     }

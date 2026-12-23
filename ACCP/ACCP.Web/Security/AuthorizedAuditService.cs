@@ -159,9 +159,12 @@ public sealed class AuthorizedAuditService : IAuditService
         IReadOnlyList<AuditLog> logs,
         CancellationToken cancellationToken)
     {
-        // Identify accounts that hold any staff role so staff accountability remains intact
-        // while pure reporter accounts and dual-role reporter-owned case events are redacted in-memory.
-        var staffUserIds = (await db.UserRoles
+        // Identify accounts that hold the USER role independently of any staff role,
+        // plus accounts that hold staff roles, so:
+        //  - auth/logout/2FA events for ANY user holding USER (including dual-role USER+staff) are redacted
+        //  - events on a case/entity owned by the actor are redacted (including CyberCaseId & EntityId)
+        //  - normal staff actions on OTHER users' cases retain full staff accountability.
+        var allUserRoles = await db.UserRoles
             .AsNoTracking()
             .Join(
                 db.Roles.AsNoTracking(),
@@ -169,12 +172,23 @@ public sealed class AuthorizedAuditService : IAuditService
                 r => r.Id,
                 (ur, r) => new { ur.UserId, r.Name })
             .Where(x =>
+                x.Name == IdentityRoles.User ||
+                x.Name == IdentityRoles.Admin ||
+                x.Name == IdentityRoles.Officer ||
+                x.Name == "SUPERVISOR")
+            .ToListAsync(cancellationToken);
+
+        var usersWithUserRoleIds = allUserRoles
+            .Where(x => x.Name == IdentityRoles.User)
+            .Select(x => x.UserId)
+            .ToHashSet();
+
+        var staffUserIds = allUserRoles
+            .Where(x =>
                 x.Name == IdentityRoles.Admin ||
                 x.Name == IdentityRoles.Officer ||
                 x.Name == "SUPERVISOR")
             .Select(x => x.UserId)
-            .Distinct()
-            .ToListAsync(cancellationToken))
             .ToHashSet();
 
         var candidateUserIds = logs
@@ -205,19 +219,26 @@ public sealed class AuthorizedAuditService : IAuditService
             .Distinct(StringComparer.Ordinal)
             .ToList();
 
-        var reporterOnlyNormalizedEmails = candidateEmails.Count == 0
-            ? new HashSet<string>(StringComparer.Ordinal)
-            : (await db.Users
+        var matchedUsersByEmail = candidateEmails.Count == 0
+            ? []
+            : await db.Users
                 .AsNoTracking()
-                .Where(u => u.NormalizedEmail != null &&
-                            candidateEmails.Contains(u.NormalizedEmail) &&
-                            !staffUserIds.Contains(u.Id))
-                .Select(u => u.NormalizedEmail!)
-                .ToListAsync(cancellationToken))
-                .ToHashSet(StringComparer.Ordinal);
+                .Where(u => u.NormalizedEmail != null && candidateEmails.Contains(u.NormalizedEmail))
+                .Select(u => new { u.Id, Email = u.NormalizedEmail! })
+                .ToListAsync(cancellationToken);
+
+        var reporterOnlyNormalizedEmails = matchedUsersByEmail
+            .Where(u => !staffUserIds.Contains(u.Id))
+            .Select(u => u.Email)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var usersWithUserRoleNormalizedEmails = matchedUsersByEmail
+            .Where(u => usersWithUserRoleIds.Contains(u.Id))
+            .Select(u => u.Email)
+            .ToHashSet(StringComparer.Ordinal);
 
         // Resolve reporter ownership for every case/evidence/intake entity referenced by these logs
-        // so dual-role accounts (USER + OFFICER/ADMIN) acting on their own report are also redacted.
+        // so dual-role accounts (USER + OFFICER/ADMIN/SUPERVISOR) acting on their own report are also redacted.
         var evidenceEntityIds = logs
             .Where(l => string.Equals(l.EntityType, nameof(Evidence), StringComparison.OrdinalIgnoreCase) &&
                         l.EntityId.HasValue && l.EntityId.Value != Guid.Empty)
@@ -328,6 +349,20 @@ public sealed class AuthorizedAuditService : IAuditService
                 !string.IsNullOrWhiteSpace(log.ActorEmail) &&
                 reporterOnlyNormalizedEmails.Contains(log.ActorEmail.Trim().ToUpperInvariant());
 
+            // Independently detect USER role membership for login, logout, and 2FA events
+            // (including dual-role accounts that combine USER with ADMIN/OFFICER/SUPERVISOR).
+            var actorHasUserRole = log.ActorUserId.HasValue && usersWithUserRoleIds.Contains(log.ActorUserId.Value);
+            var entityHasUserRole =
+                string.Equals(log.EntityType, nameof(ApplicationUser), StringComparison.OrdinalIgnoreCase) &&
+                log.EntityId.HasValue &&
+                usersWithUserRoleIds.Contains(log.EntityId.Value);
+            var emailHasUserRole =
+                !string.IsNullOrWhiteSpace(log.ActorEmail) &&
+                usersWithUserRoleNormalizedEmails.Contains(log.ActorEmail.Trim().ToUpperInvariant());
+            var isUserRoleAuthEvent =
+                IsAuthOrTwoFactorAction(log.Action) &&
+                (actorHasUserRole || entityHasUserRole || emailHasUserRole);
+
             Guid? targetReporterId = ResolveTargetReporterId(
                 log,
                 caseReporterById,
@@ -347,6 +382,7 @@ public sealed class AuthorizedAuditService : IAuditService
                 actorIsReporter ||
                 entityIsReporter ||
                 emailBelongsToReporter ||
+                isUserRoleAuthEvent ||
                 actorIsTargetCaseReporter ||
                 log.Action == AuditAction.ReporterIdentityDisclosed)
             {
@@ -354,14 +390,9 @@ public sealed class AuthorizedAuditService : IAuditService
                 log.ActorUserId = null;
                 log.IpAddress = null;
                 log.UserAgent = null;
-                if (string.Equals(log.EntityType, nameof(ApplicationUser), StringComparison.OrdinalIgnoreCase))
-                {
-                    log.EntityId = null;
-                }
-                if (isReporterRole || actorIsReporter || entityIsReporter || actorIsTargetCaseReporter)
-                {
-                    log.ActorRole = IdentityRoles.User;
-                }
+                log.CyberCaseId = null;
+                log.EntityId = null;
+                log.ActorRole = IdentityRoles.User;
             }
             else if (isUnknownRole)
             {
@@ -379,6 +410,15 @@ public sealed class AuthorizedAuditService : IAuditService
             }
         }
     }
+
+    private static bool IsAuthOrTwoFactorAction(AuditAction action) =>
+        action is
+            AuditAction.UserLoggedIn or
+            AuditAction.UserLoginFailed or
+            AuditAction.UserLoggedOut or
+            AuditAction.TwoFactorEnabled or
+            AuditAction.TwoFactorRecoveryCodesRegenerated or
+            AuditAction.TwoFactorDisabled;
 
     private static Guid? ResolveTargetReporterId(
         AuditLog log,

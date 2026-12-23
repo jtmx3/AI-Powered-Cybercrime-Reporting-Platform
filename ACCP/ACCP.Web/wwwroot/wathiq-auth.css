@@ -100,21 +100,21 @@ a:hover { color: var(--w-navy-deep); }
     max-width: 460px;
     background-color: var(--w-white);
     border: 1px solid var(--w-border);
-    border-radius: 16px;
+    border-radius: var(--w-radius-lg);
     overflow: hidden;
-    box-shadow: 0 12px 32px rgba(10, 30, 52, 0.08);
+    box-shadow: var(--w-shadow-md);
 }
 
 .auth-card--wide {
     max-width: 540px;
 }
 
-/* Official Navy Header Band inside Auth Cards (matches Home Hero) */
+/* Official Navy Header Band inside Auth Cards (matches Register & Home Hero) */
 .auth-card-head {
     position: relative;
     overflow: hidden;
-    background: linear-gradient(135deg, #0A1E34 0%, #0F2A47 62%, #17385C 100%);
-    color: #FFFFFF;
+    background: linear-gradient(135deg, var(--w-navy-deep) 0%, var(--w-navy) 62%, var(--w-navy-2) 100%);
+    color: var(--w-white);
     padding: 1.65rem 1.85rem;
 }
 
@@ -146,9 +146,9 @@ a:hover { color: var(--w-navy-deep); }
 
 .auth-card-head h1 {
     margin: 0 0 0.3rem;
-    font-size: 1.42rem;
+    font-size: 1.4rem;
     font-weight: 700;
-    color: #FFFFFF;
+    color: var(--w-white);
     line-height: 1.4;
 }
 
@@ -319,14 +319,14 @@ a:hover { color: var(--w-navy-deep); }
 }
 
 .auth-btn--danger {
-    background-color: #B91C1C;
-    border-color: #B91C1C;
-    color: #FFFFFF;
+    background-color: var(--w-danger);
+    border-color: var(--w-danger);
+    color: var(--w-white);
 }
 .auth-btn--danger:hover {
-    background-color: #991B1B;
-    border-color: #991B1B;
-    color: #FFFFFF;
+    background-color: var(--w-danger-hover);
+    border-color: var(--w-danger-hover);
+    color: var(--w-white);
 }
 
 .auth-btn--ghost {
@@ -388,7 +388,7 @@ a:hover { color: var(--w-navy-deep); }
     border-radius: 10px;
     background-color: var(--w-warn-bg);
     border: 1px solid var(--w-warn-border);
-    border-inline-start: 4px solid #D97706;
+    border-inline-start: 4px solid var(--w-warn-accent);
     font-size: 0.78rem;
     color: var(--w-warn-text);
     line-height: 1.7;
