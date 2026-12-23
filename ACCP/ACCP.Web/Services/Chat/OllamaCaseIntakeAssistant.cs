@@ -108,19 +108,20 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
             string.Equals(result.DoneReason, "length", StringComparison.OrdinalIgnoreCase))
         {
             _logger.LogWarning(
-                "Ollama returned empty or truncated final content. Retrying once without an explicit think setting. Model: {Model}. Thinking length: {ThinkingLength}. Done reason: {DoneReason}.",
+                "Ollama returned empty or truncated final content. Retrying once with thinking disabled and a larger output budget. Model: {Model}. Thinking length: {ThinkingLength}. Done reason: {DoneReason}.",
                 _options.Model,
                 result.ThinkingLength,
                 result.DoneReason);
 
-            // Some local model templates do not honor think=false consistently.
-            // Retry once with Ollama's model default; never expose its thinking field.
+            // Keep thinking disabled: when generation stops at the token limit,
+            // removing this setting can spend the larger retry budget on reasoning
+            // again instead of producing the final message.
             var fallbackRequest = request with
             {
-                Think = null,
+                Think = false,
                 Options = new OllamaGenerationOptions(
                     Temperature: 0.2,
-                    NumPredict: 1200)
+                    NumPredict: 2048)
             };
             result = await SendChatRequestAsync(
                 endpoint,

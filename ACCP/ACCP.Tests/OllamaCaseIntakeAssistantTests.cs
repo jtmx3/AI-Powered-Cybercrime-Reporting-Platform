@@ -57,7 +57,7 @@ public sealed class OllamaCaseIntakeAssistantTests
     }
 
     [Fact]
-    public async Task ReplyAsync_RetriesEmptyContentWithoutForcingThinkingMode()
+    public async Task ReplyAsync_RetriesEmptyContentWithThinkingDisabled()
     {
         var calls = 0;
         string? fallbackRequestJson = null;
@@ -81,8 +81,8 @@ public sealed class OllamaCaseIntakeAssistantTests
         Assert.Equal(2, calls);
         Assert.NotNull(fallbackRequestJson);
         using var fallback = JsonDocument.Parse(fallbackRequestJson!);
-        Assert.False(fallback.RootElement.TryGetProperty("think", out _));
-        Assert.Equal(1200, fallback.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32());
+        Assert.False(fallback.RootElement.GetProperty("think").GetBoolean());
+        Assert.Equal(2048, fallback.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32());
     }
 
     [Fact]
@@ -109,8 +109,8 @@ public sealed class OllamaCaseIntakeAssistantTests
         Assert.Equal(2, calls);
         Assert.NotNull(fallbackRequestJson);
         using var fallback = JsonDocument.Parse(fallbackRequestJson!);
-        Assert.False(fallback.RootElement.TryGetProperty("think", out _));
-        Assert.Equal(1200, fallback.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32());
+        Assert.False(fallback.RootElement.GetProperty("think").GetBoolean());
+        Assert.Equal(2048, fallback.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32());
     }
 
     [Fact]
