@@ -53,7 +53,6 @@ public sealed class OllamaAssistantOptions
 public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
 {
     private const int MaxResponseCharacters = 256 * 1024;
-    private static readonly JsonElement ResponseSchema = CreateResponseSchema();
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true
@@ -100,7 +99,8 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
             _options.Model,
             messages,
             Stream: false,
-            Format: ResponseSchema,
+            Format: "json",
+            Think: false,
             Options: new OllamaGenerationOptions(Temperature: 0.2, NumPredict: 700));
 
         HttpResponseMessage response;
@@ -156,9 +156,32 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
                     .GetProperty("content")
                     .GetString();
 
-                if (string.IsNullOrWhiteSpace(content) || content.Length > 32_000)
+                if (string.IsNullOrWhiteSpace(content))
                 {
-                    LogInvalidResponse("EmptyOrOversizedMessageContent");
+                    var thinkingLength = outerJson.RootElement
+                        .GetProperty("message")
+                        .TryGetProperty("thinking", out var thinkingElement) &&
+                        thinkingElement.ValueKind == JsonValueKind.String
+                            ? thinkingElement.GetString()?.Length ?? 0
+                            : 0;
+                    var doneReason = outerJson.RootElement.TryGetProperty("done_reason", out var doneReasonElement) &&
+                                     doneReasonElement.ValueKind == JsonValueKind.String
+                        ? doneReasonElement.GetString()
+                        : "unknown";
+                    _logger.LogWarning(
+                        "Ollama reply rejected. Failure code: EmptyMessageContent. Model: {Model}. Thinking length: {ThinkingLength}. Done reason: {DoneReason}. No reply text was logged.",
+                        _options.Model,
+                        thinkingLength,
+                        doneReason);
+                    throw InvalidModelResponse();
+                }
+
+                if (content.Length > 32_000)
+                {
+                    _logger.LogWarning(
+                        "Ollama reply rejected. Failure code: OversizedMessageContent. Model: {Model}. Content length: {ContentLength}. No reply text was logged.",
+                        _options.Model,
+                        content.Length);
                     throw InvalidModelResponse();
                 }
 
@@ -243,42 +266,6 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
             failureCode,
             _options.Model);
 
-    private static JsonElement CreateResponseSchema()
-    {
-        using var document = JsonDocument.Parse("""
-            {
-              "type": "object",
-              "properties": {
-                "message": { "type": "string" },
-                "assessment": {
-                  "anyOf": [
-                    { "type": "null" },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "title": { "type": "string" },
-                        "summary": { "type": "string" },
-                        "incidentType": {
-                          "type": "string",
-                          "enum": ["Blackmail", "Fraud", "AccountHacking", "IdentityTheft", "Threat", "Other"]
-                        },
-                        "riskPercentage": { "type": "number", "minimum": 0, "maximum": 100 },
-                        "riskExplanation": { "type": "string" }
-                      },
-                      "required": ["title", "summary", "incidentType", "riskPercentage", "riskExplanation"],
-                      "additionalProperties": false
-                    }
-                  ]
-                }
-              },
-              "required": ["message", "assessment"],
-              "additionalProperties": false
-            }
-            """);
-
-        return document.RootElement.Clone();
-    }
-
     private static string BuildSystemPrompt() =>
         IntakeSystemPromptPolicy.SystemPrompt + """
 
@@ -316,7 +303,8 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
         string Model,
         IReadOnlyList<OllamaMessage> Messages,
         bool Stream,
-        JsonElement Format,
+        string Format,
+        [property: JsonPropertyName("think")] bool Think,
         OllamaGenerationOptions Options);
 
     private sealed record ModelReply(string? Message, ModelAssessment? Assessment);
