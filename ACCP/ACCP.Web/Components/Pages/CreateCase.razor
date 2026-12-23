@@ -1356,6 +1356,7 @@
         var token = context.Token;
         var operationId = pendingOperationId;
         var replyConfirmed = false;
+        var failureStage = "request-preparation";
 
         busy = true;
         error = string.Empty;
@@ -1369,9 +1370,11 @@
                 activeConversationId ??= Guid.NewGuid();
                 var id = activeConversationId.Value;
 
+                failureStage = "create-or-load-conversation";
                 await ConversationService.CreateAsync(id, token);
                 if (!IsCurrent(version)) return;
 
+                failureStage = "save-reporter-message";
                 var savedMessage = await ConversationService.AppendReporterMessageAsync(
                     id,
                     operationId,
@@ -1379,17 +1382,23 @@
                     token);
                 if (!IsCurrent(version)) return;
 
+                // AppendReporterMessageAsync has committed the reporter message.
+                // Mark it saved before optional media processing so a later media
+                // failure never tells the reporter that the text may be unsaved.
+                pendingSaved = true;
+                loadedKey = id.ToString("D");
+
                 if (pendingMessageIndex >= 0 && pendingMessageIndex < messages.Count)
                 {
                     messages[pendingMessageIndex] = messages[pendingMessageIndex] with { MessageId = savedMessage.Id };
+                    failureStage = "save-message-attachments";
                     await PersistPendingMediaToDatabaseAsync(id, savedMessage.Id, pendingMessageIndex, token);
                 }
 
-                pendingSaved = true;
-                loadedKey = id.ToString("D");
                 Navigation.NavigateTo(ConversationUrl, replace: true);
             }
 
+            failureStage = "validate-pending-turn";
             if (activeConversationId is not { } conversationId || operationId == Guid.Empty)
                 throw new InvalidOperationException("Invalid pending conversation turn.");
 
@@ -1402,10 +1411,12 @@
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromSeconds(210));
 
+            failureStage = "generate-assistant-reply";
             await AssistantWorkflow.ReplyAsync(conversationId, operationId, timeout.Token).WaitAsync(timeout.Token);
             if (!IsCurrent(version)) return;
 
             replyConfirmed = true;
+            failureStage = "restore-saved-conversation";
             await RestoreConversationAsync(conversationId, version, token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -1420,7 +1431,14 @@
         }
         catch (Exception exception) when (IsCurrent(version))
         {
-            Logger.LogWarning("Intake turn unavailable. Failure category: {Category}", exception.GetType().Name);
+            var sqlErrorNumber = exception.GetBaseException() is Microsoft.Data.SqlClient.SqlException sqlException
+                ? sqlException.Number
+                : (int?)null;
+            Logger.LogWarning(
+                "Intake turn failed at stage {Stage}. Failure category: {Category}. SQL error number: {SqlErrorNumber}.",
+                failureStage,
+                exception.GetType().Name,
+                sqlErrorNumber);
             assessment = null;
             assessmentId = null;
             error = replyConfirmed
