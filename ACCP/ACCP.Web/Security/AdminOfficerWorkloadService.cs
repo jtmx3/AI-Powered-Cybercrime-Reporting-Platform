@@ -12,7 +12,8 @@ public sealed record OfficerWorkloadSummary(
     string Email,
     bool IsActive,
     bool HasAdminRole,
-    int OpenCaseCount);
+    int OpenCaseCount,
+    bool IsIdentityRedacted = false);
 
 public sealed record OfficerOpenCaseSummary(
     Guid CaseId,
@@ -74,8 +75,20 @@ public sealed class AdminOfficerWorkloadService
                 })
             .Where(item => item.Name == IdentityRoles.Admin)
             .Select(item => item.UserId);
+        var reporterIds = db.UserRoles
+            .Join(
+                db.Roles,
+                membership => membership.RoleId,
+                role => role.Id,
+                (membership, role) => new
+                {
+                    membership.UserId,
+                    role.Name
+                })
+            .Where(item => item.Name == IdentityRoles.User)
+            .Select(item => item.UserId);
 
-        return await db.Users
+        var rows = await db.Users
             .AsNoTracking()
             .Where(user => officerIds.Contains(user.Id))
             .Select(user => new
@@ -85,6 +98,7 @@ public sealed class AdminOfficerWorkloadService
                 Email = user.Email ?? string.Empty,
                 user.IsActive,
                 HasAdminRole = adminIds.Contains(user.Id),
+                IsIdentityRedacted = reporterIds.Contains(user.Id),
                 OpenCaseCount = db.CyberCases.Count(item =>
                     item.Path == CasePath.FormalReport &&
                     item.AssignedOfficerId == user.Id &&
@@ -93,14 +107,17 @@ public sealed class AdminOfficerWorkloadService
             })
             .OrderByDescending(item => item.OpenCaseCount)
             .ThenBy(item => item.Id)
-            .Select(item => new OfficerWorkloadSummary(
-                item.Id,
-                item.FullName,
-                item.Email,
-                item.IsActive,
-                item.HasAdminRole,
-                item.OpenCaseCount))
             .ToListAsync(cancellationToken);
+
+        var redactedIndex = 0;
+        return rows.Select(item => new OfficerWorkloadSummary(
+            item.Id,
+            item.IsIdentityRedacted ? $"موظف غير معرّف {++redactedIndex}" : item.FullName,
+            item.IsIdentityRedacted ? string.Empty : item.Email,
+            item.IsActive,
+            item.HasAdminRole,
+            item.OpenCaseCount,
+            item.IsIdentityRedacted)).ToList();
     }
 
     public async Task<OfficerOpenCasesPage> GetOpenCasesAsync(

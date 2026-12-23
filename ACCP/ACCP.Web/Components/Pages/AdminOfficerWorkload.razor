@@ -84,7 +84,13 @@
                             @foreach (var officer in FilteredOfficers())
                             {
                                 <tr @key="officer.OfficerId" class="@(selected?.OfficerId == officer.OfficerId ? "workload-row--selected" : null)">
-                                    <td><strong>@officer.FullName</strong><br /><bdi class="text-muted small">@officer.Email</bdi></td>
+                                    <td>
+                                        <strong>@officer.FullName</strong>
+                                        @if (!string.IsNullOrWhiteSpace(officer.Email))
+                                        {
+                                            <br /><bdi class="text-muted small">@officer.Email</bdi>
+                                        }
+                                    </td>
                                     <td><span class="badge @(officer.IsActive ? "bg-success" : "bg-danger")">@(officer.IsActive ? "مفعّل" : "معطّل")</span></td>
                                     <td class="fw-bold">@officer.OpenCaseCount</td>
                                     <td><button type="button" class="btn btn-sm btn-outline-primary" disabled="@Busy"

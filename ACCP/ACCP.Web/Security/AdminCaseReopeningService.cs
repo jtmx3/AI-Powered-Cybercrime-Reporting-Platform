@@ -8,7 +8,8 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace ACCP.Web.Security;
 
-public sealed record ReopeningOfficer(Guid Id, string FullName, string Email);
+public sealed record ReopeningOfficer(
+    Guid Id, string FullName, string Email, bool IsIdentityRedacted = false);
 public sealed record ReopeningPage(IReadOnlyList<CaseReopeningSnapshot> Items, bool HasMore);
 
 public sealed class AdminCaseReopeningService(
@@ -45,18 +46,36 @@ public sealed class AdminCaseReopeningService(
         await RequireAdminAsync(cancellationToken);
         await using var scope = scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
-        var members = db.UserRoles.Join(db.Roles, member => member.RoleId,
-            role => role.Id, (member, role) => new { member.UserId, role.Name });
-        var officers = members.Where(item => item.Name == IdentityRoles.Officer).Select(item => item.UserId);
-        var admins = members.Where(item => item.Name == IdentityRoles.Admin).Select(item => item.UserId);
+        var members = await db.UserRoles.Join(db.Roles, member => member.RoleId,
+            role => role.Id, (member, role) => new { member.UserId, role.Name })
+            .ToListAsync(cancellationToken);
+        var officerIds = members.Where(item => item.Name == IdentityRoles.Officer)
+            .Select(item => item.UserId).ToArray();
+        var adminIds = members.Where(item => item.Name == IdentityRoles.Admin)
+            .Select(item => item.UserId).ToArray();
+        var reporterIds = members.Where(item => item.Name == IdentityRoles.User)
+            .Select(item => item.UserId).ToHashSet();
         var now = DateTimeOffset.UtcNow;
         var rows = await db.Users.AsNoTracking().Where(user => user.IsActive &&
-                officers.Contains(user.Id) && !admins.Contains(user.Id) && user.Email != null &&
-                (!user.LockoutEnabled || user.LockoutEnd == null || user.LockoutEnd <= now))
+                officerIds.Contains(user.Id) && !adminIds.Contains(user.Id) && user.Email != null)
             .OrderBy(user => user.FullName).ThenBy(user => user.Id)
-            .Select(user => new { user.Id, user.FullName, user.Email })
+            .Select(user => new
+            {
+                user.Id,
+                user.FullName,
+                user.Email,
+                user.LockoutEnabled,
+                user.LockoutEnd
+            })
             .ToListAsync(cancellationToken);
-        return rows.Select(user => new ReopeningOfficer(user.Id, user.FullName, user.Email!)).ToList();
+
+        var redactedIndex = 0;
+        return rows.Where(user => !user.LockoutEnabled || user.LockoutEnd is null || user.LockoutEnd <= now)
+            .Select(user => new ReopeningOfficer(
+            user.Id,
+            reporterIds.Contains(user.Id) ? $"موظف غير معرّف {++redactedIndex}" : user.FullName,
+            reporterIds.Contains(user.Id) ? string.Empty : user.Email!,
+            reporterIds.Contains(user.Id))).ToList();
     }
 
     public async Task<bool> ReopenAsync(CaseReopeningSnapshot expected,

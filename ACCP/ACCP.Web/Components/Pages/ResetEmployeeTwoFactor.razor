@@ -132,7 +132,8 @@
             if (revision != loadRevision) return;
 
             var target = directory.FirstOrDefault(item => item.Id == requestedId);
-            if (target is null || target.HasAdminRole || target.Id == actor.UserId)
+            if (target is null || target.HasAdminRole || target.IsIdentityRedacted ||
+                target.Id == actor.UserId)
             {
                 message = "الحساب غير موجود أو محمي من هذه العملية.";
                 return;

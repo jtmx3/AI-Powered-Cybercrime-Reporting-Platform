@@ -192,7 +192,11 @@
                                     <td><span class="ea-badge @(employee.IsActive ? "ea-active" : "ea-inactive")">@(employee.IsActive ? "مفعّل" : "معطّل")</span></td>
                                     <td>@(employee.TwoFactorEnabled ? "مفعّلة" : "غير مفعّلة")</td>
                                     <td>
-                                        @if (employee.HasAdminRole || employee.Id == currentAdminId)
+                                        @if (employee.IsIdentityRedacted)
+                                        {
+                                            <span class="ea-muted">—</span>
+                                        }
+                                        else if (employee.HasAdminRole || employee.Id == currentAdminId)
                                         {
                                             <span class="ea-muted">حساب محمي</span>
                                         }

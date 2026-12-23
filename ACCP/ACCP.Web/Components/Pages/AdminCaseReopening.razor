@@ -70,7 +70,9 @@
                                 <option value="@Guid.Empty">اختر موظفًا</option>
                                 @foreach (var officer in officers)
                                 {
-                                    <option value="@officer.Id">@officer.FullName — @officer.Email</option>
+                                    <option value="@officer.Id">
+                                        @officer.FullName@(string.IsNullOrWhiteSpace(officer.Email) ? string.Empty : $" — {officer.Email}")
+                                    </option>
                                 }
                             </select>
                             <div class="form-text">يمكنك إبقاء الموظف الحالي إذا كان ضمن الموظفين المتاحين.</div>

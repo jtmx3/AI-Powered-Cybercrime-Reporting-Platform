@@ -947,6 +947,112 @@ public sealed class ReporterIdentityPrivacyTests
     }
 
     [Fact]
+    public async Task AdminAndStaffDirectories_RedactDualRoleReporterIdentity_AndPreserveInternalAssignments()
+    {
+        await using var env = await PrivacyTestEnvironment.CreateAsync();
+        var users = await env.SeedUsersAsync();
+        const string dualName = "موظف ومبلّغ سري";
+        const string dualEmail = "dual.private.directory@example.test";
+        Guid dualId;
+        string dualStamp;
+
+        await using (var setupScope = env.Services.CreateAsyncScope())
+        {
+            var userManager = setupScope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            var dual = new ApplicationUser
+            {
+                Id = Guid.NewGuid(),
+                FullName = dualName,
+                UserName = dualEmail,
+                Email = dualEmail,
+                IsActive = true,
+                TwoFactorEnabled = true
+            };
+            Assert.True((await userManager.CreateAsync(dual, "DualPr!vacyPass#2026")).Succeeded);
+            Assert.True((await userManager.AddToRoleAsync(dual, IdentityRoles.User)).Succeeded);
+            Assert.True((await userManager.AddToRoleAsync(dual, IdentityRoles.Officer)).Succeeded);
+            dualId = dual.Id;
+            dualStamp = (await userManager.FindByIdAsync(dualId.ToString()))!.SecurityStamp!;
+        }
+
+        var employeeDirectory = await env
+            .CreateEmployeeManagementService(users.AdminId, users.AdminStamp, [IdentityRoles.Admin])
+            .GetOfficersAsync();
+        var employeeRow = Assert.Single(employeeDirectory, item => item.Id == dualId);
+        Assert.True(employeeRow.IsIdentityRedacted);
+        Assert.Empty(employeeRow.Email);
+        Assert.DoesNotContain(dualName, employeeRow.FullName, StringComparison.Ordinal);
+        Assert.StartsWith("موظف غير معرّف", employeeRow.FullName, StringComparison.Ordinal);
+
+        var workload = await env
+            .CreateAdminOfficerWorkloadService(users.AdminId, users.AdminStamp, [IdentityRoles.Admin])
+            .GetOfficersAsync();
+        var workloadRow = Assert.Single(workload, item => item.OfficerId == dualId);
+        Assert.True(workloadRow.IsIdentityRedacted);
+        Assert.Empty(workloadRow.Email);
+        Assert.DoesNotContain(dualName, workloadRow.FullName, StringComparison.Ordinal);
+
+        var reopening = await env
+            .CreateAdminCaseReopeningService(users.AdminId, users.AdminStamp, [IdentityRoles.Admin])
+            .GetOfficersAsync();
+        var reopeningRow = Assert.Single(reopening, item => item.Id == dualId);
+        Assert.True(reopeningRow.IsIdentityRedacted);
+        Assert.Empty(reopeningRow.Email);
+        Assert.DoesNotContain(dualName, reopeningRow.FullName, StringComparison.Ordinal);
+
+        var caseId = Guid.NewGuid();
+        var requestId = Guid.NewGuid();
+        await using (var dataScope = env.Services.CreateAsyncScope())
+        {
+            var db = dataScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+            db.CyberCases.Add(new CyberCase
+            {
+                Id = caseId,
+                CaseNumber = "ACCP-DUAL-ROLE-PRIVACY-001",
+                Title = "عنوان اختبار خاص",
+                Description = "وصف اختبار خصوصية الحساب المزدوج",
+                IncidentType = "Other",
+                Path = CasePath.FormalReport,
+                Status = CaseStatus.InProgress,
+                ReporterId = dualId,
+                AssignedOfficerId = dualId,
+                AssignedOfficerEmail = dualEmail,
+                AssignedAtUtc = DateTime.UtcNow
+            });
+            db.CaseStaffRequests.Add(new CaseStaffRequest
+            {
+                Id = requestId,
+                CyberCaseId = caseId,
+                RequestedByOfficerId = dualId,
+                RequestedByOfficerEmail = dualEmail,
+                RequestType = CaseStaffRequestType.TransferAssignment,
+                Reason = "طلب اختبار خصوصية الموظف المزدوج",
+                Status = CaseStaffRequestStatus.Pending,
+                TargetOfficerId = dualId,
+                TargetOfficerEmail = dualEmail,
+                RowVersion = [1]
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var adminRequests = await env
+            .CreateAuthorizedCaseStaffRequestService(users.AdminId, users.AdminStamp, [IdentityRoles.Admin])
+            .GetForAdminAsync();
+        var adminRequest = Assert.Single(adminRequests, item => item.Id == requestId);
+        Assert.Equal(dualId, adminRequest.RequestedByOfficerId);
+        Assert.Equal(dualId, adminRequest.TargetOfficerId);
+        Assert.Empty(adminRequest.RequestedByOfficerEmail);
+        Assert.Null(adminRequest.TargetOfficerEmail);
+
+        var officerRequests = await env
+            .CreateAuthorizedCaseStaffRequestService(dualId, dualStamp, [IdentityRoles.User, IdentityRoles.Officer])
+            .GetForOfficerAsync(dualId);
+        var officerRequest = Assert.Single(officerRequests, item => item.Id == requestId);
+        Assert.Empty(officerRequest.RequestedByOfficerEmail);
+        Assert.Null(officerRequest.TargetOfficerEmail);
+    }
+
+    [Fact]
     public async Task StaffAccountManagementEvents_TargetingUserOrDualRoleAccount_ScrubEntityId_PreserveAdminRecord_AndHideInSearchAndUi()
     {
         await using var env = await PrivacyTestEnvironment.CreateAsync();
@@ -2190,6 +2296,18 @@ public sealed class ReporterIdentityPrivacyTests
         }
 
         public EmployeeManagementService CreateEmployeeManagementService(Guid userId, string stamp, string[] roles) =>
+            new(CreateAuthorization(userId, stamp, roles), Services.GetRequiredService<IServiceScopeFactory>());
+
+        public AdminOfficerWorkloadService CreateAdminOfficerWorkloadService(
+            Guid userId, string stamp, string[] roles) =>
+            new(CreateAuthorization(userId, stamp, roles), Services.GetRequiredService<IServiceScopeFactory>());
+
+        public AdminCaseReopeningService CreateAdminCaseReopeningService(
+            Guid userId, string stamp, string[] roles) =>
+            new(CreateAuthorization(userId, stamp, roles), Services.GetRequiredService<IServiceScopeFactory>());
+
+        public AuthorizedCaseStaffRequestService CreateAuthorizedCaseStaffRequestService(
+            Guid userId, string stamp, string[] roles) =>
             new(CreateAuthorization(userId, stamp, roles), Services.GetRequiredService<IServiceScopeFactory>());
 
         private CaseAuthorizationService CreateAuthorization(Guid userId, string stamp, string[] roles)

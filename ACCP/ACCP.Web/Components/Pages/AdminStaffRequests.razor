@@ -131,7 +131,9 @@
                         <div class="col-md-6">
                             <div class="text-muted small">الموظف صاحب الطلب</div>
                             <div class="fw-semibold text-break">
-                                <bdi>@request.RequestedByOfficerEmail</bdi>
+                                @(string.IsNullOrWhiteSpace(request.RequestedByOfficerEmail)
+                                    ? "—"
+                                    : request.RequestedByOfficerEmail)
                             </div>
                         </div>
 
@@ -173,7 +175,7 @@
                                         @foreach (var officer in EligibleOfficers(request))
                                         {
                                             <option value="@officer.Id">
-                                                @officer.FullName — @officer.Email
+                                                @officer.FullName@(string.IsNullOrWhiteSpace(officer.Email) ? string.Empty : $" — {officer.Email}")
                                             </option>
                                         }
                                     </select>
@@ -233,7 +235,9 @@
                             <div class="col-md-6">
                                 <div class="text-muted small">الموظف المحدد</div>
                                 <div class="fw-semibold text-break">
-                                    @(request.TargetOfficerEmail ?? "—")
+                                    @(string.IsNullOrWhiteSpace(request.TargetOfficerEmail)
+                                        ? "—"
+                                        : request.TargetOfficerEmail)
                                 </div>
                             </div>
 

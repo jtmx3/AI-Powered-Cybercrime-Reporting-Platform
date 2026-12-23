@@ -82,7 +82,10 @@
                         <strong>@sourceOfficer.FullName</strong>
                     </p>
 
-                    <p class="mb-1"><bdi>@sourceOfficer.Email</bdi></p>
+                    @if (!string.IsNullOrWhiteSpace(sourceOfficer.Email))
+                    {
+                        <p class="mb-1"><bdi>@sourceOfficer.Email</bdi></p>
+                    }
 
                     <p class="mb-0">
                         حالة الحساب:
@@ -150,7 +153,7 @@
                     @foreach (var officer in targets)
                     {
                         <option value="@officer.Id.ToString("D")">
-                            @officer.FullName — @officer.Email
+                            @officer.FullName@(string.IsNullOrWhiteSpace(officer.Email) ? string.Empty : $" — {officer.Email}")
                         </option>
                     }
                 </select>

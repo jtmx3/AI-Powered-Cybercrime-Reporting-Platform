@@ -53,13 +53,17 @@ public sealed class AuthorizedCaseStaffRequestService
                     email);
             });
 
-    public Task<List<CaseStaffRequest>> GetForOfficerAsync(
-        Guid officerId) =>
-        ExecuteAsync<List<CaseStaffRequest>>(
+    public async Task<List<CaseStaffRequest>> GetForOfficerAsync(
+        Guid officerId)
+    {
+        var requests = await ExecuteAsync<List<CaseStaffRequest>>(
             IdentityRoles.Officer,
             officerId,
             (service, actor, _) =>
                 service.GetForOfficerAsync(actor.UserId));
+        await RedactReporterIdentityEmailsAsync(requests);
+        return requests;
+    }
 
     public async Task<List<CaseStaffRequest>> GetForAdminAsync(
         CaseStaffRequestStatus? status = null)
@@ -79,10 +83,12 @@ public sealed class AuthorizedCaseStaffRequestService
         if (status.HasValue)
             query = query.Where(item => item.Status == status.Value);
 
-        return await query
+        var requests = await query
             .OrderByDescending(item => item.CreatedAtUtc)
             .ThenBy(item => item.Id)
             .ToListAsync();
+        await RedactReporterIdentityEmailsAsync(requests);
+        return requests;
     }
 
     public async Task<CaseStaffRequest?> GetByIdForAdminAsync(
@@ -98,8 +104,11 @@ public sealed class AuthorizedCaseStaffRequestService
         var db = scope.ServiceProvider
             .GetRequiredService<AccpDbContext>();
 
-        return await AdminReadQuery(db)
+        var request = await AdminReadQuery(db)
             .FirstOrDefaultAsync(item => item.Id == requestId);
+        if (request is not null)
+            await RedactReporterIdentityEmailsAsync([request]);
+        return request;
     }
 
     // لا نحمل كائن القضية كاملًا.
@@ -237,6 +246,63 @@ public sealed class AuthorizedCaseStaffRequestService
                 scope.ServiceProvider);
 
         return await operation(service, actor, email.Trim());
+    }
+
+    private async Task RedactReporterIdentityEmailsAsync(
+        IReadOnlyCollection<CaseStaffRequest> requests)
+    {
+        if (requests.Count == 0)
+            return;
+
+        var caseIds = requests.Select(item => item.CyberCaseId).Distinct().ToArray();
+        var relatedUserIds = requests
+            .SelectMany(item => new[]
+            {
+                item.RequestedByOfficerId,
+                item.TargetOfficerId.GetValueOrDefault(),
+                item.ReviewedByAdminId.GetValueOrDefault()
+            })
+            .Where(id => id != Guid.Empty)
+            .Distinct()
+            .ToArray();
+
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
+        var reporterByCase = await db.CyberCases
+            .AsNoTracking()
+            .Where(item => caseIds.Contains(item.Id))
+            .Select(item => new { item.Id, item.ReporterId })
+            .ToDictionaryAsync(item => item.Id, item => item.ReporterId);
+        var userReporterIds = await db.UserRoles
+            .Join(
+                db.Roles,
+                membership => membership.RoleId,
+                role => role.Id,
+                (membership, role) => new { membership.UserId, role.Name })
+            .Where(item => item.Name == IdentityRoles.User &&
+                relatedUserIds.Contains(item.UserId))
+            .Select(item => item.UserId)
+            .ToListAsync();
+        var reporterIds = userReporterIds.ToHashSet();
+
+        bool IsReporter(Guid userId, Guid caseId) =>
+            reporterIds.Contains(userId) ||
+            (reporterByCase.TryGetValue(caseId, out var caseReporterId) &&
+             caseReporterId == userId);
+
+        foreach (var request in requests)
+        {
+            if (IsReporter(request.RequestedByOfficerId, request.CyberCaseId))
+                request.RequestedByOfficerEmail = string.Empty;
+
+            if (request.TargetOfficerId is { } targetId &&
+                IsReporter(targetId, request.CyberCaseId))
+                request.TargetOfficerEmail = null;
+
+            if (request.ReviewedByAdminId is { } reviewerId &&
+                IsReporter(reviewerId, request.CyberCaseId))
+                request.ReviewedByAdminEmail = null;
+        }
     }
 
     private static UnauthorizedAccessException AccessDenied() =>

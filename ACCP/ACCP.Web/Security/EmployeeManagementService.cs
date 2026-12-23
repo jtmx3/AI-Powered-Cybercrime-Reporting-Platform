@@ -14,7 +14,7 @@ namespace ACCP.Web.Security;
 public sealed record EmployeeAccountSummary(
     Guid Id, string FullName, string Email, bool IsActive,
     bool TwoFactorEnabled, bool HasAdminRole, DateTime CreatedAtUtc,
-    string ConcurrencyToken);
+    string ConcurrencyToken, bool IsIdentityRedacted = false);
 
 public sealed record EmployeeOperationResult(bool Succeeded, string Message, Guid? EmployeeId = null);
 
@@ -45,14 +45,38 @@ public sealed class EmployeeManagementService
         var adminIds = db.UserRoles.Join(db.Roles, member => member.RoleId, role => role.Id,
             (member, role) => new { member.UserId, role.Name })
             .Where(member => member.Name == IdentityRoles.Admin).Select(member => member.UserId);
+        var reporterIds = db.UserRoles.Join(db.Roles, member => member.RoleId, role => role.Id,
+            (member, role) => new { member.UserId, role.Name })
+            .Where(member => member.Name == IdentityRoles.User).Select(member => member.UserId);
 
         // Explicit projection excludes password hashes, security stamps, and tokens.
         // ConcurrencyToken is an optimistic edit token, not a login credential.
-        return await db.Users.AsNoTracking().Where(user => officerIds.Contains(user.Id))
+        var rows = await db.Users.AsNoTracking().Where(user => officerIds.Contains(user.Id))
             .OrderByDescending(user => user.CreatedAtUtc).ThenBy(user => user.Id)
-            .Select(user => new EmployeeAccountSummary(user.Id, user.FullName, user.Email ?? string.Empty,
-                user.IsActive, user.TwoFactorEnabled, adminIds.Contains(user.Id),
-                user.CreatedAtUtc, user.ConcurrencyStamp ?? string.Empty)).ToListAsync();
+            .Select(user => new
+            {
+                user.Id,
+                user.FullName,
+                Email = user.Email ?? string.Empty,
+                user.IsActive,
+                user.TwoFactorEnabled,
+                HasAdminRole = adminIds.Contains(user.Id),
+                IsIdentityRedacted = reporterIds.Contains(user.Id),
+                user.CreatedAtUtc,
+                ConcurrencyToken = user.ConcurrencyStamp ?? string.Empty
+            }).ToListAsync();
+
+        var redactedIndex = 0;
+        return rows.Select(user => new EmployeeAccountSummary(
+            user.Id,
+            user.IsIdentityRedacted ? $"موظف غير معرّف {++redactedIndex}" : user.FullName,
+            user.IsIdentityRedacted ? string.Empty : user.Email,
+            user.IsActive,
+            user.TwoFactorEnabled,
+            user.HasAdminRole,
+            user.CreatedAtUtc,
+            user.ConcurrencyToken,
+            user.IsIdentityRedacted)).ToList();
     }
 
     public async Task<EmployeeOperationResult> CreateOfficerAsync(string fullName, string email, string password)
