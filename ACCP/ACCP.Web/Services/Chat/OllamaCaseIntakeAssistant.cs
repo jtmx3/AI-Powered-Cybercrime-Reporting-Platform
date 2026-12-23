@@ -103,6 +103,54 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
             Think: false,
             Options: new OllamaGenerationOptions(Temperature: 0.2, NumPredict: 700));
 
+        var result = await SendChatRequestAsync(endpoint, request, cancellationToken);
+        if (string.IsNullOrWhiteSpace(result.Content))
+        {
+            _logger.LogWarning(
+                "Ollama returned empty final content. Retrying once without an explicit think setting. Model: {Model}. Thinking length: {ThinkingLength}. Done reason: {DoneReason}.",
+                _options.Model,
+                result.ThinkingLength,
+                result.DoneReason);
+
+            // Some local model templates do not honor think=false consistently.
+            // Retry once with Ollama's model default; never expose its thinking field.
+            var fallbackRequest = request with
+            {
+                Think = null,
+                Options = new OllamaGenerationOptions(
+                    Temperature: 0.2,
+                    NumPredict: 1200)
+            };
+            result = await SendChatRequestAsync(
+                endpoint,
+                fallbackRequest,
+                cancellationToken);
+        }
+
+        if (string.IsNullOrWhiteSpace(result.Content))
+        {
+            LogInvalidResponse(
+                $"EmptyMessageContentAfterFallback_{result.DoneReason}");
+            throw InvalidModelResponse();
+        }
+
+        if (result.Content.Length > 32_000)
+        {
+            _logger.LogWarning(
+                "Ollama reply rejected. Failure code: OversizedMessageContent. Model: {Model}. Content length: {ContentLength}. No reply text was logged.",
+                _options.Model,
+                result.Content.Length);
+            throw InvalidModelResponse();
+        }
+
+        return ParseAssistantReply(result.Content);
+    }
+
+    private async Task<OllamaResponseSnapshot> SendChatRequestAsync(
+        Uri endpoint,
+        OllamaChatRequest request,
+        CancellationToken cancellationToken)
+    {
         HttpResponseMessage response;
         try
         {
@@ -142,62 +190,60 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
             }
 
             var responseText = await response.Content.ReadAsStringAsync(cancellationToken);
-            if (responseText.Length is 0 or > MaxResponseCharacters)
+            if (responseText.Length == 0)
             {
-                LogInvalidResponse("EmptyOrOversizedHttpResponse");
+                LogInvalidResponse("EmptyHttpResponse");
                 throw InvalidModelResponse();
             }
 
+            if (responseText.Length > MaxResponseCharacters)
+            {
+                LogInvalidResponse("OversizedHttpResponse");
+                throw InvalidModelResponse();
+            }
+
+            JsonDocument outerJson;
             try
             {
-                using var outerJson = JsonDocument.Parse(responseText);
-                var content = outerJson.RootElement
-                    .GetProperty("message")
-                    .GetProperty("content")
-                    .GetString();
-
-                if (string.IsNullOrWhiteSpace(content))
-                {
-                    var thinkingLength = outerJson.RootElement
-                        .GetProperty("message")
-                        .TryGetProperty("thinking", out var thinkingElement) &&
-                        thinkingElement.ValueKind == JsonValueKind.String
-                            ? thinkingElement.GetString()?.Length ?? 0
-                            : 0;
-                    var doneReason = outerJson.RootElement.TryGetProperty("done_reason", out var doneReasonElement) &&
-                                     doneReasonElement.ValueKind == JsonValueKind.String
-                        ? doneReasonElement.GetString()
-                        : "unknown";
-                    _logger.LogWarning(
-                        "Ollama reply rejected. Failure code: EmptyMessageContent. Model: {Model}. Thinking length: {ThinkingLength}. Done reason: {DoneReason}. No reply text was logged.",
-                        _options.Model,
-                        thinkingLength,
-                        doneReason);
-                    throw InvalidModelResponse();
-                }
-
-                if (content.Length > 32_000)
-                {
-                    _logger.LogWarning(
-                        "Ollama reply rejected. Failure code: OversizedMessageContent. Model: {Model}. Content length: {ContentLength}. No reply text was logged.",
-                        _options.Model,
-                        content.Length);
-                    throw InvalidModelResponse();
-                }
-
-                return ParseAssistantReply(content);
+                outerJson = JsonDocument.Parse(responseText);
             }
             catch (JsonException)
             {
-                _logger.LogWarning(
-                    "Ollama returned a response that did not match the expected JSON envelope for model {Model}.",
-                    _options.Model);
+                LogInvalidResponse("InvalidOllamaHttpJson");
                 throw InvalidModelResponse();
             }
-            catch (KeyNotFoundException)
+
+            using (outerJson)
             {
-                LogInvalidResponse("MissingOllamaMessageEnvelope");
-                throw InvalidModelResponse();
+                var root = outerJson.RootElement;
+                if (root.ValueKind != JsonValueKind.Object ||
+                    !root.TryGetProperty("message", out var messageElement) ||
+                    messageElement.ValueKind != JsonValueKind.Object)
+                {
+                    LogInvalidResponse("InvalidOllamaMessageEnvelope");
+                    throw InvalidModelResponse();
+                }
+
+                var content = messageElement.TryGetProperty("content", out var contentElement) &&
+                              contentElement.ValueKind == JsonValueKind.String
+                    ? contentElement.GetString()
+                    : null;
+                var thinkingLength = messageElement.TryGetProperty("thinking", out var thinkingElement) &&
+                                     thinkingElement.ValueKind == JsonValueKind.String
+                    ? thinkingElement.GetString()?.Length ?? 0
+                    : 0;
+                var doneReason = root.TryGetProperty("done_reason", out var doneReasonElement) &&
+                                 doneReasonElement.ValueKind == JsonValueKind.String
+                    ? doneReasonElement.GetString() ?? "unknown"
+                    : "unknown";
+
+                if (content is null)
+                    LogInvalidResponse("MissingOrNonStringMessageContent");
+
+                return new OllamaResponseSnapshot(
+                    content,
+                    thinkingLength,
+                    doneReason);
             }
         }
     }
@@ -212,6 +258,10 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
         catch (JsonException)
         {
             LogInvalidResponse("ModelContentWasNotExpectedJson");
+            var plainText = content.Trim();
+            if (plainText.Length is > 0 and <= 6_000 && !LooksLikeJson(plainText))
+                return new IntakeAssistantReply(plainText, null);
+
             throw InvalidModelResponse();
         }
 
@@ -238,27 +288,33 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
                 string.IsNullOrWhiteSpace(item.RiskExplanation))
             {
                 LogInvalidResponse("IncompleteAssessmentFields");
-                throw InvalidModelResponse();
             }
-
-            try
+            else
             {
-                assessment = new CaseRiskAssessment(
-                    item.Title,
-                    item.Summary,
-                    item.IncidentType,
-                    item.RiskPercentage.Value,
-                    item.RiskExplanation);
-            }
-            catch (ArgumentException ex)
-            {
-                LogInvalidResponse($"InvalidAssessment_{ex.ParamName ?? "UnknownField"}");
-                throw InvalidModelResponse();
+                try
+                {
+                    assessment = new CaseRiskAssessment(
+                        item.Title,
+                        item.Summary,
+                        item.IncidentType,
+                        item.RiskPercentage.Value,
+                        item.RiskExplanation);
+                }
+                catch (ArgumentException ex)
+                {
+                    LogInvalidResponse($"InvalidAssessment_{ex.ParamName ?? "UnknownField"}");
+                    // A malformed optional assessment must not discard a usable chat reply.
+                    assessment = null;
+                }
             }
         }
 
         return new IntakeAssistantReply(message, assessment);
     }
+
+    private static bool LooksLikeJson(string value) =>
+        value.StartsWith('{') || value.StartsWith('[') ||
+        value.StartsWith('"') || value is "null" or "true" or "false";
 
     private void LogInvalidResponse(string failureCode) =>
         _logger.LogWarning(
@@ -299,12 +355,19 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
         double Temperature,
         [property: JsonPropertyName("num_predict")] int NumPredict);
 
+    private sealed record OllamaResponseSnapshot(
+        string? Content,
+        int ThinkingLength,
+        string DoneReason);
+
     private sealed record OllamaChatRequest(
         string Model,
         IReadOnlyList<OllamaMessage> Messages,
         bool Stream,
         string Format,
-        [property: JsonPropertyName("think")] bool Think,
+        [property: JsonPropertyName("think")]
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        bool? Think,
         OllamaGenerationOptions Options);
 
     private sealed record ModelReply(string? Message, ModelAssessment? Assessment);

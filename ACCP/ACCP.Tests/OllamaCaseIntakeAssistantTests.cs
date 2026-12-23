@@ -42,7 +42,102 @@ public sealed class OllamaCaseIntakeAssistantTests
     [Fact]
     public async Task ReplyAsync_RejectsEmptyMessageContent()
     {
-        using var client = CreateClient(_ => Task.FromResult(JsonResponse(OllamaResponse(""))));
+        var calls = 0;
+        using var client = CreateClient(_ =>
+        {
+            calls++;
+            return Task.FromResult(JsonResponse(OllamaResponse("")));
+        });
+        var assistant = CreateAssistant(client);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => assistant.ReplyAsync(
+            [new IntakeChatMessage(IntakeChatRole.User, "مرحبا")]));
+
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task ReplyAsync_RetriesEmptyContentWithoutForcingThinkingMode()
+    {
+        var calls = 0;
+        string? fallbackRequestJson = null;
+        using var client = CreateClient(async request =>
+        {
+            calls++;
+            var requestJson = await request.Content!.ReadAsStringAsync();
+            if (calls == 1)
+                return JsonResponse(OllamaResponse(""));
+
+            fallbackRequestJson = requestJson;
+            return JsonResponse(OllamaResponse(
+                """{"message":"أهلاً، احكِ لي ماذا حدث؟","assessment":null}"""));
+        });
+        var assistant = CreateAssistant(client);
+
+        var reply = await assistant.ReplyAsync(
+            [new IntakeChatMessage(IntakeChatRole.User, "مرحبا")]);
+
+        Assert.Equal("أهلاً، احكِ لي ماذا حدث؟", reply.Message);
+        Assert.Equal(2, calls);
+        Assert.NotNull(fallbackRequestJson);
+        using var fallback = JsonDocument.Parse(fallbackRequestJson!);
+        Assert.False(fallback.RootElement.TryGetProperty("think", out _));
+        Assert.Equal(1200, fallback.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32());
+    }
+
+    [Fact]
+    public async Task ReplyAsync_RetriesWhenOllamaContentHasUnexpectedJsonType()
+    {
+        var calls = 0;
+        using var client = CreateClient(_ =>
+        {
+            calls++;
+            var body = calls == 1
+                ? """{"message":{"content":42}}"""
+                : OllamaResponse("""{"message":"تم الاستماع إليك.","assessment":null}""");
+            return Task.FromResult(JsonResponse(body));
+        });
+        var assistant = CreateAssistant(client);
+
+        var reply = await assistant.ReplyAsync(
+            [new IntakeChatMessage(IntakeChatRole.User, "مرحبا")]);
+
+        Assert.Equal("تم الاستماع إليك.", reply.Message);
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task ReplyAsync_UsesPlainTextWhenModelDoesNotReturnJson()
+    {
+        using var client = CreateClient(_ => Task.FromResult(JsonResponse(
+            OllamaResponse("أهلاً، احكِ لي ماذا حدث؟"))));
+        var assistant = CreateAssistant(client);
+
+        var reply = await assistant.ReplyAsync(
+            [new IntakeChatMessage(IntakeChatRole.User, "مرحبا")]);
+
+        Assert.Equal("أهلاً، احكِ لي ماذا حدث؟", reply.Message);
+        Assert.Null(reply.Assessment);
+    }
+
+    [Fact]
+    public async Task ReplyAsync_DropsInvalidOptionalAssessmentAndKeepsChatReply()
+    {
+        using var client = CreateClient(_ => Task.FromResult(JsonResponse(OllamaResponse(
+            """{"message":"تم إعداد الملخص","assessment":{"title":"حالة","summary":"وصف كافٍ للحالة.","incidentType":"Unknown","riskPercentage":40,"riskExplanation":"سبب التقدير."}}"""))));
+        var assistant = CreateAssistant(client);
+
+        var reply = await assistant.ReplyAsync(
+            [new IntakeChatMessage(IntakeChatRole.User, "تعرضت لمشكلة")]);
+
+        Assert.Equal("تم إعداد الملخص", reply.Message);
+        Assert.Null(reply.Assessment);
+    }
+
+    [Fact]
+    public async Task ReplyAsync_RejectsMalformedJsonRatherThanShowingRawJson()
+    {
+        using var client = CreateClient(_ => Task.FromResult(JsonResponse(OllamaResponse("{"))));
         var assistant = CreateAssistant(client);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => assistant.ReplyAsync(
@@ -65,26 +160,6 @@ public sealed class OllamaCaseIntakeAssistantTests
         Assert.Equal("Fraud", reply.Assessment!.IncidentType);
         Assert.Equal(45m, reply.Assessment.RiskPercentage);
         Assert.False(reply.Assessment.ShouldOfferFormalReport);
-    }
-
-    [Fact]
-    public async Task ReplyAsync_RejectsMalformedOrUnsupportedAssessment()
-    {
-        using var malformedClient = CreateClient(_ => Task.FromResult(JsonResponse(
-            OllamaResponse("هذه إجابة نصية وليست JSON."))));
-        var malformedAssistant = CreateAssistant(malformedClient);
-
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            malformedAssistant.ReplyAsync(
-                [new IntakeChatMessage(IntakeChatRole.User, "تعرضت للاحتيال")]));
-
-        using var invalidTypeClient = CreateClient(_ => Task.FromResult(JsonResponse(OllamaResponse(
-            """{"message":"تم إعداد الملخص","assessment":{"title":"حالة","summary":"وصف كافٍ للحالة.","incidentType":"Unknown","riskPercentage":40,"riskExplanation":"سبب التقدير."}}"""))));
-        var invalidTypeAssistant = CreateAssistant(invalidTypeClient);
-
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            invalidTypeAssistant.ReplyAsync(
-                [new IntakeChatMessage(IntakeChatRole.User, "تعرضت لمشكلة")]));
     }
 
     [Fact]
