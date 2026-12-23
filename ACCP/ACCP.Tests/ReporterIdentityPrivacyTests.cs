@@ -946,6 +946,195 @@ public sealed class ReporterIdentityPrivacyTests
         Assert.Equal(8, report.VerifiedSealedCount);
     }
 
+    [Fact]
+    public async Task StaffAccountManagementEvents_TargetingUserOrDualRoleAccount_ScrubEntityId_PreserveAdminRecord_AndHideInSearchAndUi()
+    {
+        await using var env = await PrivacyTestEnvironment.CreateAsync();
+        var users = await env.SeedUsersAsync();
+
+        Guid dualOfficerId;
+        const string dualInitialEmail = "dual.staff.acct@example.test";
+        const string dualChangedEmail = "dual.staff.renamed@example.test";
+        string dualToken;
+        string pureOfficerToken;
+
+        await using (var setupScope = env.Services.CreateAsyncScope())
+        {
+            var userManager = setupScope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            var dualOfficer = new ApplicationUser
+            {
+                Id = Guid.NewGuid(),
+                FullName = "موظف ومشتكي مزدوج",
+                UserName = dualInitialEmail,
+                Email = dualInitialEmail,
+                IsActive = true,
+                TwoFactorEnabled = true
+            };
+            Assert.True((await userManager.CreateAsync(dualOfficer, "DualOff!Pass#2026")).Succeeded);
+            Assert.True((await userManager.AddToRoleAsync(dualOfficer, IdentityRoles.User)).Succeeded);
+            Assert.True((await userManager.AddToRoleAsync(dualOfficer, IdentityRoles.Officer)).Succeeded);
+            dualOfficerId = dualOfficer.Id;
+            dualToken = (await userManager.FindByIdAsync(dualOfficerId.ToString()))!.ConcurrencyStamp!;
+            pureOfficerToken = (await userManager.FindByIdAsync(users.OfficerId.ToString()))!.ConcurrencyStamp!;
+        }
+
+        // Execute real EmployeeManagementService operations as ADMIN against:
+        // 1) dual-role USER + OFFICER (AccountEmailChanged, AccountPasswordReset, AccountDeactivated, AccountActivated)
+        // 2) pure OFFICER (AccountEmailChanged — normal staff accountability must keep EntityId)
+        var employeeMgmt = env.CreateEmployeeManagementService(users.AdminId, users.AdminStamp, [IdentityRoles.Admin]);
+
+        var emailChangeDual = await employeeMgmt.ChangeOfficerEmailAsync(dualOfficerId, dualChangedEmail, dualToken);
+        Assert.True(emailChangeDual.Succeeded);
+        await using (var s = env.Services.CreateAsyncScope())
+            dualToken = (await s.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().FindByIdAsync(dualOfficerId.ToString()))!.ConcurrencyStamp!;
+
+        var passwordResetDual = await employeeMgmt.ResetOfficerPasswordAsync(dualOfficerId, "NewDual!Pass#2026", dualToken);
+        Assert.True(passwordResetDual.Succeeded);
+        await using (var s = env.Services.CreateAsyncScope())
+            dualToken = (await s.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().FindByIdAsync(dualOfficerId.ToString()))!.ConcurrencyStamp!;
+
+        var deactivateDual = await employeeMgmt.SetOfficerActiveAsync(dualOfficerId, false, dualToken);
+        Assert.True(deactivateDual.Succeeded);
+        await using (var s = env.Services.CreateAsyncScope())
+            dualToken = (await s.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().FindByIdAsync(dualOfficerId.ToString()))!.ConcurrencyStamp!;
+
+        var activateDual = await employeeMgmt.SetOfficerActiveAsync(dualOfficerId, true, dualToken);
+        Assert.True(activateDual.Succeeded);
+
+        var pureOfficerEmailChange = await employeeMgmt.ChangeOfficerEmailAsync(
+            users.OfficerId, "officer.renamed@example.test", pureOfficerToken);
+        Assert.True(pureOfficerEmailChange.Succeeded);
+
+        // Also write a staff management audit log targeting pure USER (users.ReporterId)
+        // and one containing the target dualOfficerId directly in historical Description text.
+        await using (var auditScope = env.Services.CreateAsyncScope())
+        {
+            var auditWriter = auditScope.ServiceProvider.GetRequiredService<IAuditService>();
+            await auditWriter.WriteAsync(new AuditLogRequest
+            {
+                Action = AuditAction.AccountDeactivated,
+                ActorUserId = users.AdminId,
+                ActorEmail = users.AdminEmail,
+                ActorRole = IdentityRoles.Admin,
+                EntityType = nameof(ApplicationUser),
+                EntityId = users.ReporterId,
+                Description = $"تعطيل إداري لحساب {users.ReporterId} ({users.ReporterEmail}).",
+                IsSuccessful = true,
+                IpAddress = "198.51.100.77"
+            });
+
+            await auditWriter.WriteAsync(new AuditLogRequest
+            {
+                Action = AuditAction.AccountEmailChanged,
+                ActorUserId = users.AdminId,
+                ActorEmail = users.AdminEmail,
+                ActorRole = IdentityRoles.Admin,
+                EntityType = nameof(ApplicationUser),
+                EntityId = dualOfficerId,
+                Description = $"تحديث تاريخي للحساب {dualOfficerId} ({dualChangedEmail}).",
+                IsSuccessful = true,
+                IpAddress = "198.51.100.78"
+            });
+        }
+
+        var adminAudit = env.CreateAuthorizedAuditService(users.AdminId, users.AdminStamp, [IdentityRoles.Admin]);
+        var latest = await adminAudit.GetLatestAsync(50);
+        Assert.Equal(7, latest.Count);
+
+        // Pure OFFICER event retains BOTH acting Admin accountability AND target EntityId.
+        var pureOfficerLog = Assert.Single(latest, l => l.EntityId == users.OfficerId);
+        Assert.Equal(AuditAction.AccountEmailChanged, pureOfficerLog.Action);
+        Assert.Equal(users.AdminId, pureOfficerLog.ActorUserId);
+        Assert.Equal(users.AdminEmail, pureOfficerLog.ActorEmail);
+        Assert.Equal(IdentityRoles.Admin, pureOfficerLog.ActorRole);
+
+        // All 6 management events targeting USER or USER+OFFICER:
+        // - MUST scrub EntityId and CyberCaseId to null
+        // - MUST scrub any embedded target GUID / email from Description
+        // - MUST preserve the acting ADMIN accountability record (ActorUserId, ActorEmail, ActorRole = ADMIN)
+        var userTargetLogs = latest.Where(l => l.Id != pureOfficerLog.Id).ToList();
+        Assert.Equal(6, userTargetLogs.Count);
+        Assert.Contains(userTargetLogs, l => l.Action == AuditAction.AccountEmailChanged);
+        Assert.Contains(userTargetLogs, l => l.Action == AuditAction.AccountPasswordReset);
+        Assert.Contains(userTargetLogs, l => l.Action == AuditAction.AccountDeactivated);
+        Assert.Contains(userTargetLogs, l => l.Action == AuditAction.AccountActivated);
+
+        var dualShortId = dualOfficerId.ToString("N")[..8];
+        var reporterShortId = users.ReporterId.ToString("N")[..8];
+        Assert.All(userTargetLogs, log =>
+        {
+            Assert.Null(log.EntityId);
+            Assert.Null(log.CyberCaseId);
+            Assert.Equal(users.AdminId, log.ActorUserId);
+            Assert.Equal(users.AdminEmail, log.ActorEmail);
+            Assert.Equal(IdentityRoles.Admin, log.ActorRole);
+            Assert.DoesNotContain(dualOfficerId.ToString(), log.Description, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(dualShortId, log.Description, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(users.ReporterId.ToString(), log.Description, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(reporterShortId, log.Description, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(dualChangedEmail, log.Description, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(users.ReporterEmail, log.Description, StringComparison.OrdinalIgnoreCase);
+        });
+
+        // Search by target dual-role USER+OFFICER ID (full or 8-char short) or pure USER ID must return ZERO rows!
+        Assert.Empty(await adminAudit.SearchAsync(searchTerm: dualOfficerId.ToString()));
+        Assert.Empty(await adminAudit.SearchAsync(searchTerm: dualShortId));
+        Assert.Empty(await adminAudit.SearchAsync(searchTerm: dualInitialEmail));
+        Assert.Empty(await adminAudit.SearchAsync(searchTerm: dualChangedEmail));
+        Assert.Empty(await adminAudit.SearchAsync(searchTerm: users.ReporterId.ToString()));
+        Assert.Empty(await adminAudit.SearchAsync(searchTerm: reporterShortId));
+
+        // Search by pure OFFICER ID still returns the pure officer management log.
+        var byPureOfficerId = await adminAudit.SearchAsync(searchTerm: users.OfficerId.ToString());
+        Assert.Equal(users.OfficerId, Assert.Single(byPureOfficerId).EntityId);
+
+        // Search by acting ADMIN email and ID returns all 7 admin events, with EntityId == null on all 6 USER-targeted rows.
+        var byAdminEmail = await adminAudit.SearchAsync(searchTerm: users.AdminEmail);
+        Assert.Equal(7, byAdminEmail.Count);
+        Assert.Equal(6, byAdminEmail.Count(l => l.EntityId is null));
+
+        var byAdminId = await adminAudit.SearchAsync(searchTerm: users.AdminId.ToString());
+        Assert.Equal(7, byAdminId.Count);
+        Assert.Equal(6, byAdminId.Count(l => l.EntityId is null));
+
+        // Render the real AuditLogs.razor UI via HtmlRenderer and assert:
+        // - Acting ADMIN email and pure-officer short ID appear
+        // - Target USER+OFFICER and pure-USER identifiers/emails NEVER appear in raw or decoded HTML!
+        var uiServices = new ServiceCollection();
+        uiServices.AddSingleton<IAuditService>(adminAudit);
+        uiServices.AddSingleton<IAuditIntegrityService>(new StubAuditIntegrityService());
+        await using var uiProvider = uiServices.BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(uiProvider, NullLoggerFactory.Instance);
+        var renderedHtml = await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var output = await renderer.RenderComponentAsync<AuditLogsStaticHost>();
+            return output.ToHtmlString();
+        });
+        var decodedHtml = System.Net.WebUtility.HtmlDecode(renderedHtml);
+
+        Assert.Contains(users.AdminEmail, decodedHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(users.OfficerId.ToString("N")[..8], decodedHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("حساب مستخدم", decodedHtml, StringComparison.Ordinal);
+
+        foreach (var html in new[] { renderedHtml, decodedHtml })
+        {
+            Assert.DoesNotContain(dualOfficerId.ToString(), html, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(dualShortId, html, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(dualInitialEmail, html, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(dualChangedEmail, html, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(users.ReporterId.ToString(), html, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(reporterShortId, html, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(users.ReporterEmail, html, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Underlying database rows are untouched and HMAC hash chain remains intact!
+        await using var verifyScope = env.Services.CreateAsyncScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+        var integrity = await new AuditIntegrityService(verifyDb, env.KeyProvider).VerifyChainAsync();
+        Assert.True(integrity.IsIntact);
+        Assert.Equal(7, integrity.VerifiedSealedCount);
+    }
+
     private sealed class AuditLogsAccessor : AuditLogs
     {
         public Task RunInitializedAsync() => OnInitializedAsync();
@@ -1276,6 +1465,9 @@ public sealed class ReporterIdentityPrivacyTests
                 writer,
                 Services.GetRequiredService<IPiiMaskingService>());
         }
+
+        public EmployeeManagementService CreateEmployeeManagementService(Guid userId, string stamp, string[] roles) =>
+            new(CreateAuthorization(userId, stamp, roles), Services.GetRequiredService<IServiceScopeFactory>());
 
         private CaseAuthorizationService CreateAuthorization(Guid userId, string stamp, string[] roles)
         {

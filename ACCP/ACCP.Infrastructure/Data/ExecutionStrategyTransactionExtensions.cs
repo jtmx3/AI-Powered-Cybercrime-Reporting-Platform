@@ -195,21 +195,23 @@ public static class ExecutionStrategyTransactionExtensions
                 .Select(property => property.Metadata.Name)
                 .ToHashSet(StringComparer.Ordinal);
 
-            var loadedReferences = new Dictionary<string, object?>(StringComparer.Ordinal);
+            // Capture EVERY reference and collection navigation — including those populated via
+            // relationship fixup from separate queries where IsLoaded remains false.
+            var references = new Dictionary<string, ReferenceSnapshot>(StringComparer.Ordinal);
             foreach (var reference in entry.References)
             {
-                if (reference.IsLoaded)
-                {
-                    loadedReferences[reference.Metadata.Name] = reference.CurrentValue;
-                }
+                references[reference.Metadata.Name] = new ReferenceSnapshot(
+                    reference.CurrentValue,
+                    reference.IsLoaded);
             }
 
-            var loadedCollections = new Dictionary<string, HashSet<object>>(StringComparer.Ordinal);
+            var collections = new Dictionary<string, CollectionSnapshot>(StringComparer.Ordinal);
             foreach (var collection in entry.Collections)
             {
-                if (collection.IsLoaded && collection.CurrentValue is not null)
+                HashSet<object>? items = null;
+                if (collection.CurrentValue is not null)
                 {
-                    var items = new HashSet<object>(ReferenceEqualityComparer.Instance);
+                    items = new HashSet<object>(ReferenceEqualityComparer.Instance);
                     foreach (var item in collection.CurrentValue)
                     {
                         if (item is not null)
@@ -217,9 +219,11 @@ public static class ExecutionStrategyTransactionExtensions
                             items.Add(item);
                         }
                     }
-
-                    loadedCollections[collection.Metadata.Name] = items;
                 }
+
+                collections[collection.Metadata.Name] = new CollectionSnapshot(
+                    items,
+                    collection.IsLoaded);
             }
 
             snapshot[entry.Entity] = new TrackedEntrySnapshot(
@@ -227,8 +231,8 @@ public static class ExecutionStrategyTransactionExtensions
                 entry.CurrentValues.Clone(),
                 entry.State == EntityState.Added ? null : entry.OriginalValues.Clone(),
                 modifiedProperties,
-                loadedReferences,
-                loadedCollections);
+                references,
+                collections);
         }
 
         return snapshot;
@@ -262,7 +266,7 @@ public static class ExecutionStrategyTransactionExtensions
                 {
                     if (reference.CurrentValue is not null && newlyTracked.Contains(reference.CurrentValue))
                     {
-                        reference.CurrentValue = null;
+                        SetClrMember(reference.Metadata, entity, null);
                     }
                 }
 
@@ -300,8 +304,121 @@ public static class ExecutionStrategyTransactionExtensions
                 entry.State = EntityState.Detached;
             }
 
-            // 3) Restore every pre-attempt tracked entity unconditionally — including entities
-            //    whose SaveChanges inside the transaction transitioned them to Unchanged or Detached.
+            // 3) Detach all pre-attempt entities so any stale OriginalValues or internal
+            //    relationship snapshots produced by an in-transaction SaveChanges are wiped.
+            foreach (var (entity, _) in preAttemptSnapshot)
+            {
+                var entry = context.Entry(entity);
+                if (entry.State != EntityState.Detached)
+                {
+                    entry.State = EntityState.Detached;
+                }
+            }
+
+            // 4) While detached, restore exact CLR scalar properties, references, and collections
+            //    (including navigations populated via relationship fixup with IsLoaded == false).
+            foreach (var (entity, prior) in preAttemptSnapshot)
+            {
+                var entry = context.Entry(entity);
+
+                foreach (var property in entry.Properties)
+                {
+                    if (!property.Metadata.IsShadowProperty())
+                    {
+                        SetClrMember(
+                            property.Metadata,
+                            entity,
+                            prior.CurrentValues[property.Metadata.Name]);
+                    }
+                }
+
+                foreach (var reference in entry.References)
+                {
+                    if (prior.References.TryGetValue(reference.Metadata.Name, out var priorRef))
+                    {
+                        SetClrMember(reference.Metadata, entity, priorRef.Target);
+                    }
+                }
+
+                foreach (var collection in entry.Collections)
+                {
+                    if (!prior.Collections.TryGetValue(collection.Metadata.Name, out var priorCol))
+                    {
+                        continue;
+                    }
+
+                    if (priorCol.Items is null)
+                    {
+                        SetClrMember(collection.Metadata, entity, null);
+                        continue;
+                    }
+
+                    var accessor = collection.Metadata.GetCollectionAccessor();
+                    if (accessor is null)
+                    {
+                        continue;
+                    }
+
+                    var currentCollection = collection.CurrentValue;
+                    if (currentCollection is null)
+                    {
+                        currentCollection = accessor.GetOrCreate(entity, forMaterialization: false) as System.Collections.IEnumerable;
+                    }
+
+                    var currentItems = new HashSet<object>(ReferenceEqualityComparer.Instance);
+                    var extras = new List<object>();
+                    if (currentCollection is not null)
+                    {
+                        foreach (var item in currentCollection)
+                        {
+                            if (item is null)
+                            {
+                                continue;
+                            }
+
+                            currentItems.Add(item);
+                            if (!priorCol.Items.Contains(item))
+                            {
+                                extras.Add(item);
+                            }
+                        }
+                    }
+
+                    foreach (var extra in extras)
+                    {
+                        accessor.Remove(entity, extra);
+                    }
+
+                    foreach (var missing in priorCol.Items)
+                    {
+                        if (!currentItems.Contains(missing))
+                        {
+                            accessor.Add(entity, missing, forMaterialization: false);
+                        }
+                    }
+                }
+            }
+
+            // 5) Re-attach pre-attempt entities (non-Added first, then Added) so EF Core builds
+            //    fresh internal relationship snapshots matching the restored pre-attempt graph.
+            foreach (var (entity, prior) in preAttemptSnapshot)
+            {
+                if (prior.State != EntityState.Added)
+                {
+                    context.Entry(entity).State = EntityState.Unchanged;
+                }
+            }
+
+            foreach (var (entity, prior) in preAttemptSnapshot)
+            {
+                if (prior.State == EntityState.Added)
+                {
+                    context.Entry(entity).State = EntityState.Added;
+                }
+            }
+
+            // 6) Re-apply exact CurrentValues (including shadow properties), OriginalValues,
+            //    EntityState, IsModified flags, and navigation IsLoaded flags.
             foreach (var (entity, prior) in preAttemptSnapshot)
             {
                 var entry = context.Entry(entity);
@@ -313,12 +430,6 @@ public static class ExecutionStrategyTransactionExtensions
                 }
                 else
                 {
-                    entry.CurrentValues.SetValues(prior.CurrentValues);
-                    if (entry.State == EntityState.Detached)
-                    {
-                        entry.State = EntityState.Unchanged;
-                    }
-
                     if (prior.OriginalValues is not null)
                     {
                         entry.OriginalValues.SetValues(prior.OriginalValues);
@@ -335,74 +446,20 @@ public static class ExecutionStrategyTransactionExtensions
                         }
                     }
                 }
-            }
-
-            // 4) Restore pre-attempt reference and collection relationships (including re-adding
-            //    existing items removed or re-parented inside the rolled-back transaction),
-            //    then re-enforce the exact pre-attempt EntityState and IsModified flags.
-            foreach (var (entity, prior) in preAttemptSnapshot)
-            {
-                var entry = context.Entry(entity);
 
                 foreach (var reference in entry.References)
                 {
-                    if (prior.LoadedReferences.TryGetValue(reference.Metadata.Name, out var priorTarget) &&
-                        !ReferenceEquals(reference.CurrentValue, priorTarget))
+                    if (prior.References.TryGetValue(reference.Metadata.Name, out var priorRef))
                     {
-                        reference.CurrentValue = priorTarget;
+                        reference.IsLoaded = priorRef.IsLoaded;
                     }
                 }
 
                 foreach (var collection in entry.Collections)
                 {
-                    if (!prior.LoadedCollections.TryGetValue(collection.Metadata.Name, out var priorItems) ||
-                        collection.CurrentValue is null)
+                    if (prior.Collections.TryGetValue(collection.Metadata.Name, out var priorCol))
                     {
-                        continue;
-                    }
-
-                    var currentItems = new HashSet<object>(ReferenceEqualityComparer.Instance);
-                    var extras = new List<object>();
-                    foreach (var item in collection.CurrentValue)
-                    {
-                        if (item is null)
-                        {
-                            continue;
-                        }
-
-                        currentItems.Add(item);
-                        if (!priorItems.Contains(item))
-                        {
-                            extras.Add(item);
-                        }
-                    }
-
-                    var accessor = collection.Metadata.GetCollectionAccessor();
-                    if (accessor is null)
-                    {
-                        continue;
-                    }
-
-                    foreach (var extra in extras)
-                    {
-                        accessor.Remove(entity, extra);
-                    }
-
-                    foreach (var missing in priorItems)
-                    {
-                        if (!currentItems.Contains(missing))
-                        {
-                            accessor.Add(entity, missing, forMaterialization: false);
-                        }
-                    }
-                }
-
-                entry.State = prior.State;
-                if (prior.State == EntityState.Modified)
-                {
-                    foreach (var property in entry.Properties)
-                    {
-                        property.IsModified = prior.ModifiedProperties.Contains(property.Metadata.Name);
+                        collection.IsLoaded = priorCol.IsLoaded;
                     }
                 }
             }
@@ -413,11 +470,30 @@ public static class ExecutionStrategyTransactionExtensions
         }
     }
 
+    private static void SetClrMember(
+        Microsoft.EntityFrameworkCore.Metadata.IReadOnlyPropertyBase metadata,
+        object entity,
+        object? value)
+    {
+        if (metadata.PropertyInfo is { CanWrite: true } propertyInfo)
+        {
+            propertyInfo.SetValue(entity, value);
+        }
+        else if (metadata.FieldInfo is { } fieldInfo)
+        {
+            fieldInfo.SetValue(entity, value);
+        }
+    }
+
+    private readonly record struct ReferenceSnapshot(object? Target, bool IsLoaded);
+
+    private readonly record struct CollectionSnapshot(HashSet<object>? Items, bool IsLoaded);
+
     private sealed record TrackedEntrySnapshot(
         EntityState State,
         PropertyValues CurrentValues,
         PropertyValues? OriginalValues,
         HashSet<string> ModifiedProperties,
-        Dictionary<string, object?> LoadedReferences,
-        Dictionary<string, HashSet<object>> LoadedCollections);
+        Dictionary<string, ReferenceSnapshot> References,
+        Dictionary<string, CollectionSnapshot> Collections);
 }

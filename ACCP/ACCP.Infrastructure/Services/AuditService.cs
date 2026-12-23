@@ -326,13 +326,7 @@ public sealed class AuditService : IAuditService
                     (auditLog.EntityId == searchedId &&
                      (auditLog.EntityType != "ApplicationUser" ||
                       (staffUserIds.Contains(searchedId) &&
-                       !((auditLog.Action == AuditAction.UserLoggedIn ||
-                          auditLog.Action == AuditAction.UserLoginFailed ||
-                          auditLog.Action == AuditAction.UserLoggedOut ||
-                          auditLog.Action == AuditAction.TwoFactorEnabled ||
-                          auditLog.Action == AuditAction.TwoFactorRecoveryCodesRegenerated ||
-                          auditLog.Action == AuditAction.TwoFactorDisabled) &&
-                         usersWithUserRoleIds.Contains(searchedId))))) ||
+                       !usersWithUserRoleIds.Contains(searchedId)))) ||
                     (auditLog.ActorRole != "USER" &&
                      auditLog.ActorRole != "UNKNOWN" &&
                      auditLog.ActorEmail != null &&

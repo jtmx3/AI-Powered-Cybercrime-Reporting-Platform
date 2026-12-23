@@ -336,15 +336,35 @@ public sealed class AuthorizedAuditService : IAuditService
                 .Select(u => new { u.Id, Email = u.NormalizedEmail! })
                 .ToDictionaryAsync(u => u.Id, u => u.Email, cancellationToken);
 
+        var targetUserEntityIds = logs
+            .Where(l => string.Equals(l.EntityType, nameof(ApplicationUser), StringComparison.OrdinalIgnoreCase) &&
+                        l.EntityId.HasValue && l.EntityId.Value != Guid.Empty)
+            .Select(l => l.EntityId!.Value)
+            .Distinct()
+            .ToList();
+
+        var targetUserNormalizedEmails = targetUserEntityIds.Count == 0
+            ? new Dictionary<Guid, string>()
+            : await db.Users
+                .AsNoTracking()
+                .Where(u => targetUserEntityIds.Contains(u.Id) && u.NormalizedEmail != null)
+                .Select(u => new { u.Id, Email = u.NormalizedEmail! })
+                .ToDictionaryAsync(u => u.Id, u => u.Email, cancellationToken);
+
         foreach (var log in logs)
         {
+            var originalEntityId = log.EntityId;
             var isReporterRole = string.Equals(log.ActorRole, IdentityRoles.User, StringComparison.OrdinalIgnoreCase);
             var isUnknownRole = string.Equals(log.ActorRole, "UNKNOWN", StringComparison.OrdinalIgnoreCase);
+            var actorIsStaffRole = IsStaffRole(log.ActorRole);
             var actorIsReporter = log.ActorUserId.HasValue && reporterOnlyIds.Contains(log.ActorUserId.Value);
-            var entityIsReporter =
+            var isUserEntity =
                 string.Equals(log.EntityType, nameof(ApplicationUser), StringComparison.OrdinalIgnoreCase) &&
-                log.EntityId.HasValue &&
-                reporterOnlyIds.Contains(log.EntityId.Value);
+                originalEntityId.HasValue &&
+                originalEntityId.Value != Guid.Empty;
+            var entityIsReporter = isUserEntity && reporterOnlyIds.Contains(originalEntityId!.Value);
+            var entityHasUserRole = isUserEntity && usersWithUserRoleIds.Contains(originalEntityId!.Value);
+            var entityTargetsReporterOrUserRole = entityIsReporter || entityHasUserRole;
             var emailBelongsToReporter =
                 !string.IsNullOrWhiteSpace(log.ActorEmail) &&
                 reporterOnlyNormalizedEmails.Contains(log.ActorEmail.Trim().ToUpperInvariant());
@@ -352,16 +372,19 @@ public sealed class AuthorizedAuditService : IAuditService
             // Independently detect USER role membership for login, logout, and 2FA events
             // (including dual-role accounts that combine USER with ADMIN/OFFICER/SUPERVISOR).
             var actorHasUserRole = log.ActorUserId.HasValue && usersWithUserRoleIds.Contains(log.ActorUserId.Value);
-            var entityHasUserRole =
-                string.Equals(log.EntityType, nameof(ApplicationUser), StringComparison.OrdinalIgnoreCase) &&
-                log.EntityId.HasValue &&
-                usersWithUserRoleIds.Contains(log.EntityId.Value);
             var emailHasUserRole =
                 !string.IsNullOrWhiteSpace(log.ActorEmail) &&
                 usersWithUserRoleNormalizedEmails.Contains(log.ActorEmail.Trim().ToUpperInvariant());
             var isUserRoleAuthEvent =
                 IsAuthOrTwoFactorAction(log.Action) &&
                 (actorHasUserRole || entityHasUserRole || emailHasUserRole);
+
+            var actorIsSameUserAsEntity =
+                isUserEntity &&
+                ((log.ActorUserId.HasValue && log.ActorUserId.Value == originalEntityId!.Value) ||
+                 (!string.IsNullOrWhiteSpace(log.ActorEmail) &&
+                  targetUserNormalizedEmails.TryGetValue(originalEntityId!.Value, out var targetUserEmail) &&
+                  string.Equals(log.ActorEmail.Trim().ToUpperInvariant(), targetUserEmail, StringComparison.Ordinal)));
 
             Guid? targetReporterId = ResolveTargetReporterId(
                 log,
@@ -378,9 +401,28 @@ public sealed class AuthorizedAuditService : IAuditService
                   targetReporterNormalizedEmails.TryGetValue(targetReporterId.Value, out var reporterEmail) &&
                   string.Equals(log.ActorEmail.Trim().ToUpperInvariant(), reporterEmail, StringComparison.Ordinal)));
 
-            if (isReporterRole ||
+            var isDistinctStaffManagingUserTarget =
+                entityTargetsReporterOrUserRole &&
+                actorIsStaffRole &&
+                !isReporterRole &&
+                !isUnknownRole &&
+                !actorIsReporter &&
+                !emailBelongsToReporter &&
+                !isUserRoleAuthEvent &&
+                !actorIsTargetCaseReporter &&
+                !actorIsSameUserAsEntity &&
+                log.Action != AuditAction.ReporterIdentityDisclosed;
+
+            if (isDistinctStaffManagingUserTarget)
+            {
+                // Preserve the acting staff/admin accountability record while removing every identifier
+                // that could correlate this account-management event with the target USER account.
+                log.EntityId = null;
+                log.CyberCaseId = null;
+            }
+            else if (isReporterRole ||
                 actorIsReporter ||
-                entityIsReporter ||
+                entityTargetsReporterOrUserRole ||
                 emailBelongsToReporter ||
                 isUserRoleAuthEvent ||
                 actorIsTargetCaseReporter ||
@@ -400,6 +442,15 @@ public sealed class AuthorizedAuditService : IAuditService
                 log.ActorEmail = null;
             }
 
+            if (entityTargetsReporterOrUserRole && originalEntityId.HasValue)
+            {
+                log.Description = ScrubTargetIdentifier(log.Description, originalEntityId.Value);
+                if (!string.IsNullOrEmpty(log.FailureReason))
+                {
+                    log.FailureReason = ScrubTargetIdentifier(log.FailureReason, originalEntityId.Value);
+                }
+            }
+
             if (!string.IsNullOrEmpty(log.Description))
             {
                 log.Description = _piiMasking.MaskSensitiveText(log.Description);
@@ -409,6 +460,34 @@ public sealed class AuthorizedAuditService : IAuditService
                 log.FailureReason = _piiMasking.MaskSensitiveText(log.FailureReason);
             }
         }
+    }
+
+    private static bool IsStaffRole(string? role) =>
+        string.Equals(role, IdentityRoles.Admin, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(role, IdentityRoles.Officer, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(role, "SUPERVISOR", StringComparison.OrdinalIgnoreCase);
+
+    private static string ScrubTargetIdentifier(string text, Guid targetId)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return text;
+        }
+
+        var standard = targetId.ToString("D");
+        var compact = targetId.ToString("N");
+        var shortId = compact[..8];
+
+        var result = text
+            .Replace(standard, "[REDACTED_ID]", StringComparison.OrdinalIgnoreCase)
+            .Replace(compact, "[REDACTED_ID]", StringComparison.OrdinalIgnoreCase);
+
+        if (result.Contains(shortId, StringComparison.OrdinalIgnoreCase))
+        {
+            result = result.Replace(shortId, "[REDACTED_ID]", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return result;
     }
 
     private static bool IsAuthOrTwoFactorAction(AuditAction action) =>

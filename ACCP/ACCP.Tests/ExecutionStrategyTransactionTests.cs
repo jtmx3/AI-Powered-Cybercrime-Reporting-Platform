@@ -1070,6 +1070,297 @@ public sealed class ExecutionStrategyTransactionTests
     }
 
     [Fact]
+    public async Task Rollback_RelationshipFixupWithoutInclude_IsLoadedFalse_RestoresGraphAndSurvivesDetectChangesAndSaveChanges()
+    {
+        var fault = new FaultInjectingTransactionInterceptor();
+        await using var env = await TestEnvironment.CreateAsync(fault);
+        var ids = await env.SeedUsersAsync();
+        var caseA = await env.SeedAssignedCaseAsync(ids.ReporterId, ids.Officer1Id, ids.Officer1Email);
+        var caseB = await env.SeedAssignedCaseAsync(ids.ReporterId, ids.Officer1Id, ids.Officer1Email);
+        var caseC = await env.SeedAssignedCaseAsync(ids.ReporterId, ids.Officer1Id, ids.Officer1Email);
+
+        Guid noteToReparentId;
+        Guid noteToRemoveId;
+        Guid noteOnUnloadedCaseId;
+        await using (var seedScope = env.Services.CreateAsyncScope())
+        {
+            var seedDb = seedScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+            var note1 = new CaseNote
+            {
+                Id = Guid.NewGuid(),
+                CyberCaseId = caseA.Id,
+                Content = "Fixup note 1",
+                OfficerId = ids.Officer1Id,
+                OfficerEmail = ids.Officer1Email,
+                CreatedAtUtc = DateTime.UtcNow
+            };
+            var note2 = new CaseNote
+            {
+                Id = Guid.NewGuid(),
+                CyberCaseId = caseA.Id,
+                Content = "Fixup note 2",
+                OfficerId = ids.Officer1Id,
+                OfficerEmail = ids.Officer1Email,
+                CreatedAtUtc = DateTime.UtcNow
+            };
+            var note3 = new CaseNote
+            {
+                Id = Guid.NewGuid(),
+                CyberCaseId = caseC.Id,
+                Content = "Unloaded principal note 3",
+                OfficerId = ids.Officer1Id,
+                OfficerEmail = ids.Officer1Email,
+                CreatedAtUtc = DateTime.UtcNow
+            };
+            seedDb.Set<CaseNote>().AddRange(note1, note2, note3);
+            await seedDb.SaveChangesAsync();
+            noteToReparentId = note1.Id;
+            noteToRemoveId = note2.Id;
+            noteOnUnloadedCaseId = note3.Id;
+        }
+
+        await using var scope = env.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
+
+        // Load principals and dependents via SEPARATE queries WITHOUT Include(...)
+        // so collection navigations are populated strictly by EF Core relationship fixup (IsLoaded == false)
+        // and noteOnUnloadedCase.CyberCase starts unloaded (Reference.IsLoaded == false).
+        var trackedCaseA = await db.CyberCases.SingleAsync(c => c.Id == caseA.Id);
+        var trackedCaseB = await db.CyberCases.SingleAsync(c => c.Id == caseB.Id);
+        var noteToReparent = await db.Set<CaseNote>().SingleAsync(n => n.Id == noteToReparentId);
+        var noteToRemove = await db.Set<CaseNote>().SingleAsync(n => n.Id == noteToRemoveId);
+        var noteOnUnloadedCase = await db.Set<CaseNote>().SingleAsync(n => n.Id == noteOnUnloadedCaseId);
+
+        Assert.False(db.Entry(trackedCaseA).Collection(c => c.InternalNotes).IsLoaded);
+        Assert.False(db.Entry(trackedCaseB).Collection(c => c.InternalNotes).IsLoaded);
+        Assert.False(db.Entry(noteOnUnloadedCase).Reference(n => n.CyberCase).IsLoaded);
+        Assert.Null(noteOnUnloadedCase.CyberCase);
+
+        Assert.Equal(2, trackedCaseA.InternalNotes.Count);
+        Assert.Empty(trackedCaseB.InternalNotes);
+        Assert.Same(trackedCaseA, noteToReparent.CyberCase);
+        Assert.Same(trackedCaseA, noteToRemove.CyberCase);
+
+        CaseNote? addedInsideTransaction = null;
+
+        var result = await db.ExecuteInRetryableTransactionAsync<bool>(
+            isolationLevel: null,
+            async ct =>
+            {
+                // 1) Re-parent an existing fixup-linked entity from caseA to caseB.
+                trackedCaseA.InternalNotes.Remove(noteToReparent);
+                noteToReparent.CyberCaseId = trackedCaseB.Id;
+                noteToReparent.CyberCase = trackedCaseB;
+                trackedCaseB.InternalNotes.Add(noteToReparent);
+
+                // 2) Remove and delete a second fixup-linked entity.
+                trackedCaseA.InternalNotes.Remove(noteToRemove);
+                db.Set<CaseNote>().Remove(noteToRemove);
+
+                // 3) Re-parent the note whose reference started unloaded (IsLoaded == false) to caseB.
+                noteOnUnloadedCase.CyberCaseId = trackedCaseB.Id;
+                noteOnUnloadedCase.CyberCase = trackedCaseB;
+                trackedCaseB.InternalNotes.Add(noteOnUnloadedCase);
+
+                // 4) Stage and save a brand-new note linked to caseB.
+                addedInsideTransaction = new CaseNote
+                {
+                    Id = Guid.NewGuid(),
+                    CyberCaseId = trackedCaseB.Id,
+                    CyberCase = trackedCaseB,
+                    Content = "Rolled-back new note",
+                    OfficerId = ids.Officer1Id,
+                    OfficerEmail = ids.Officer1Email,
+                    CreatedAtUtc = DateTime.UtcNow
+                };
+                trackedCaseB.InternalNotes.Add(addedInsideTransaction);
+                db.Set<CaseNote>().Add(addedInsideTransaction);
+
+                await db.SaveChangesAsync(ct);
+
+                Assert.Empty(trackedCaseA.InternalNotes);
+                Assert.Equal(3, trackedCaseB.InternalNotes.Count);
+                Assert.Equal(EntityState.Detached, db.Entry(noteToRemove).State);
+                Assert.Equal(EntityState.Unchanged, db.Entry(addedInsideTransaction).State);
+
+                return TransactionOutcome<bool>.Rollback(false);
+            },
+            _ => Task.FromResult(new ExecutionResult<bool>(false, false)),
+            clearChangeTrackerBeforeAttempt: false);
+
+        Assert.False(result);
+        Assert.NotNull(addedInsideTransaction);
+
+        // Verify FKs, references, collections, and IsLoaded flags immediately after rollback.
+        Assert.Equal(caseA.Id, noteToReparent.CyberCaseId);
+        Assert.Same(trackedCaseA, noteToReparent.CyberCase);
+        Assert.Equal(caseA.Id, noteToRemove.CyberCaseId);
+        Assert.Same(trackedCaseA, noteToRemove.CyberCase);
+        Assert.Equal(caseC.Id, noteOnUnloadedCase.CyberCaseId);
+        Assert.Null(noteOnUnloadedCase.CyberCase);
+
+        Assert.Equal(2, trackedCaseA.InternalNotes.Count);
+        Assert.Contains(noteToReparent, trackedCaseA.InternalNotes);
+        Assert.Contains(noteToRemove, trackedCaseA.InternalNotes);
+        Assert.Empty(trackedCaseB.InternalNotes);
+        Assert.Equal(EntityState.Detached, db.Entry(addedInsideTransaction!).State);
+
+        Assert.False(db.Entry(trackedCaseA).Collection(c => c.InternalNotes).IsLoaded);
+        Assert.False(db.Entry(trackedCaseB).Collection(c => c.InternalNotes).IsLoaded);
+        Assert.False(db.Entry(noteOnUnloadedCase).Reference(n => n.CyberCase).IsLoaded);
+
+        // Explicitly run DetectChanges() and verify EF Core does NOT re-dirty any entity
+        // or overwrite restored FKs from stale internal relationship snapshots!
+        db.ChangeTracker.DetectChanges();
+
+        Assert.Equal(5, db.ChangeTracker.Entries().Count());
+        Assert.All(db.ChangeTracker.Entries(), e => Assert.Equal(EntityState.Unchanged, e.State));
+        Assert.Equal(caseA.Id, noteToReparent.CyberCaseId);
+        Assert.Same(trackedCaseA, noteToReparent.CyberCase);
+        Assert.Equal(caseA.Id, noteToRemove.CyberCaseId);
+        Assert.Same(trackedCaseA, noteToRemove.CyberCase);
+        Assert.Equal(caseC.Id, noteOnUnloadedCase.CyberCaseId);
+        Assert.Null(noteOnUnloadedCase.CyberCase);
+        Assert.Equal(2, trackedCaseA.InternalNotes.Count);
+        Assert.Empty(trackedCaseB.InternalNotes);
+
+        // Subsequent SaveChanges outside the transaction must persist ZERO changes!
+        Assert.Equal(0, await db.SaveChangesAsync());
+
+        await using var verifyScope = env.Services.CreateAsyncScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+        var dbNotes = await verifyDb.Set<CaseNote>().AsNoTracking().ToListAsync();
+        Assert.Equal(3, dbNotes.Count);
+        Assert.Equal(caseA.Id, dbNotes.Single(n => n.Id == noteToReparentId).CyberCaseId);
+        Assert.Equal(caseA.Id, dbNotes.Single(n => n.Id == noteToRemoveId).CyberCaseId);
+        Assert.Equal(caseC.Id, dbNotes.Single(n => n.Id == noteOnUnloadedCaseId).CyberCaseId);
+    }
+
+    [Fact]
+    public async Task ExceptionAfterSaveChangesInsideCallback_RetriesCleanlyOnTransientFault_AndClearsTrackerOnNonRetryableFault()
+    {
+        var fault = new FaultInjectingTransactionInterceptor();
+        await using var env = await TestEnvironment.CreateAsync(fault);
+        var ids = await env.SeedUsersAsync();
+        var seededCase = await env.SeedAssignedCaseAsync(ids.ReporterId, ids.Officer1Id, ids.Officer1Email);
+        var originalTitle = seededCase.Title;
+
+        // Part A: Transient exception thrown AFTER SaveChangesAsync inside callback ->
+        // ExecutionStrategy rolls back Attempt 1, clears ChangeTracker, and retries cleanly on Attempt 2.
+        await using (var retryScope = env.Services.CreateAsyncScope())
+        {
+            var db = retryScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+            var attempts = 0;
+
+            var committed = await db.ExecuteInRetryableTransactionAsync<bool>(
+                isolationLevel: null,
+                async ct =>
+                {
+                    attempts++;
+                    Assert.Empty(db.ChangeTracker.Entries());
+
+                    var loadedCase = await db.CyberCases.SingleAsync(c => c.Id == seededCase.Id, ct);
+                    Assert.Equal(originalTitle, loadedCase.Title);
+                    Assert.Equal(0, await db.Set<CaseNote>().CountAsync(ct));
+
+                    if (attempts == 1)
+                    {
+                        loadedCase.Title = "Attempt 1 uncommitted title";
+                        db.Set<CaseNote>().Add(new CaseNote
+                        {
+                            Id = Guid.NewGuid(),
+                            CyberCaseId = seededCase.Id,
+                            Content = "Attempt 1 uncommitted note",
+                            OfficerId = ids.Officer1Id,
+                            OfficerEmail = ids.Officer1Email,
+                            CreatedAtUtc = DateTime.UtcNow
+                        });
+
+                        await db.SaveChangesAsync(ct);
+                        Assert.Equal(EntityState.Unchanged, db.Entry(loadedCase).State);
+
+                        throw new SimulatedTransientDbException();
+                    }
+
+                    loadedCase.Title = "Attempt 2 committed title";
+                    db.Set<CaseNote>().Add(new CaseNote
+                    {
+                        Id = Guid.NewGuid(),
+                        CyberCaseId = seededCase.Id,
+                        Content = "Attempt 2 committed note",
+                        OfficerId = ids.Officer1Id,
+                        OfficerEmail = ids.Officer1Email,
+                        CreatedAtUtc = DateTime.UtcNow
+                    });
+
+                    await db.SaveChangesAsync(ct);
+                    return TransactionOutcome<bool>.Commit(true);
+                },
+                _ => Task.FromResult(new ExecutionResult<bool>(false, false)));
+
+            Assert.True(committed);
+            Assert.Equal(2, attempts);
+        }
+
+        await using (var verifyRetryScope = env.Services.CreateAsyncScope())
+        {
+            var verifyDb = verifyRetryScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+            var finalCase = await verifyDb.CyberCases.AsNoTracking().SingleAsync(c => c.Id == seededCase.Id);
+            Assert.Equal("Attempt 2 committed title", finalCase.Title);
+
+            var notes = await verifyDb.Set<CaseNote>().AsNoTracking().ToListAsync();
+            var onlyNote = Assert.Single(notes);
+            Assert.Equal("Attempt 2 committed note", onlyNote.Content);
+        }
+
+        // Part B: Non-retryable exception thrown AFTER SaveChangesAsync inside callback (with clearChangeTrackerBeforeAttempt: false) ->
+        // transaction rolls back, ChangeTracker is cleared so later DetectChanges/SaveChanges leaks nothing!
+        await using (var failScope = env.Services.CreateAsyncScope())
+        {
+            var db = failScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+            var trackedCase = await db.CyberCases.SingleAsync(c => c.Id == seededCase.Id);
+            var attempts = 0;
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                db.ExecuteInRetryableTransactionAsync<bool>(
+                    isolationLevel: null,
+                    async ct =>
+                    {
+                        attempts++;
+                        trackedCase.Title = "Non-retryable uncommitted title";
+                        db.Set<CaseNote>().Add(new CaseNote
+                        {
+                            Id = Guid.NewGuid(),
+                            CyberCaseId = seededCase.Id,
+                            Content = "Non-retryable uncommitted note",
+                            OfficerId = ids.Officer1Id,
+                            OfficerEmail = ids.Officer1Email,
+                            CreatedAtUtc = DateTime.UtcNow
+                        });
+
+                        await db.SaveChangesAsync(ct);
+                        throw new InvalidOperationException("Simulated non-retryable domain error.");
+                    },
+                    _ => Task.FromResult(new ExecutionResult<bool>(false, false)),
+                    clearChangeTrackerBeforeAttempt: false));
+
+            Assert.Equal(1, attempts);
+            Assert.Empty(db.ChangeTracker.Entries());
+
+            db.ChangeTracker.DetectChanges();
+            Assert.Equal(0, await db.SaveChangesAsync());
+        }
+
+        await using (var verifyFailScope = env.Services.CreateAsyncScope())
+        {
+            var verifyDb = verifyFailScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+            var finalCase = await verifyDb.CyberCases.AsNoTracking().SingleAsync(c => c.Id == seededCase.Id);
+            Assert.Equal("Attempt 2 committed title", finalCase.Title);
+            Assert.Equal(1, await verifyDb.Set<CaseNote>().CountAsync());
+        }
+    }
+
+    [Fact]
     public async Task OperationCorrelationKey_PreservesHttpTraceId_FitsAuditHashChainLimit_AndMatchesHasCommittedAudit()
     {
         var fault = new FaultInjectingTransactionInterceptor();
