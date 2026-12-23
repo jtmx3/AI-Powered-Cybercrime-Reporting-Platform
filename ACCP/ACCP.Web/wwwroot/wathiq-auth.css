@@ -72,7 +72,7 @@ a:hover { color: var(--w-navy-deep); }
     align-items: center;
     gap: 0.35rem;
     padding: 0.4rem 0.85rem;
-    border-radius: 9px;
+    border-radius: var(--w-radius-sm);
     border: 1px solid var(--w-border);
     background-color: #FFFFFF;
     font-size: 0.84rem;
@@ -200,7 +200,7 @@ a:hover { color: var(--w-navy-deep); }
     min-height: 44px;
     padding: 0.56rem 0.85rem;
     border: 1px solid var(--w-border-input);
-    border-radius: 9px;
+    border-radius: var(--w-radius-sm);
     background-color: #FFFFFF;
     color: var(--w-text);
     font-size: 0.9rem;
@@ -274,7 +274,7 @@ a:hover { color: var(--w-navy-deep); }
     width: 100%;
     min-height: 45px;
     padding: 0.62rem 1.15rem;
-    border-radius: 9px;
+    border-radius: var(--w-radius-sm);
     font-size: 0.9rem;
     font-weight: 700;
     cursor: pointer;
@@ -357,7 +357,7 @@ a:hover { color: var(--w-navy-deep); }
 .auth-alert {
     padding: 0.8rem 1rem;
     margin-bottom: 1.05rem;
-    border-radius: 10px;
+    border-radius: var(--w-radius-sm);
     background-color: var(--w-danger-bg);
     border: 1px solid var(--w-danger-bd);
     border-inline-start: 4px solid var(--w-danger);
@@ -385,7 +385,7 @@ a:hover { color: var(--w-navy-deep); }
 .auth-note {
     margin: 1.05rem 0 0;
     padding: 0.8rem 0.95rem;
-    border-radius: 10px;
+    border-radius: var(--w-radius-sm);
     background-color: var(--w-warn-bg);
     border: 1px solid var(--w-warn-border);
     border-inline-start: 4px solid var(--w-warn-accent);
@@ -397,7 +397,7 @@ a:hover { color: var(--w-navy-deep); }
 .auth-notice {
     margin: 1rem 0;
     padding: 0.85rem 1rem;
-    border-radius: 10px;
+    border-radius: var(--w-radius-sm);
     background-color: var(--w-teal-bg);
     border: 1px solid var(--w-teal-border);
     border-inline-start: 4px solid var(--w-teal);
@@ -459,7 +459,7 @@ a:hover { color: var(--w-navy-deep); }
     align-items: center;
     justify-content: center;
     padding: 0.46rem 0.55rem;
-    border-radius: 9px;
+    border-radius: var(--w-radius-sm);
     border: 1px solid var(--w-border);
     background-color: var(--w-bg);
     font-size: 0.77rem;
@@ -475,7 +475,7 @@ a:hover { color: var(--w-navy-deep); }
 
 .auth-key-box {
     padding: 1rem;
-    border-radius: 11px;
+    border-radius: var(--w-radius-md);
     background-color: var(--w-bg);
     border: 1px solid var(--w-border);
     margin-bottom: 1.15rem;
@@ -505,7 +505,7 @@ a:hover { color: var(--w-navy-deep); }
 
 .auth-recovery-codes li {
     border: 1px solid var(--w-teal-border);
-    border-radius: 9px;
+    border-radius: var(--w-radius-sm);
     background-color: var(--w-teal-bg);
     padding: 0.6rem 0.45rem;
     text-align: center;
@@ -543,7 +543,7 @@ a:hover { color: var(--w-navy-deep); }
 .auth-icon-box {
     width: 46px;
     height: 46px;
-    border-radius: 12px;
+    border-radius: var(--w-radius-md);
     background-color: rgba(45, 212, 191, 0.14);
     border: 1px solid rgba(45, 212, 191, 0.3);
     color: #2DD4BF;
@@ -556,7 +556,7 @@ a:hover { color: var(--w-navy-deep); }
 .auth-icon-circle {
     width: 48px;
     height: 48px;
-    border-radius: 12px;
+    border-radius: var(--w-radius-md);
     background-color: var(--w-teal-bg);
     border: 1px solid var(--w-teal-border);
     color: var(--w-teal);

@@ -15,8 +15,10 @@
     --w-teal:         #0F766E;
     --w-teal-hover:   #0D9488;
     --w-teal-light:   #2DD4BF;
+    --w-teal-light-hover: #5EEAD4;
     --w-teal-bg:      #F0FDFA;
     --w-teal-border:  #99DCD4;
+    --w-on-dark-muted: #D5E0EB;
 
     /* Neutral Surfaces & Borders */
     --w-bg:           #F5F8FB;
@@ -41,6 +43,7 @@
     --w-danger-hover: #991B1B;
     --w-danger-bg:    #FEF2F2;
     --w-danger-bd:    #FECACA;
+    --w-danger-light: #FCA5A5;
 
     /* Radii, Elevation & Typography */
     --w-radius-sm:    8px;

@@ -16,7 +16,7 @@
         <div>
             <span class="eyebrow">إدارة النظام</span>
             <h1>سجل التدقيق</h1>
-            <p>مراجعة سجل العمليات الإدارية والأمنية والتحقق من سلامة السجل.</p>
+            <p>مراجعة العمليات المسجلة ونتائجها.</p>
         </div>
 
         <div class="wathiq-page-actions">
@@ -24,7 +24,7 @@
                     class="btn btn-outline-primary"
                     disabled="@(isLoading || isVerifyingIntegrity)"
                     @onclick="VerifyIntegrityAsync">
-                @(isVerifyingIntegrity ? "جارٍ فحص السلسلة..." : "تحقق من سلامة السجل")
+                @(isVerifyingIntegrity ? "جارٍ الفحص..." : "فحص السجل")
             </button>
 
             <button type="button"
@@ -40,36 +40,14 @@
     {
         if (integrityReport.IsIntact)
         {
-            <div class="alert alert-success d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4" role="status">
-                <div>
-                    <strong>سجل التدقيق سليم:</strong>
-                    تم التحقق من <strong>@integrityReport.VerifiedSealedCount</strong> سجل مختوم دون أي تلاعب أو حذف.
-                    @if (integrityReport.LegacyUnsealedCount > 0)
-                    {
-                        <span class="text-muted small ms-2">(@integrityReport.LegacyUnsealedCount سجل قديم قبل تفعيل التختيم)</span>
-                    }
-                </div>
-                @if (!string.IsNullOrWhiteSpace(integrityReport.LatestChainHash))
-                {
-                    <code class="small" dir="ltr">HEAD: @integrityReport.LatestChainHash[..16]…</code>
-                }
+            <div class="alert alert-success mb-4" role="status">
+                اكتمل الفحص.
             </div>
         }
         else
         {
             <div class="alert alert-danger mb-4" role="alert">
-                <strong>تحذير أمني — تم اكتشاف تعارض في سجل التدقيق</strong>
-                <div class="mt-1">@integrityReport.FailureReason</div>
-                @if (integrityReport.TamperedEntryId.HasValue)
-                {
-                    <div class="small mt-1">
-                        معرّف السجل المتأثر: <code>@integrityReport.TamperedEntryId</code>
-                        @if (integrityReport.TamperedAtUtc.HasValue)
-                        {
-                            <span> | التوقيت: <span dir="ltr">@integrityReport.TamperedAtUtc.Value.ToString("yyyy-MM-dd HH:mm:ss 'UTC'")</span></span>
-                        }
-                    </div>
-                }
+                لم يكتمل الفحص. يرجى إعادة المحاولة لاحقًا.
             </div>
         }
     }
@@ -353,7 +331,7 @@
         }
         catch
         {
-            errorMessage = "تعذر إتمام التحقق من سلامة سلسلة التدقيق.";
+            errorMessage = "تعذر إتمام الفحص.";
         }
         finally
         {

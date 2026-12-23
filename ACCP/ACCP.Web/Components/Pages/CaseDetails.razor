@@ -84,7 +84,6 @@
                         @if (IsFormalReport)
                         {
                             <div><dt>متابعة الموظف</dt><dd>@(cyberCase.AssignedOfficerId.HasValue ? "تم تعيين موظف" : "بانتظار تعيين موظف")</dd></div>
-                            <div><dt>هوية المشتكي</dt><dd>لا تُعرض بيانات الحساب للموظفين</dd></div>
                         }
                     </dl>
                 </div>
@@ -103,9 +102,6 @@
                 }
                 else
                 {
-                    <div class="alert alert-secondary">
-                        تظهر رسائلك للموظف باسم <strong>المشتكي</strong> دون عرض اسمك أو بريدك الإلكتروني.
-                    </div>
                     <div class="case-message-list" role="region" aria-label="سجل الرسائل مع الموظف" tabindex="0">
                         @if (cyberCase.Messages.Count == 0)
                         {
