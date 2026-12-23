@@ -28,6 +28,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.Options;
 using EvidenceEntity = ACCP.Domain.Entities.Evidence;
 using EvidenceRevisionEntity = ACCP.Domain.Entities.EvidenceRevision;
 
@@ -485,11 +486,31 @@ builder.Services.AddRateLimiter(options =>
 // المرحلة 4: حواجز الأمان للذكاء الاصطناعي (AI Guardrails + عزل السياق + System Prompt الصارم).
 builder.Services.AddSingleton<IIntakePromptGuard, IntakePromptGuard>();
 builder.Services.AddScoped<UnavailableCaseIntakeAssistant>();
+builder.Services.Configure<OllamaAssistantOptions>(
+    builder.Configuration.GetSection("AI:Ollama"));
+builder.Services.AddHttpClient<OllamaCaseIntakeAssistant>((serviceProvider, client) =>
+{
+    var options = serviceProvider
+        .GetRequiredService<IOptions<OllamaAssistantOptions>>()
+        .Value;
+    client.BaseAddress = options.GetValidatedEndpoint();
+    client.Timeout = TimeSpan.FromSeconds(options.TimeoutSeconds);
+});
 builder.Services.AddScoped<ICaseIntakeAssistant>(sp =>
-    new GuardedCaseIntakeAssistant(
-        sp.GetRequiredService<UnavailableCaseIntakeAssistant>(),
+{
+    var ollamaOptions = sp
+        .GetRequiredService<IOptions<OllamaAssistantOptions>>()
+        .Value;
+    ICaseIntakeAssistant provider = builder.Environment.IsDevelopment() &&
+        ollamaOptions.Enabled
+            ? sp.GetRequiredService<OllamaCaseIntakeAssistant>()
+            : sp.GetRequiredService<UnavailableCaseIntakeAssistant>();
+
+    return new GuardedCaseIntakeAssistant(
+        provider,
         sp.GetRequiredService<IIntakePromptGuard>(),
-        sp.GetRequiredService<ILogger<GuardedCaseIntakeAssistant>>()));
+        sp.GetRequiredService<ILogger<GuardedCaseIntakeAssistant>>());
+});
 
 builder.Services.AddScoped<
     ACCP.Application.Chat.IIntakeConversationService,
