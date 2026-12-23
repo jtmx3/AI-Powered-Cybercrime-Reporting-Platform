@@ -70,7 +70,8 @@
                         <option value="">جميع العمليات</option>
 
                         @foreach (AuditAction action in
-                            Enum.GetValues<AuditAction>())
+                            Enum.GetValues<AuditAction>().Where(action =>
+                                action != AuditAction.ReporterIdentityDisclosed))
                         {
                             <option value="@action.ToString()">
                                 @GetActionText(action)
@@ -406,7 +407,7 @@
             "CaseStatusChanged" => "تغيير حالة القضية",
             "InternalNoteAdded" => "إضافة ملاحظة داخلية",
             "CaseMessageSent" => "إرسال رسالة",
-            "ReporterIdentityDisclosed" => "الإفصاح عن هوية المشتكي",
+            "ReporterIdentityDisclosed" => "عملية مسجلة",
             "EvidenceUploaded" => "رفع دليل",
             "EvidenceDisclosureGranted" => "السماح بعرض الدليل",
             "EvidenceRevisionUploaded" => "رفع نسخة جديدة من الدليل",
