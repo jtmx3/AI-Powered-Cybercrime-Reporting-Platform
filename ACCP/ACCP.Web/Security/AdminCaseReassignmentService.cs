@@ -114,6 +114,7 @@ public sealed class AdminCaseReassignmentService
         const string successMessage =
             "تم نقل مسؤولية القضية وتسجيل العملية وإرسال الإشعارات.";
         var now = DateTime.UtcNow;
+        var operationKey = ExecutionStrategyTransactionExtensions.NewOperationCorrelationKey();
 
         try
         {
@@ -337,7 +338,8 @@ public sealed class AdminCaseReassignmentService
                         nameof(CyberCase),
                         expected.CaseId,
                         $"نقل المدير المسؤولية من الموظف {expected.OfficerId:D} " +
-                        $"إلى {target.Id:D}. السبب: {cleanReason}");
+                        $"إلى {target.Id:D}. السبب: {cleanReason}",
+                        operationKey);
 
                     var current = await RequireAdminAsync(ct);
 
@@ -354,7 +356,8 @@ public sealed class AdminCaseReassignmentService
                         AuditAction action,
                         string entityType,
                         Guid entityId,
-                        string description) =>
+                        string description,
+                        string? correlationId = null) =>
                         audit.WriteAsync(
                             new AuditLogRequest
                             {
@@ -366,20 +369,27 @@ public sealed class AdminCaseReassignmentService
                                 EntityType = entityType,
                                 EntityId = entityId,
                                 Description = description,
-                                IsSuccessful = true
+                                IsSuccessful = true,
+                                CorrelationId = correlationId
                             },
                             ct);
                 },
                 async ct =>
                 {
-                    var committed = await db.CyberCases
-                        .AsNoTracking()
-                        .AnyAsync(
-                            item =>
-                                item.Id == expected.CaseId &&
-                                item.AssignedOfficerId == targetOfficerId &&
-                                item.AssignedAtUtc == now,
-                            ct);
+                    var committed =
+                        await db.HasCommittedAuditAsync(
+                            AuditAction.CaseAssignmentTransferred,
+                            expected.CaseId,
+                            operationKey,
+                            ct) &&
+                        await db.CyberCases
+                            .AsNoTracking()
+                            .AnyAsync(
+                                item =>
+                                    item.Id == expected.CaseId &&
+                                    item.AssignedOfficerId == targetOfficerId &&
+                                    item.AssignedAtUtc == now,
+                                ct);
 
                     return committed
                         ? new ExecutionResult<AdminCaseReassignmentResult>(

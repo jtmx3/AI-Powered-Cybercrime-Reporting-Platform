@@ -236,12 +236,8 @@ public sealed class AuthorizedCaseService : ICaseService
         });
     }
 
-    public async Task<bool> DiscloseReporterIdentityAsync(Guid cyberCaseId, Guid reporterId)
-    {
-        if (!await AllowedAsync(cyberCaseId, reporterId, "USER", CasePermission.ReadDetails))
-            return false;
-        return await WithCoreAsync((core, _) => core.DiscloseReporterIdentityAsync(cyberCaseId, reporterId));
-    }
+    public Task<bool> DiscloseReporterIdentityAsync(Guid cyberCaseId, Guid reporterId) =>
+        Task.FromResult(false);
 
     private async Task<CaseAccessActor?> ActorForAsync(Guid userId, string role)
     {
@@ -281,16 +277,14 @@ public sealed class AuthorizedCaseService : ICaseService
     private static void RemoveStaffIdentityMetadata(CyberCase item)
     {
         item.ReporterId = null;
-        if (!item.IsReporterIdentityDisclosed)
-        {
-            item.DisclosedReporterName = null;
-            item.DisclosedReporterEmail = null;
-            item.ReporterIdentityDisclosedAtUtc = null;
-        }
+        item.IsReporterIdentityDisclosed = false;
+        item.DisclosedReporterName = null;
+        item.DisclosedReporterEmail = null;
+        item.ReporterIdentityDisclosedAtUtc = null;
         foreach (var message in item.Messages.Where(message => message.SenderType == MessageSenderType.User))
         {
             message.SenderId = Guid.Empty;
-            if (!item.IsReporterIdentityDisclosed) message.SenderEmail = string.Empty;
+            message.SenderEmail = string.Empty;
         }
         foreach (var evidence in item.EvidenceItems)
         {

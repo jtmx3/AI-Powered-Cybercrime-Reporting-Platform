@@ -71,12 +71,17 @@ public class LogoutModel : PageModel
 
         await _signInManager.SignOutAsync();
 
+        string? auditedActorEmail =
+            actorRole is IdentityRoles.Admin or IdentityRoles.Officer
+                ? actorEmail
+                : null;
+
         await _auditService.WriteAsync(
             new AuditLogRequest
             {
                 Action = AuditAction.UserLoggedOut,
                 ActorUserId = actorUserId,
-                ActorEmail = actorEmail,
+                ActorEmail = auditedActorEmail,
                 ActorRole = actorRole,
                 EntityType = nameof(ApplicationUser),
                 EntityId = actorUserId,

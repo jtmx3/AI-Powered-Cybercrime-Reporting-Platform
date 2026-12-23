@@ -261,7 +261,7 @@ public sealed class IntakeFormalReportService : IIntakeFormalReportService
         {
             Action = AuditAction.CaseCreated,
             ActorUserId = reporter.Id,
-            ActorEmail = reporter.Email,
+            ActorEmail = null,
             ActorRole = IdentityRoles.User,
             CyberCaseId = report.Id,
             EntityType = nameof(CyberCase),

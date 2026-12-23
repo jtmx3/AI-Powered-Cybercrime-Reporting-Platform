@@ -118,7 +118,7 @@ public static class CaseAccessPolicy
                 isOfficer && isAvailableForClaim,
 
             CasePermission.ReadReporterIdentity =>
-                isReporter || (isStaffParticipant && cyberCase.IsReporterIdentityDisclosed),
+                isReporter,
 
             _ => false
         };

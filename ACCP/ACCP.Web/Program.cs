@@ -1327,12 +1327,17 @@ static async Task WriteEvidenceAuditAsync(
                     ? IdentityRoles.Admin
                     : "UNKNOWN";
 
+    string? auditedActorEmail =
+        actorRole is IdentityRoles.Admin or IdentityRoles.Officer
+            ? actorEmail
+            : null;
+
     await auditService.WriteAsync(
         new AuditLogRequest
         {
             Action = action,
             ActorUserId = actorUserId,
-            ActorEmail = actorEmail,
+            ActorEmail = auditedActorEmail,
             ActorRole = actorRole,
             CyberCaseId = cyberCaseId,
             EntityType = entityType,

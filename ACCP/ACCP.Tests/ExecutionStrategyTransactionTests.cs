@@ -133,10 +133,8 @@ public sealed class ExecutionStrategyTransactionTests
         Assert.NotNull(officerMsg);
         Assert.Equal(1, await db.CaseMessages.CountAsync(m => m.SenderType == MessageSenderType.Officer));
 
-        fault.ResetCounters();
-        fault.ArmFailAfterCommit(1);
-        Assert.True(await service.DiscloseReporterIdentityAsync(created.Id, ids.ReporterId));
-        Assert.Equal(1, await db.AuditLogs.CountAsync(a => a.Action == AuditAction.ReporterIdentityDisclosed));
+        Assert.False(await service.DiscloseReporterIdentityAsync(created.Id, ids.ReporterId));
+        Assert.Equal(0, await db.AuditLogs.CountAsync(a => a.Action == AuditAction.ReporterIdentityDisclosed));
 
         var report = await new AuditIntegrityService(db, env.KeyProvider).VerifyChainAsync();
         Assert.True(report.IsIntact);
@@ -697,6 +695,209 @@ public sealed class ExecutionStrategyTransactionTests
 
         var report = await new AuditIntegrityService(verifyDb, env.KeyProvider).VerifyChainAsync();
         Assert.True(report.IsIntact);
+        var auditEntry = await verifyDb.AuditLogs.AsNoTracking()
+            .SingleAsync(a => a.Action == AuditAction.TwoFactorEnabled && a.EntityId == ids.AdminId);
+        Assert.StartsWith("hc1:", auditEntry.CorrelationId);
+        Assert.Contains("t2fa-0042", auditEntry.CorrelationId);
+        Assert.True(auditEntry.CorrelationId!.Length <= 100);
+    }
+
+    [Fact]
+    public async Task Rollback_WithClearChangeTrackerBeforeAttemptFalse_RevertsStagedMutationsAndDetachesNewEntities()
+    {
+        var fault = new FaultInjectingTransactionInterceptor();
+        await using var env = await TestEnvironment.CreateAsync(fault);
+        var ids = await env.SeedUsersAsync();
+        var seededCase = await env.SeedAssignedCaseAsync(ids.ReporterId, ids.Officer1Id, ids.Officer1Email);
+
+        Guid existingNotificationId;
+        await using (var seedScope = env.Services.CreateAsyncScope())
+        {
+            var seedDb = seedScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+            var notif = new UserNotification
+            {
+                Id = Guid.NewGuid(),
+                RecipientUserId = ids.ReporterId,
+                CyberCaseId = seededCase.Id,
+                Type = NotificationType.CaseAssigned,
+                Title = "Existing",
+                Message = "Must survive rollback",
+                CreatedAtUtc = DateTime.UtcNow
+            };
+            seedDb.UserNotifications.Add(notif);
+            await seedDb.SaveChangesAsync();
+            existingNotificationId = notif.Id;
+        }
+
+        await using var scope = env.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
+
+        // Pre-track the case as Unchanged before the transaction (matching CaseService callers).
+        var trackedCase = await db.CyberCases.SingleAsync(c => c.Id == seededCase.Id);
+        var originalTitle = trackedCase.Title;
+
+        var result = await db.ExecuteInRetryableTransactionAsync<bool>(
+            isolationLevel: null,
+            async ct =>
+            {
+                // Stage three kinds of tracked mutations before returning Rollback:
+                // 1) Modify a pre-existing tracked entity.
+                trackedCase.Title = "Leaked Rolled-Back Title";
+
+                // 2) Add a brand-new entity.
+                db.Set<CaseNote>().Add(new CaseNote
+                {
+                    Id = Guid.NewGuid(),
+                    CyberCaseId = seededCase.Id,
+                    Content = "Leaked note",
+                    OfficerId = ids.Officer1Id,
+                    OfficerEmail = ids.Officer1Email,
+                    CreatedAtUtc = DateTime.UtcNow
+                });
+
+                // 3) Load and mark another entity as Deleted.
+                var loadedNotif = await db.UserNotifications.SingleAsync(n => n.Id == existingNotificationId, ct);
+                db.UserNotifications.Remove(loadedNotif);
+
+                return TransactionOutcome<bool>.Rollback(false);
+            },
+            _ => Task.FromResult(new ExecutionResult<bool>(false, false)),
+            clearChangeTrackerBeforeAttempt: false);
+
+        Assert.False(result);
+
+        // SaveChanges outside the rolled-back transaction must persist ZERO leaked changes.
+        var saved = await db.SaveChangesAsync();
+        Assert.Equal(0, saved);
+
+        // Pre-existing entity remains cleanly tracked with its original value.
+        Assert.Equal(EntityState.Unchanged, db.Entry(trackedCase).State);
+        Assert.Equal(originalTitle, trackedCase.Title);
+
+        await using var verifyScope = env.Services.CreateAsyncScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+        Assert.Equal(originalTitle, (await verifyDb.CyberCases.AsNoTracking().SingleAsync(c => c.Id == seededCase.Id)).Title);
+        Assert.Equal(0, await verifyDb.Set<CaseNote>().CountAsync());
+        Assert.True(await verifyDb.UserNotifications.AsNoTracking().AnyAsync(n => n.Id == existingNotificationId));
+    }
+
+    [Fact]
+    public async Task OperationCorrelationKey_PreservesHttpTraceId_FitsAuditHashChainLimit_AndMatchesHasCommittedAudit()
+    {
+        var fault = new FaultInjectingTransactionInterceptor();
+        await using var env = await TestEnvironment.CreateAsync(fault);
+        var ids = await env.SeedUsersAsync();
+
+        var traceSamples = new[]
+        {
+            (Input: (string?)"req-0042", ExpectedTail: "req-0042"),
+            (Input: (string?)"0HN8G3K1Q2ABC:00000099", ExpectedTail: "BC:00000099"),
+            (Input: (string?)"trace|with|pipe\r\n", ExpectedTail: "e_with_pipe"),
+            (Input: (string?)null, ExpectedTail: string.Empty)
+        };
+
+        await using var scope = env.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
+        var audit = scope.ServiceProvider.GetRequiredService<IAuditService>();
+
+        foreach (var sample in traceSamples)
+        {
+            var key = ExecutionStrategyTransactionExtensions.NewOperationCorrelationKey(sample.Input);
+            Assert.True(key.Length <= 31, $"Key '{key}' exceeded 31-char AuditHashChain suffix limit.");
+            Assert.DoesNotContain('|', key);
+            if (!string.IsNullOrEmpty(sample.ExpectedTail))
+            {
+                Assert.EndsWith(sample.ExpectedTail, key, StringComparison.Ordinal);
+            }
+
+            var entry = await audit.WriteAsync(new AuditLogRequest
+            {
+                Action = AuditAction.AccountPasswordReset,
+                ActorUserId = ids.ReporterId,
+                ActorRole = IdentityRoles.User,
+                EntityType = nameof(ApplicationUser),
+                EntityId = ids.ReporterId,
+                Description = "Trace correlation verification test.",
+                IsSuccessful = true,
+                CorrelationId = key
+            });
+
+            Assert.StartsWith("hc1:", entry.CorrelationId);
+            Assert.True(entry.CorrelationId!.Length <= 100);
+            Assert.EndsWith("|" + key, entry.CorrelationId);
+            Assert.True(await db.HasCommittedAuditAsync(AuditAction.AccountPasswordReset, ids.ReporterId, key));
+        }
+
+        // Verify ReporterPasswordResetService preserves HttpContext.TraceIdentifier tail in sealed audit log.
+        var spySender = new SpyPasswordResetEmailSender();
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["AccountRecovery:PublicBaseUrl"] = "https://wathiq.example.test"
+            })
+            .Build();
+        var httpContext = new DefaultHttpContext { TraceIdentifier = "0HN8G3K1Q2XYZ:00000777" };
+        var resetService = new ReporterPasswordResetService(
+            env.Services.GetRequiredService<IServiceScopeFactory>(),
+            spySender,
+            env.Services.GetRequiredService<IDataProtectionProvider>(),
+            config,
+            new TestHostEnvironment(),
+            new HttpContextAccessor { HttpContext = httpContext });
+
+        await resetService.RequestResetAsync(ids.ReporterEmail);
+        var ticket = ExtractTokenFromLink(spySender.Deliveries.Last().ResetLink);
+        var resetResult = await resetService.ResetPasswordAsync(ticket, "Trace#Check!2026");
+        Assert.True(resetResult.Succeeded);
+
+        var latestAudit = await db.AuditLogs.AsNoTracking()
+            .Where(a => a.Action == AuditAction.AccountPasswordReset && a.EntityId == ids.ReporterId)
+            .OrderByDescending(a => a.CreatedAtUtc)
+            .FirstAsync();
+        Assert.Contains("YZ:00000777", latestAudit.CorrelationId);
+        Assert.True(latestAudit.CorrelationId!.Length <= 100);
+
+        var report = await new AuditIntegrityService(db, env.KeyProvider).VerifyChainAsync();
+        Assert.True(report.IsIntact);
+    }
+
+    [Fact]
+    public async Task AdminCaseReassignmentService_AuditCorrelationKey_DistinguishesOperationsOnSameCase()
+    {
+        var fault = new FaultInjectingTransactionInterceptor();
+        await using var env = await TestEnvironment.CreateAsync(fault);
+        var ids = await env.SeedUsersAsync();
+        var cyberCase = await env.SeedAssignedCaseAsync(ids.ReporterId, ids.Officer1Id, ids.Officer1Email);
+
+        var auth = env.CreateAdminAuthorization(ids.AdminId, ids.AdminSecurityStamp);
+        var service = new AdminCaseReassignmentService(
+            auth,
+            env.Services.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<AdminCaseReassignmentService>.Instance);
+
+        var snapshot = await service.GetCaseAsync(cyberCase.Id);
+        Assert.NotNull(snapshot);
+
+        fault.ResetCounters();
+        fault.ArmFailAfterCommit(1);
+        var result = await service.ReassignAsync(snapshot, ids.Officer2Id, "Audit-bound commit verification check.");
+        Assert.True(result.Succeeded);
+        Assert.Equal(1, fault.CommitAttemptCount);
+
+        await using var verifyScope = env.Services.CreateAsyncScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+        var auditEntry = await verifyDb.AuditLogs.AsNoTracking()
+            .SingleAsync(a => a.Action == AuditAction.CaseAssignmentTransferred && a.EntityId == cyberCase.Id);
+        Assert.StartsWith("hc1:", auditEntry.CorrelationId);
+        Assert.Contains("|tx:", auditEntry.CorrelationId);
+
+        // An unrelated operation key must NOT match this committed reassignment even though row state matches.
+        var unrelatedKey = ExecutionStrategyTransactionExtensions.NewOperationCorrelationKey();
+        Assert.False(await verifyDb.HasCommittedAuditAsync(
+            AuditAction.CaseAssignmentTransferred, cyberCase.Id, unrelatedKey));
+
+        var report = await new AuditIntegrityService(verifyDb, env.KeyProvider).VerifyChainAsync();
+        Assert.True(report.IsIntact);
     }
 
     private static string ExtractTokenFromLink(Uri link)
@@ -742,7 +943,8 @@ public sealed class ExecutionStrategyTransactionTests
 
         var http = new DefaultHttpContext
         {
-            RequestServices = requestServices.BuildServiceProvider()
+            RequestServices = requestServices.BuildServiceProvider(),
+            TraceIdentifier = "t2fa-0042"
         };
         http.Request.Scheme = "https";
         http.Request.Headers.Cookie =

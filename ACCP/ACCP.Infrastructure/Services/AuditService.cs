@@ -48,6 +48,12 @@ public sealed class AuditService : IAuditService
             CleanOptional(request.ActorRole, 50)
             ?? "SYSTEM";
 
+        // Protect reporter privacy: never persist a reporter's email in new audit entries.
+        string? actorEmail =
+            string.Equals(actorRole, "USER", StringComparison.OrdinalIgnoreCase)
+                ? null
+                : CleanOptional(request.ActorEmail, 256);
+
         Guid? actorUserId =
             request.ActorUserId is { } userId &&
             userId != Guid.Empty
@@ -76,7 +82,7 @@ public sealed class AuditService : IAuditService
             {
                 Action = request.Action,
                 ActorUserId = actorUserId,
-                ActorEmail = CleanOptional(request.ActorEmail, 256),
+                ActorEmail = actorEmail,
                 ActorRole = actorRole,
                 CyberCaseId = cyberCaseId,
                 EntityType = entityType,
@@ -142,7 +148,7 @@ public sealed class AuditService : IAuditService
                 Id = Guid.NewGuid(),
                 Action = request.Action,
                 ActorUserId = actorUserId,
-                ActorEmail = CleanOptional(request.ActorEmail, 256),
+                ActorEmail = actorEmail,
                 ActorRole = actorRole,
                 CyberCaseId = cyberCaseId,
                 EntityType = entityType,
@@ -258,15 +264,36 @@ public sealed class AuditService : IAuditService
                             cleanSearchTerm))
                     .Select(cyberCase => cyberCase.Id);
 
+            // Only staff roles (ADMIN/OFFICER/SUPERVISOR) are searchable by actor identity.
+            // Never allow staff search queries to correlate historical reporter emails or user IDs.
+            IQueryable<Guid> staffUserIds =
+                _dbContext.UserRoles
+                    .Join(
+                        _dbContext.Roles,
+                        ur => ur.RoleId,
+                        r => r.Id,
+                        (ur, r) => new { ur.UserId, r.Name })
+                    .Where(x =>
+                        x.Name == "ADMIN" ||
+                        x.Name == "OFFICER" ||
+                        x.Name == "SUPERVISOR")
+                    .Select(x => x.UserId);
+
             if (Guid.TryParse(
                     cleanSearchTerm,
                     out Guid searchedId))
             {
                 query = query.Where(auditLog =>
-                    auditLog.ActorUserId == searchedId ||
+                    (auditLog.ActorRole != "USER" &&
+                     auditLog.ActorUserId == searchedId &&
+                     staffUserIds.Contains(searchedId)) ||
                     auditLog.CyberCaseId == searchedId ||
-                    auditLog.EntityId == searchedId ||
-                    (auditLog.ActorEmail != null &&
+                    (auditLog.EntityId == searchedId &&
+                     (auditLog.EntityType != "ApplicationUser" ||
+                      staffUserIds.Contains(searchedId))) ||
+                    (auditLog.ActorRole != "USER" &&
+                     auditLog.ActorRole != "UNKNOWN" &&
+                     auditLog.ActorEmail != null &&
                      auditLog.ActorEmail.Contains(
                          cleanSearchTerm)) ||
                     auditLog.ActorRole.Contains(
@@ -285,7 +312,9 @@ public sealed class AuditService : IAuditService
             else
             {
                 query = query.Where(auditLog =>
-                    (auditLog.ActorEmail != null &&
+                    (auditLog.ActorRole != "USER" &&
+                     auditLog.ActorRole != "UNKNOWN" &&
+                     auditLog.ActorEmail != null &&
                      auditLog.ActorEmail.Contains(
                          cleanSearchTerm)) ||
                     auditLog.ActorRole.Contains(

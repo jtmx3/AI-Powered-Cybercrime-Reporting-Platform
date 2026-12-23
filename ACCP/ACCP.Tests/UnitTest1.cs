@@ -1,4 +1,4 @@
-﻿using ACCP.Application.Auditing;
+using ACCP.Application.Auditing;
 using ACCP.Application.Notifications;
 using ACCP.Domain.Entities;
 using ACCP.Domain.Enums;
@@ -149,20 +149,18 @@ public sealed class CaseServiceTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task RepeatedReporterConsent_CreatesExactlyOneDisclosureAudit()
+    public async Task ReporterIdentityDisclosure_IsDisabledAndWritesNoIdentityOrAudit()
     {
-        Assert.True(await _service.DiscloseReporterIdentityAsync(_caseId, _reporter.Id));
-        Assert.True(await _service.DiscloseReporterIdentityAsync(_caseId, _reporter.Id));
+        var before = await ReadCountsAsync();
+        Assert.False(await _service.DiscloseReporterIdentityAsync(_caseId, _reporter.Id));
+        Assert.False(await _service.DiscloseReporterIdentityAsync(_caseId, _reporter.Id));
 
         var item = await _db.CyberCases.AsNoTracking().SingleAsync();
-        Assert.True(item.IsReporterIdentityDisclosed);
-        Assert.Equal(_reporter.FullName, item.DisclosedReporterName);
-        Assert.Equal(_reporter.Email, item.DisclosedReporterEmail);
-        Assert.NotNull(item.ReporterIdentityDisclosedAtUtc);
-        var log = await _db.AuditLogs.SingleAsync();
-        Assert.Equal(AuditAction.ReporterIdentityDisclosed, log.Action);
-        Assert.Equal(_reporter.Id, log.ActorUserId);
-        Assert.Equal(_caseId, log.EntityId);
+        Assert.False(item.IsReporterIdentityDisclosed);
+        Assert.Null(item.DisclosedReporterName);
+        Assert.Null(item.DisclosedReporterEmail);
+        Assert.Null(item.ReporterIdentityDisclosedAtUtc);
+        Assert.Equal(before, await ReadCountsAsync());
     }
 
     [Fact]

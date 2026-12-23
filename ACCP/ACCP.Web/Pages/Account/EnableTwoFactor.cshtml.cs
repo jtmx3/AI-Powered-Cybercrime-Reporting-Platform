@@ -148,7 +148,8 @@ public sealed class EnableTwoFactorModel : PageModel
         if (!validInput) return Error("أدخل الرمز الحالي من تطبيق المصادقة، المكوّن من 6 أرقام.");
 
         var targetUserId = user.Id;
-        var operationKey = ExecutionStrategyTransactionExtensions.NewOperationCorrelationKey();
+        var operationKey = ExecutionStrategyTransactionExtensions.NewOperationCorrelationKey(
+            HttpContext.TraceIdentifier);
         var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
         var userAgent = Request.Headers["User-Agent"].ToString();
         string[] lastGeneratedCodes = [];

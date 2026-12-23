@@ -1,6 +1,7 @@
 using System.Data;
 using ACCP.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Storage;
 
 namespace ACCP.Infrastructure.Data;
@@ -19,16 +20,37 @@ public readonly record struct TransactionOutcome<TResult>(
 /// <summary>
 /// Helpers for running manual EF Core transactions inside the configured
 /// <see cref="IExecutionStrategy"/> (required by SQL Server EnableRetryOnFailure)
-/// with clean ChangeTracker resets on retry and commit-indeterminate verification.
+/// with clean ChangeTracker resets on retry/rollback and commit-indeterminate verification.
 /// </summary>
 public static class ExecutionStrategyTransactionExtensions
 {
+    private const int MaxAuditOriginalCorrelationLength = 31;
+    private const int TraceSuffixLength = 11;
+
     /// <summary>
-    /// Generates a 27-character unique correlation key that fits within
-    /// <see cref="Security.AuditHashChain"/>'s 31-character original-correlation suffix limit.
+    /// Generates a unique correlation key (at most 31 chars, fitting within
+    /// <see cref="Security.AuditHashChain"/>'s original-correlation suffix limit).
+    /// When <paramref name="requestTraceId"/> is provided, preserves a sanitized tail
+    /// of the HTTP trace identifier alongside a 64-bit random operation token.
     /// </summary>
-    public static string NewOperationCorrelationKey() =>
-        string.Concat("tx:", Guid.NewGuid().ToString("N").AsSpan(0, 24));
+    public static string NewOperationCorrelationKey(string? requestTraceId = null)
+    {
+        var cleanTrace = SanitizeTraceId(requestTraceId);
+        if (string.IsNullOrEmpty(cleanTrace))
+        {
+            return string.Concat("tx:", Guid.NewGuid().ToString("N").AsSpan(0, 24));
+        }
+
+        var traceSegment = cleanTrace.Length <= TraceSuffixLength
+            ? cleanTrace
+            : cleanTrace[^TraceSuffixLength..];
+
+        // "tx:" (3) + 16 hex chars (64-bit token) + ":" (1) + <=11 trace chars <= 31 chars.
+        var key = string.Concat("tx:", Guid.NewGuid().ToString("N").AsSpan(0, 16), ":", traceSegment);
+        return key.Length <= MaxAuditOriginalCorrelationLength
+            ? key
+            : key[..MaxAuditOriginalCorrelationLength];
+    }
 
     /// <summary>
     /// Checks whether an audit log written with <paramref name="operationKey"/>
@@ -78,6 +100,12 @@ public static class ExecutionStrategyTransactionExtensions
                     context.ChangeTracker.Clear();
                 }
 
+                Dictionary<object, TrackedEntrySnapshot>? preAttemptSnapshot = null;
+                if (!clearChangeTrackerBeforeAttempt && attempt == 0)
+                {
+                    preAttemptSnapshot = CaptureChangeTrackerSnapshot(context);
+                }
+
                 attempt++;
 
                 await using var transaction = isolationLevel.HasValue
@@ -94,7 +122,11 @@ public static class ExecutionStrategyTransactionExtensions
                     else
                     {
                         await transaction.RollbackAsync(CancellationToken.None);
-                        if (clearChangeTrackerBeforeAttempt)
+                        if (preAttemptSnapshot is not null)
+                        {
+                            RevertRolledBackChanges(context, preAttemptSnapshot);
+                        }
+                        else
                         {
                             context.ChangeTracker.Clear();
                         }
@@ -124,4 +156,79 @@ public static class ExecutionStrategyTransactionExtensions
             },
             cancellationToken: cancellationToken);
     }
+
+    private static string? SanitizeTraceId(string? traceId)
+    {
+        if (string.IsNullOrWhiteSpace(traceId))
+        {
+            return null;
+        }
+
+        Span<char> buffer = stackalloc char[Math.Min(traceId.Length, 128)];
+        var count = 0;
+        foreach (var ch in traceId.Trim())
+        {
+            if (char.IsControl(ch) || char.IsWhiteSpace(ch))
+            {
+                continue;
+            }
+
+            buffer[count++] = ch == '|' ? '_' : ch;
+            if (count == buffer.Length)
+            {
+                break;
+            }
+        }
+
+        return count == 0 ? null : new string(buffer[..count]);
+    }
+
+    private static Dictionary<object, TrackedEntrySnapshot> CaptureChangeTrackerSnapshot(
+        DbContext context)
+    {
+        context.ChangeTracker.DetectChanges();
+        var snapshot = new Dictionary<object, TrackedEntrySnapshot>(ReferenceEqualityComparer.Instance);
+        foreach (var entry in context.ChangeTracker.Entries())
+        {
+            snapshot[entry.Entity] = new TrackedEntrySnapshot(
+                entry.State,
+                entry.CurrentValues.Clone(),
+                entry.State == EntityState.Added ? null : entry.OriginalValues.Clone());
+        }
+
+        return snapshot;
+    }
+
+    private static void RevertRolledBackChanges(
+        DbContext context,
+        Dictionary<object, TrackedEntrySnapshot> preAttemptSnapshot)
+    {
+        context.ChangeTracker.DetectChanges();
+        foreach (var entry in context.ChangeTracker.Entries().ToList())
+        {
+            if (!preAttemptSnapshot.TryGetValue(entry.Entity, out var prior))
+            {
+                // Detach any entity newly loaded or staged during the rolled-back attempt
+                // so a subsequent SaveChanges outside the transaction cannot persist it.
+                entry.State = EntityState.Detached;
+                continue;
+            }
+
+            if (entry.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
+            {
+                entry.CurrentValues.SetValues(prior.CurrentValues);
+                if (prior.OriginalValues is not null)
+                {
+                    entry.OriginalValues.SetValues(prior.OriginalValues);
+                }
+
+                entry.State = prior.State;
+            }
+        }
+    }
+
+    private sealed record TrackedEntrySnapshot(
+        EntityState State,
+        PropertyValues CurrentValues,
+        PropertyValues? OriginalValues);
 }

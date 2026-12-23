@@ -470,12 +470,17 @@ public class LoginModel : PageModel
             ? attemptedEmail
             : user.Email;
 
+        string? auditedActorEmail =
+            actorRole is IdentityRoles.Admin or IdentityRoles.Officer
+                ? actorEmail
+                : null;
+
         await _auditService.WriteAsync(
             new AuditLogRequest
             {
                 Action = action,
                 ActorUserId = user?.Id,
-                ActorEmail = actorEmail,
+                ActorEmail = auditedActorEmail,
                 ActorRole = actorRole,
                 EntityType = nameof(ApplicationUser),
                 EntityId = user?.Id,

@@ -124,7 +124,7 @@ public class CaseService : ICaseService
     }
     public async Task<List<CyberCase>> GetAllForOfficerAsync()
     {
-        return await _dbContext.CyberCases
+        var cases = await _dbContext.CyberCases
             .AsNoTracking()
             .Where(cyberCase =>
                 cyberCase.Path == CasePath.FormalReport)
@@ -137,6 +137,11 @@ public class CaseService : ICaseService
             .OrderByDescending(cyberCase =>
                 cyberCase.CreatedAtUtc)
             .ToListAsync();
+        foreach (var item in cases)
+        {
+            SanitizeCaseForStaff(item);
+        }
+        return cases;
     }
   public async Task<CyberCase?> GetByIdForOfficerAsync(
     Guid id,
@@ -147,7 +152,7 @@ public class CaseService : ICaseService
     {
         return null;
     }
-    return await BuildOfficerCaseQuery(
+    var item = await BuildOfficerCaseQuery(
             includeRestrictedEvidence: false)
         .FirstOrDefaultAsync(cyberCase =>
             cyberCase.Id == id &&
@@ -156,6 +161,11 @@ public class CaseService : ICaseService
              cyberCase.Collaborators.Any(collaborator =>
                  collaborator.OfficerId == officerId &&
                  collaborator.IsActive)));
+    if (item is not null)
+    {
+        SanitizeCaseForStaff(item);
+    }
+    return item;
 }
 public async Task<CyberCase?> GetByIdForAdminAsync(
     Guid id)
@@ -164,10 +174,15 @@ public async Task<CyberCase?> GetByIdForAdminAsync(
     {
         return null;
     }
-    return await BuildOfficerCaseQuery(
+    var item = await BuildOfficerCaseQuery(
             includeRestrictedEvidence: true)
         .FirstOrDefaultAsync(cyberCase =>
             cyberCase.Id == id);
+    if (item is not null)
+    {
+        SanitizeCaseForStaff(item);
+    }
+    return item;
 }
 private IQueryable<CyberCase> BuildOfficerCaseQuery(
     bool includeRestrictedEvidence)
@@ -603,7 +618,7 @@ else
                     CyberCaseId = cyberCase.Id,
                     Content = cleanContent,
                     SenderId = reporterId,
-                    SenderEmail = reporterEmail.Trim(),
+                    SenderEmail = "المشتكي",
                     SenderType = MessageSenderType.User,
                     CreatedAtUtc = createdAtUtc
                 };
@@ -612,7 +627,7 @@ else
                 {
                     Action = AuditAction.CaseMessageSent,
                     ActorUserId = reporterId,
-                    ActorEmail = reporterEmail.Trim(),
+                    ActorEmail = null,
                     ActorRole = "USER",
                     CyberCaseId = cyberCase.Id,
                     EntityType = nameof(CaseMessage),
@@ -738,77 +753,32 @@ else
                     : new ExecutionResult<CaseMessage?>(false, null);
             });
     }
-    public async Task<bool> DiscloseReporterIdentityAsync(
+    // Optional reporter identity disclosure is permanently disabled by privacy policy.
+    public Task<bool> DiscloseReporterIdentityAsync(
         Guid cyberCaseId,
-        Guid reporterId)
+        Guid reporterId) =>
+        Task.FromResult(false);
+
+    private static void SanitizeCaseForStaff(CyberCase item)
     {
-        if (cyberCaseId == Guid.Empty ||
-            reporterId == Guid.Empty)
+        item.ReporterId = null;
+        item.IsReporterIdentityDisclosed = false;
+        item.DisclosedReporterName = null;
+        item.DisclosedReporterEmail = null;
+        item.ReporterIdentityDisclosedAtUtc = null;
+        foreach (var message in item.Messages.Where(message => message.SenderType == MessageSenderType.User))
         {
-            return false;
+            message.SenderId = Guid.Empty;
+            message.SenderEmail = string.Empty;
         }
-
-        DateTime disclosedAtUtc = DateTime.UtcNow;
-
-        return await ExecuteCaseTransactionAsync<bool>(
-            async ct =>
+        foreach (var evidence in item.EvidenceItems)
+        {
+            evidence.DisclosedByReporterId = null;
+            foreach (var revision in evidence.Revisions)
             {
-                CyberCase? cyberCase =
-                    await _dbContext.CyberCases
-                        .FirstOrDefaultAsync(cyberCase =>
-                            cyberCase.Id == cyberCaseId &&
-                            cyberCase.Path == CasePath.FormalReport &&
-                            cyberCase.ReporterId == reporterId, ct);
-                if (cyberCase is null)
-                {
-                    return TransactionOutcome<bool>.Rollback(false);
-                }
-                if (cyberCase.IsReporterIdentityDisclosed)
-                {
-                    return TransactionOutcome<bool>.Rollback(true);
-                }
-                var reporter =
-                    await _dbContext.Users
-                        .AsNoTracking()
-                        .FirstOrDefaultAsync(user =>
-                            user.Id == reporterId, ct);
-                if (reporter is null)
-                {
-                    return TransactionOutcome<bool>.Rollback(false);
-                }
-                cyberCase.IsReporterIdentityDisclosed = true;
-                cyberCase.DisclosedReporterName =
-                    string.IsNullOrWhiteSpace(reporter.FullName)
-                        ? "غير محدد"
-                        : reporter.FullName.Trim();
-                cyberCase.DisclosedReporterEmail =
-                    reporter.Email;
-                cyberCase.ReporterIdentityDisclosedAtUtc =
-                    disclosedAtUtc;
-                await _auditService.WriteAsync(new AuditLogRequest
-                {
-                    Action = AuditAction.ReporterIdentityDisclosed,
-                    ActorUserId = reporterId,
-                    ActorEmail = reporter.Email,
-                    ActorRole = "USER",
-                    CyberCaseId = cyberCase.Id,
-                    EntityType = nameof(CyberCase),
-                    EntityId = cyberCase.Id,
-                    Description = "وافق المشتكي صراحة على كشف هويته للموظف المسؤول.",
-                    IsSuccessful = true
-                });
-                return TransactionOutcome<bool>.Commit(true);
-            },
-            async ct =>
-            {
-                bool committed = await _dbContext.CyberCases
-                    .AsNoTracking()
-                    .AnyAsync(item =>
-                        item.Id == cyberCaseId &&
-                        item.ReporterId == reporterId &&
-                        item.IsReporterIdentityDisclosed, ct);
-                return new ExecutionResult<bool>(committed, committed);
-            });
+                revision.ChangedByReporterId = Guid.Empty;
+            }
+        }
     }
 
     // AuditService and NotificationService share this scoped DbContext.

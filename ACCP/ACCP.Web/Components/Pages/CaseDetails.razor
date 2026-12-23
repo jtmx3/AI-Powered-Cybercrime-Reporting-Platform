@@ -1,4 +1,4 @@
-﻿@page "/cases/{Id:guid}"
+@page "/cases/{Id:guid}"
 @attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "USER")]
 @rendermode InteractiveServer
 @using System.Security.Claims
@@ -50,7 +50,6 @@
             <a href="#case-overview">تفاصيل المشكلة</a>
             @if (IsFormalReport)
             {
-                <a href="#case-privacy">خصوصية الهوية</a>
                 <a href="#case-conversation">المحادثة مع الموظف</a>
             }
             <a href="#case-upload">رفع مرفق</a>
@@ -85,7 +84,7 @@
                         @if (IsFormalReport)
                         {
                             <div><dt>متابعة الموظف</dt><dd>@(cyberCase.AssignedOfficerId.HasValue ? "تم تعيين موظف" : "بانتظار تعيين موظف")</dd></div>
-                            <div><dt>مشاركة الهوية</dt><dd>@(cyberCase.IsReporterIdentityDisclosed ? "وافقت على المشاركة" : "لم تتم مشاركة الهوية")</dd></div>
+                            <div><dt>هوية المشتكي</dt><dd>لا تُعرض بيانات الحساب للموظفين</dd></div>
                         }
                     </dl>
                 </div>
@@ -93,48 +92,6 @@
         </div>
         @if (IsFormalReport)
         {
-        <section id="case-privacy" class="card details-panel privacy-panel mb-4">
-            <div class="card-header"><h2>خصوصية هويتك</h2><span class="section-subtitle">قرار مشاركة الاسم والبريد الإلكتروني</span></div>
-            <div class="card-body">
-                @if (cyberCase.IsReporterIdentityDisclosed)
-                {
-                    <div class="alert alert-warning mb-0">
-                        لقد وافقت على مشاركة اسمك وبريدك الإلكتروني مع الموظف
-                        المسؤول عن القضية.
-                    </div>
-                }
-                else
-                {
-                    <div class="alert alert-success">
-                        هويتك مخفية حاليًا. يظهر حسابك للموظف باسم
-                        <strong>مشتكي مجهول</strong> ولا يظهر اسمك أو بريدك الإلكتروني.
-                    </div>
-                    <div class="form-check mb-3">
-                        <input id="identityConsent"
-                               class="form-check-input"
-                               type="checkbox"
-                               @bind="identityConsentConfirmed" />
-                        <label class="form-check-label" for="identityConsent">
-                            أفهم أن تحديد هذا الخيار ثم الضغط على زر الإفصاح
-                            سيُظهر اسمي وبريدي الإلكتروني للموظف المسؤول،
-                            وأوافق على ذلك بإرادتي.
-                        </label>
-                    </div>
-                    <div class="alert alert-danger">
-                        تنبيه: بعد الإفصاح قد يكون الموظف قد شاهد بياناتك،
-                        لذلك لا يمكن اعتبار التراجع لاحقًا مسحًا لما تمت مشاهدته.
-                    </div>
-                    <button type="button"
-                            class="btn btn-warning"
-                            disabled="@(!identityConsentConfirmed || isDisclosingIdentity)"
-                            @onclick="DiscloseIdentity">
-                        @(isDisclosingIdentity
-                            ? "جارٍ تنفيذ الإفصاح..."
-                            : "الإفصاح عن هويتي للموظف")
-                    </button>
-                }
-            </div>
-        </section>
         <section id="case-conversation" class="card details-panel conversation-panel mb-4">
             <div class="card-header"><h2>المحادثة مع الموظف</h2><span class="section-subtitle">الرسائل المرتبطة بهذا البلاغ</span></div>
             <div class="card-body">
@@ -147,8 +104,7 @@
                 else
                 {
                     <div class="alert alert-secondary">
-                        رسائلك تظهر للموظف باسم <strong>مشتكي مجهول</strong>،
-                        حتى لو اخترت مشاركة بيانات هويتك في القسم السابق.
+                        تظهر رسائلك للموظف باسم <strong>المشتكي</strong> دون عرض اسمك أو بريدك الإلكتروني.
                     </div>
                     <div class="case-message-list" role="region" aria-label="سجل الرسائل مع الموظف" tabindex="0">
                         @if (cyberCase.Messages.Count == 0)
@@ -659,13 +615,11 @@
     private Guid reporterId;
     private string reporterEmail = string.Empty;
     private string messageContent = string.Empty;
-    private bool identityConsentConfirmed;
     private bool isRestricted;
     private int inputFileKey;
     private bool isLoading = true;
     private bool isUploading;
     private bool isSendingMessage;
-    private bool isDisclosingIdentity;
     private Guid? pendingEvidenceDisclosureId;
 private bool evidenceDisclosureConsentConfirmed;
 private bool isDisclosingEvidence;
@@ -690,7 +644,6 @@ private bool isUploadingRevision;
         {
             CancelEvidenceDisclosure();
             CancelEvidenceRevision();
-            identityConsentConfirmed = false;
             messageContent = string.Empty;
             selectedFile = null;
             isRestricted = false;
@@ -782,40 +735,6 @@ private bool isUploadingRevision;
         finally
         {
             isSendingMessage = false;
-        }
-    }
-    private async Task DiscloseIdentity()
-    {
-        if (!IsFormalReport || !identityConsentConfirmed || cyberCase is null)
-        {
-            return;
-        }
-        try
-        {
-            isDisclosingIdentity = true;
-            actionSuccessMessage = string.Empty;
-            actionErrorMessage = string.Empty;
-            bool disclosed =
-                await CaseService.DiscloseReporterIdentityAsync(
-                    cyberCase.Id,
-                    reporterId);
-            if (!disclosed)
-            {
-                actionErrorMessage = "تعذر تنفيذ الإفصاح عن الهوية.";
-                return;
-            }
-            identityConsentConfirmed = false;
-            await LoadCase();
-            actionSuccessMessage =
-                "تمت مشاركة اسمك وبريدك مع الموظف المسؤول بعد موافقتك.";
-        }
-        catch
-        {
-            actionErrorMessage = "حدث خطأ أثناء تنفيذ الإفصاح.";
-        }
-        finally
-        {
-            isDisclosingIdentity = false;
         }
     }
 private void BeginEvidenceDisclosure(

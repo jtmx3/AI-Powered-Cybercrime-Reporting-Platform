@@ -92,8 +92,9 @@ public sealed class ReporterPasswordResetService
         var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
         var audit = scope.ServiceProvider.GetRequiredService<IAuditService>();
         const string successMessage = "تم تغيير كلمة المرور. سجّل الدخول بكلمة المرور الجديدة.";
-        var operationKey = ExecutionStrategyTransactionExtensions.NewOperationCorrelationKey();
         var context = _http.HttpContext;
+        var operationKey = ExecutionStrategyTransactionExtensions.NewOperationCorrelationKey(
+            context?.TraceIdentifier);
         var ipAddress = context?.Connection.RemoteIpAddress?.ToString();
         var userAgent = context?.Request.Headers["User-Agent"].ToString();
         try
@@ -134,7 +135,7 @@ public sealed class ReporterPasswordResetService
                     {
                         Action = AuditAction.AccountPasswordReset,
                         ActorUserId = user.Id,
-                        ActorEmail = user.Email,
+                        ActorEmail = null,
                         ActorRole = IdentityRoles.User,
                         EntityType = nameof(ApplicationUser),
                         EntityId = user.Id,
