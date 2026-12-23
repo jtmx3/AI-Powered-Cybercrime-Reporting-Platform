@@ -33,7 +33,13 @@ public sealed class OllamaCaseIntakeAssistantTests
         using var sent = JsonDocument.Parse(requestJson!);
         Assert.Equal("accp-jais:latest", sent.RootElement.GetProperty("model").GetString());
         Assert.False(sent.RootElement.GetProperty("stream").GetBoolean());
-        Assert.Equal("json", sent.RootElement.GetProperty("format").GetString());
+        var format = sent.RootElement.GetProperty("format");
+        Assert.Equal("object", format.GetProperty("type").GetString());
+        Assert.Contains("assessment", format.GetProperty("required").EnumerateArray()
+            .Select(item => item.GetString()));
+        Assert.Contains("Fraud", format.GetProperty("properties").GetProperty("assessment")
+            .GetProperty("anyOf")[1].GetProperty("properties").GetProperty("incidentType")
+            .GetProperty("enum").EnumerateArray().Select(item => item.GetString()));
         Assert.Equal("system", sent.RootElement.GetProperty("messages")[0].GetProperty("role").GetString());
         Assert.Equal(700, sent.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32());
     }

@@ -53,6 +53,7 @@ public sealed class OllamaAssistantOptions
 public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
 {
     private const int MaxResponseCharacters = 256 * 1024;
+    private static readonly JsonElement ResponseSchema = CreateResponseSchema();
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true
@@ -99,7 +100,7 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
             _options.Model,
             messages,
             Stream: false,
-            Format: "json",
+            Format: ResponseSchema,
             Options: new OllamaGenerationOptions(Temperature: 0.2, NumPredict: 700));
 
         HttpResponseMessage response;
@@ -142,7 +143,10 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
 
             var responseText = await response.Content.ReadAsStringAsync(cancellationToken);
             if (responseText.Length is 0 or > MaxResponseCharacters)
+            {
+                LogInvalidResponse("EmptyOrOversizedHttpResponse");
                 throw InvalidModelResponse();
+            }
 
             try
             {
@@ -153,7 +157,10 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
                     .GetString();
 
                 if (string.IsNullOrWhiteSpace(content) || content.Length > 32_000)
+                {
+                    LogInvalidResponse("EmptyOrOversizedMessageContent");
                     throw InvalidModelResponse();
+                }
 
                 return ParseAssistantReply(content);
             }
@@ -166,34 +173,53 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
             }
             catch (KeyNotFoundException)
             {
+                LogInvalidResponse("MissingOllamaMessageEnvelope");
                 throw InvalidModelResponse();
             }
         }
     }
 
-    private static IntakeAssistantReply ParseAssistantReply(string content)
+    private IntakeAssistantReply ParseAssistantReply(string content)
     {
+        ModelReply? envelope;
         try
         {
-            var envelope = JsonSerializer.Deserialize<ModelReply>(content, JsonOptions)
-                ?? throw InvalidModelResponse();
-            var message = envelope.Message?.Trim();
+            envelope = JsonSerializer.Deserialize<ModelReply>(content, JsonOptions);
+        }
+        catch (JsonException)
+        {
+            LogInvalidResponse("ModelContentWasNotExpectedJson");
+            throw InvalidModelResponse();
+        }
 
-            if (string.IsNullOrWhiteSpace(message) || message.Length > 6_000)
-                throw InvalidModelResponse();
+        if (envelope is null)
+        {
+            LogInvalidResponse("EmptyModelJsonObject");
+            throw InvalidModelResponse();
+        }
 
-            CaseRiskAssessment? assessment = null;
-            if (envelope.Assessment is { } item)
+        var message = envelope.Message?.Trim();
+        if (string.IsNullOrWhiteSpace(message) || message.Length > 6_000)
+        {
+            LogInvalidResponse("MissingOrInvalidMessageField");
+            throw InvalidModelResponse();
+        }
+
+        CaseRiskAssessment? assessment = null;
+        if (envelope.Assessment is { } item)
+        {
+            if (string.IsNullOrWhiteSpace(item.Title) ||
+                string.IsNullOrWhiteSpace(item.Summary) ||
+                string.IsNullOrWhiteSpace(item.IncidentType) ||
+                item.RiskPercentage is null ||
+                string.IsNullOrWhiteSpace(item.RiskExplanation))
             {
-                if (string.IsNullOrWhiteSpace(item.Title) ||
-                    string.IsNullOrWhiteSpace(item.Summary) ||
-                    string.IsNullOrWhiteSpace(item.IncidentType) ||
-                    item.RiskPercentage is null ||
-                    string.IsNullOrWhiteSpace(item.RiskExplanation))
-                {
-                    throw InvalidModelResponse();
-                }
+                LogInvalidResponse("IncompleteAssessmentFields");
+                throw InvalidModelResponse();
+            }
 
+            try
+            {
                 assessment = new CaseRiskAssessment(
                     item.Title,
                     item.Summary,
@@ -201,17 +227,56 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
                     item.RiskPercentage.Value,
                     item.RiskExplanation);
             }
+            catch (ArgumentException ex)
+            {
+                LogInvalidResponse($"InvalidAssessment_{ex.ParamName ?? "UnknownField"}");
+                throw InvalidModelResponse();
+            }
+        }
 
-            return new IntakeAssistantReply(message, assessment);
-        }
-        catch (JsonException)
-        {
-            throw InvalidModelResponse();
-        }
-        catch (ArgumentException)
-        {
-            throw InvalidModelResponse();
-        }
+        return new IntakeAssistantReply(message, assessment);
+    }
+
+    private void LogInvalidResponse(string failureCode) =>
+        _logger.LogWarning(
+            "Ollama reply rejected. Failure code: {FailureCode}. Model: {Model}. No reply text was logged.",
+            failureCode,
+            _options.Model);
+
+    private static JsonElement CreateResponseSchema()
+    {
+        using var document = JsonDocument.Parse("""
+            {
+              "type": "object",
+              "properties": {
+                "message": { "type": "string" },
+                "assessment": {
+                  "anyOf": [
+                    { "type": "null" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "title": { "type": "string" },
+                        "summary": { "type": "string" },
+                        "incidentType": {
+                          "type": "string",
+                          "enum": ["Blackmail", "Fraud", "AccountHacking", "IdentityTheft", "Threat", "Other"]
+                        },
+                        "riskPercentage": { "type": "number", "minimum": 0, "maximum": 100 },
+                        "riskExplanation": { "type": "string" }
+                      },
+                      "required": ["title", "summary", "incidentType", "riskPercentage", "riskExplanation"],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "required": ["message", "assessment"],
+              "additionalProperties": false
+            }
+            """);
+
+        return document.RootElement.Clone();
     }
 
     private static string BuildSystemPrompt() =>
@@ -251,7 +316,7 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
         string Model,
         IReadOnlyList<OllamaMessage> Messages,
         bool Stream,
-        string Format,
+        JsonElement Format,
         OllamaGenerationOptions Options);
 
     private sealed record ModelReply(string? Message, ModelAssessment? Assessment);
