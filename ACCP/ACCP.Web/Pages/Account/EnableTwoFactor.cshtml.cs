@@ -1,6 +1,7 @@
 using System.Data;
 using System.Security.Claims;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using ACCP.Application.Auditing;
 using ACCP.Domain.Enums;
@@ -16,6 +17,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
+using QRCoder;
 
 namespace ACCP.Web.Pages.Account;
 
@@ -59,6 +61,7 @@ public sealed class EnableTwoFactorModel : PageModel
     public bool EnrollmentPending { get; private set; }
     public string SharedKey { get; private set; } = string.Empty;
     public string AuthenticatorUri { get; private set; } = string.Empty;
+    public string QrCodeDataUri { get; private set; } = string.Empty;
     public IReadOnlyList<string> RecoveryCodes { get; private set; } = Array.Empty<string>();
     public bool EnrollmentCompleted { get; private set; }
     public bool SignedInAfterEnrollment { get; private set; }
@@ -396,6 +399,16 @@ public sealed class EnableTwoFactorModel : PageModel
         SharedKey = enrollment.Key;
         AuthenticatorUri = "otpauth://totp/" + Uri.EscapeDataString("ACCP:" + AccountEmail) +
             "?secret=" + Uri.EscapeDataString(enrollment.Key) + "&issuer=ACCP&digits=6";
+        QrCodeDataUri = CreateQrCodeDataUri(AuthenticatorUri);
+    }
+
+    private static string CreateQrCodeDataUri(string value)
+    {
+        using var generator = new QRCodeGenerator();
+        using var data = generator.CreateQrCode(value, QRCodeGenerator.ECCLevel.Q);
+        var svg = new SvgQRCode(data).GetGraphic(8);
+        return "data:image/svg+xml;base64," +
+            Convert.ToBase64String(Encoding.UTF8.GetBytes(svg));
     }
 
     private void HideEnrollment()
@@ -403,6 +416,7 @@ public sealed class EnableTwoFactorModel : PageModel
         EnrollmentPending = false;
         SharedKey = string.Empty;
         AuthenticatorUri = string.Empty;
+        QrCodeDataUri = string.Empty;
     }
 
     private ITimeLimitedDataProtector Protector() =>

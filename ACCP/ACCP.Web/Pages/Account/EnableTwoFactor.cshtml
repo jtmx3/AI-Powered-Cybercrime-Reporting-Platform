@@ -119,18 +119,24 @@
                 {
                     <h2>اربط تطبيق المصادقة</h2>
                     <ol class="auth-list">
-                        <li>أضف حسابًا يدويًا في تطبيق المصادقة باسم <strong>وَثيق</strong>.</li>
-                        <li>انسخ المفتاح أدناه وأدخله في التطبيق.</li>
+                        <li>امسح رمز QR بتطبيق المصادقة، أو أضف الحساب يدويًا باسم <strong>وَثيق</strong>.</li>
+                        <li>إذا اخترت الإضافة اليدوية، أدخل المفتاح الظاهر أدناه في التطبيق.</li>
                         <li>أدخل رمز الـ 6 أرقام لتأكيد الربط.</li>
                     </ol>
 
-                    <div class="auth-key-box">
-                        <label for="setup-key" class="auth-label">مفتاح الإعداد اليدوي</label>
-                        <input id="setup-key" type="text" class="auth-input auth-input--mono" dir="ltr" readonly
-                               value="@Model.SharedKey" autocomplete="off" spellcheck="false" />
-                        <div class="auth-key-actions">
-                            <button type="button" class="auth-btn auth-btn--secondary auth-btn--auto" id="copy-key" hidden>نسخ المفتاح</button>
-                            <span id="copy-status" class="auth-copy-status" role="status" aria-live="polite"></span>
+                    <div class="auth-key-box auth-key-layout">
+                        <div class="auth-key-details">
+                            <label for="setup-key" class="auth-label">مفتاح الإعداد اليدوي</label>
+                            <input id="setup-key" type="text" class="auth-input auth-input--mono" dir="ltr" readonly
+                                   value="@Model.SharedKey" autocomplete="off" spellcheck="false" />
+                            <div class="auth-key-actions">
+                                <button type="button" class="auth-btn auth-btn--secondary auth-btn--auto" id="copy-key" hidden>نسخ المفتاح</button>
+                                <span id="copy-status" class="auth-copy-status" role="status" aria-live="polite"></span>
+                            </div>
+                        </div>
+                        <div class="auth-qr-card">
+                            <img class="auth-qr-code" src="@Model.QrCodeDataUri" alt="رمز QR لربط تطبيق المصادقة" />
+                            <p class="auth-qr-hint">امسح الرمز من تطبيق المصادقة</p>
                         </div>
                     </div>
 

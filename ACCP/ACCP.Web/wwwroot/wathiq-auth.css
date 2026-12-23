@@ -474,11 +474,40 @@ a:hover { color: var(--w-navy-deep); }
 }
 
 .auth-key-box {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 9.5rem;
+    align-items: center;
+    gap: 1rem;
     padding: 1rem;
     border-radius: var(--w-radius-md);
     background-color: var(--w-bg);
     border: 1px solid var(--w-border);
     margin-bottom: 1.15rem;
+}
+
+.auth-key-details { min-width: 0; }
+
+.auth-qr-card {
+    display: grid;
+    justify-items: center;
+    gap: 0.45rem;
+    padding: 0.65rem;
+    border: 1px solid var(--w-border);
+    border-radius: var(--w-radius-sm);
+    background-color: #FFFFFF;
+}
+
+.auth-qr-code {
+    display: block;
+    width: 8rem;
+    height: 8rem;
+}
+
+.auth-qr-hint {
+    margin: 0;
+    color: var(--w-text-muted);
+    font-size: 0.72rem;
+    text-align: center;
 }
 
 .auth-key-actions {
@@ -596,4 +625,6 @@ a:hover { color: var(--w-navy-deep); }
     .auth-card-head, .auth-card-body { padding: 1.35rem; }
     .auth-recovery-codes { grid-template-columns: 1fr; }
     .auth-steps-inline { flex-direction: column; }
+    .auth-key-box { grid-template-columns: 1fr; }
+    .auth-qr-card { grid-row: 1; justify-self: center; width: 100%; }
 }
