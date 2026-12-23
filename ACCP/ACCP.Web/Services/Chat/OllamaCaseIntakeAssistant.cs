@@ -104,10 +104,11 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
             Options: new OllamaGenerationOptions(Temperature: 0.2, NumPredict: 700));
 
         var result = await SendChatRequestAsync(endpoint, request, cancellationToken);
-        if (string.IsNullOrWhiteSpace(result.Content))
+        if (string.IsNullOrWhiteSpace(result.Content) ||
+            string.Equals(result.DoneReason, "length", StringComparison.OrdinalIgnoreCase))
         {
             _logger.LogWarning(
-                "Ollama returned empty final content. Retrying once without an explicit think setting. Model: {Model}. Thinking length: {ThinkingLength}. Done reason: {DoneReason}.",
+                "Ollama returned empty or truncated final content. Retrying once without an explicit think setting. Model: {Model}. Thinking length: {ThinkingLength}. Done reason: {DoneReason}.",
                 _options.Model,
                 result.ThinkingLength,
                 result.DoneReason);
@@ -250,10 +251,10 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
 
     private IntakeAssistantReply ParseAssistantReply(string content)
     {
-        ModelReply? envelope;
+        JsonDocument document;
         try
         {
-            envelope = JsonSerializer.Deserialize<ModelReply>(content, JsonOptions);
+            document = JsonDocument.Parse(content);
         }
         catch (JsonException)
         {
@@ -265,51 +266,103 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
             throw InvalidModelResponse();
         }
 
-        if (envelope is null)
+        using (document)
         {
-            LogInvalidResponse("EmptyModelJsonObject");
-            throw InvalidModelResponse();
-        }
-
-        var message = envelope.Message?.Trim();
-        if (string.IsNullOrWhiteSpace(message) || message.Length > 6_000)
-        {
-            LogInvalidResponse("MissingOrInvalidMessageField");
-            throw InvalidModelResponse();
-        }
-
-        CaseRiskAssessment? assessment = null;
-        if (envelope.Assessment is { } item)
-        {
-            if (string.IsNullOrWhiteSpace(item.Title) ||
-                string.IsNullOrWhiteSpace(item.Summary) ||
-                string.IsNullOrWhiteSpace(item.IncidentType) ||
-                item.RiskPercentage is null ||
-                string.IsNullOrWhiteSpace(item.RiskExplanation))
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
             {
-                LogInvalidResponse("IncompleteAssessmentFields");
+                LogInvalidResponse("ModelJsonWasNotAnObject");
+                throw InvalidModelResponse();
             }
-            else
+
+            if (!TryGetPropertyIgnoreCase(root, "message", out var messageElement) ||
+                messageElement.ValueKind != JsonValueKind.String)
             {
-                try
+                LogInvalidResponse("MissingOrInvalidMessageField");
+                throw InvalidModelResponse();
+            }
+
+            var message = messageElement.GetString()?.Trim();
+            if (string.IsNullOrWhiteSpace(message) || message.Length > 6_000)
+            {
+                LogInvalidResponse("MissingOrInvalidMessageField");
+                throw InvalidModelResponse();
+            }
+
+            CaseRiskAssessment? assessment = null;
+            if (TryGetPropertyIgnoreCase(root, "assessment", out var assessmentElement) &&
+                assessmentElement.ValueKind is not JsonValueKind.Null)
+            {
+                ModelAssessment? item = null;
+                if (assessmentElement.ValueKind != JsonValueKind.Object)
                 {
-                    assessment = new CaseRiskAssessment(
-                        item.Title,
-                        item.Summary,
-                        item.IncidentType,
-                        item.RiskPercentage.Value,
-                        item.RiskExplanation);
+                    LogInvalidResponse("InvalidAssessmentShape");
                 }
-                catch (ArgumentException ex)
+                else
                 {
-                    LogInvalidResponse($"InvalidAssessment_{ex.ParamName ?? "UnknownField"}");
-                    // A malformed optional assessment must not discard a usable chat reply.
-                    assessment = null;
+                    try
+                    {
+                        item = assessmentElement.Deserialize<ModelAssessment>(JsonOptions);
+                    }
+                    catch (JsonException)
+                    {
+                        // Assessment is optional; a type mismatch in it must not
+                        // discard a usable message asking the reporter a question.
+                        LogInvalidResponse("MalformedOptionalAssessment");
+                    }
                 }
+
+                if (item is not null)
+                {
+                    if (string.IsNullOrWhiteSpace(item.Title) ||
+                        string.IsNullOrWhiteSpace(item.Summary) ||
+                        string.IsNullOrWhiteSpace(item.IncidentType) ||
+                        item.RiskPercentage is null ||
+                        string.IsNullOrWhiteSpace(item.RiskExplanation))
+                    {
+                        LogInvalidResponse("IncompleteAssessmentFields");
+                    }
+                    else
+                    {
+                        try
+                        {
+                            assessment = new CaseRiskAssessment(
+                                item.Title,
+                                item.Summary,
+                                item.IncidentType,
+                                item.RiskPercentage.Value,
+                                item.RiskExplanation);
+                        }
+                        catch (ArgumentException ex)
+                        {
+                            LogInvalidResponse($"InvalidAssessment_{ex.ParamName ?? "UnknownField"}");
+                            // A malformed optional assessment must not discard a usable chat reply.
+                            assessment = null;
+                        }
+                    }
+                }
+            }
+
+            return new IntakeAssistantReply(message, assessment);
+        }
+    }
+
+    private static bool TryGetPropertyIgnoreCase(
+        JsonElement element,
+        string propertyName,
+        out JsonElement value)
+    {
+        foreach (var property in element.EnumerateObject())
+        {
+            if (string.Equals(property.Name, propertyName, StringComparison.OrdinalIgnoreCase))
+            {
+                value = property.Value;
+                return true;
             }
         }
 
-        return new IntakeAssistantReply(message, assessment);
+        value = default;
+        return false;
     }
 
     private static bool LooksLikeJson(string value) =>
@@ -369,8 +422,6 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         bool? Think,
         OllamaGenerationOptions Options);
-
-    private sealed record ModelReply(string? Message, ModelAssessment? Assessment);
 
     private sealed record ModelAssessment(
         string? Title,

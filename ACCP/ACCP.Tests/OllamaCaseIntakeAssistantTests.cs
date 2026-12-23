@@ -86,6 +86,34 @@ public sealed class OllamaCaseIntakeAssistantTests
     }
 
     [Fact]
+    public async Task ReplyAsync_RetriesOnceWhenOllamaStopsAtTokenLimit()
+    {
+        var calls = 0;
+        string? fallbackRequestJson = null;
+        using var client = CreateClient(async request =>
+        {
+            calls++;
+            if (calls == 1)
+                return JsonResponse(OllamaResponse("{\"message\":\"تهديد وطلب مال", "length"));
+
+            fallbackRequestJson = await request.Content!.ReadAsStringAsync();
+            return JsonResponse(OllamaResponse(
+                """{"message":"هل ما زال التهديد مستمراً؟","assessment":null}"""));
+        });
+        var assistant = CreateAssistant(client);
+
+        var reply = await assistant.ReplyAsync(
+            [new IntakeChatMessage(IntakeChatRole.User, "هددني وطلب مالاً")]);
+
+        Assert.Equal("هل ما زال التهديد مستمراً؟", reply.Message);
+        Assert.Equal(2, calls);
+        Assert.NotNull(fallbackRequestJson);
+        using var fallback = JsonDocument.Parse(fallbackRequestJson!);
+        Assert.False(fallback.RootElement.TryGetProperty("think", out _));
+        Assert.Equal(1200, fallback.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32());
+    }
+
+    [Fact]
     public async Task ReplyAsync_RetriesWhenOllamaContentHasUnexpectedJsonType()
     {
         var calls = 0;
@@ -131,6 +159,20 @@ public sealed class OllamaCaseIntakeAssistantTests
             [new IntakeChatMessage(IntakeChatRole.User, "تعرضت لمشكلة")]);
 
         Assert.Equal("تم إعداد الملخص", reply.Message);
+        Assert.Null(reply.Assessment);
+    }
+
+    [Fact]
+    public async Task ReplyAsync_DropsAssessmentWithWrongFieldTypeAndKeepsChatReply()
+    {
+        using var client = CreateClient(_ => Task.FromResult(JsonResponse(OllamaResponse(
+            """{"message":"هل ما زال يهددك؟","assessment":{"title":"ابتزاز","summary":"ذكر المستخدم وجود تهديد وطلب مال.","incidentType":"Blackmail","riskPercentage":"مرتفع","riskExplanation":"ورد تهديد وطلب مال."}}"""))));
+        var assistant = CreateAssistant(client);
+
+        var reply = await assistant.ReplyAsync(
+            [new IntakeChatMessage(IntakeChatRole.User, "هددني وطلب مالاً")]);
+
+        Assert.Equal("هل ما زال يهددك؟", reply.Message);
         Assert.Null(reply.Assessment);
     }
 
@@ -199,8 +241,8 @@ public sealed class OllamaCaseIntakeAssistantTests
             BaseAddress = new Uri("http://127.0.0.1:11434/")
         };
 
-    private static string OllamaResponse(string content) =>
-        JsonSerializer.Serialize(new { message = new { content } });
+    private static string OllamaResponse(string content, string? doneReason = null) =>
+        JsonSerializer.Serialize(new { message = new { content }, done_reason = doneReason });
 
     private static HttpResponseMessage JsonResponse(string json) =>
         new(HttpStatusCode.OK)
