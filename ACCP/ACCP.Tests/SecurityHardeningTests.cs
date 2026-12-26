@@ -278,7 +278,7 @@ public sealed class SecurityHardeningTests
     }
 
     [Theory]
-    [InlineData("هددني بنشر صوري", "هل طلب منك لقاء أو إشي مقابل عدم النشر؟")]
+    [InlineData("هددني بنشر صوري", "هل أنت بمكان آمن هسا؟")]
     [InlineData("وصلتني رسالة احتيال", "هل حوّلت مالًا")]
     [InlineData("شخص ينتحل هويتي", "على أي منصة")]
     [InlineData("تم اختراق حسابي", "أي نوع حساب")]
@@ -344,6 +344,31 @@ public sealed class SecurityHardeningTests
     }
 
     [Fact]
+    public async Task GuardedAssistant_UsesDeterministicSafetyPolicyAfterStoredWelcomeTurn()
+    {
+        var providerCalls = 0;
+        var guarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ =>
+            {
+                providerCalls++;
+                return new IntakeAssistantReply("رد عام من النموذج.");
+            }),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var reply = await guarded.ReplyAsync(
+        [
+            new IntakeChatMessage(IntakeChatRole.Assistant, "أهلًا بك. احكِ لي ماذا حدث؟"),
+            new IntakeChatMessage(IntakeChatRole.User, "اليوم الصبح معه صور إلي وأنا عاريه وهددني بالنشر")
+        ]);
+
+        Assert.Equal(0, providerCalls);
+        Assert.Contains("التهديد بنشر صور خاصة", reply.Message);
+        Assert.Contains("هل أنت بمكان آمن هسا؟", reply.Message);
+        Assert.Null(reply.Assessment);
+    }
+
+    [Fact]
     public async Task GuardedAssistant_RespondsToLatestTurnAfterCoercedMeetingWithoutRepeatingSafetyQuestion()
     {
         var providerCalls = 0;
@@ -357,12 +382,30 @@ public sealed class SecurityHardeningTests
             NullLogger<GuardedCaseIntakeAssistant>.Instance);
         var conversation = new List<IntakeChatMessage>
         {
-            new(IntakeChatRole.User, "معه صور إلي وأنا عاريه وهددني بالنشر")
+            new(IntakeChatRole.Assistant, "أهلاً بك. احكِ لي ماذا حدث؟"),
+            new(IntakeChatRole.User, "مرحبا")
         };
 
+        var greetingReply = await guarded.ReplyAsync(conversation);
+        Assert.Contains("احكيلي شو صار", greetingReply.Message);
+        conversation.Add(new IntakeChatMessage(IntakeChatRole.Assistant, greetingReply.Message));
+        conversation.Add(new IntakeChatMessage(
+            IntakeChatRole.User,
+            "اليوم الصبح في شب معه صور إلي وأنا عاريه وهددني بالنشر"));
+
         var firstReply = await guarded.ReplyAsync(conversation);
+        Assert.Contains("هل أنت بمكان آمن هسا؟", firstReply.Message);
         conversation.Add(new IntakeChatMessage(IntakeChatRole.Assistant, firstReply.Message));
-        conversation.Add(new IntakeChatMessage(IntakeChatRole.User, "طلب مني نتلاقى بفندق عشان ما ينشر الصور"));
+        conversation.Add(new IntakeChatMessage(
+            IntakeChatRole.User,
+            "نعم انا بالمنزل لاكن في واحد بهددني بنشر صور لي"));
+
+        var safetyFollowUpReply = await guarded.ReplyAsync(conversation);
+        Assert.Contains("هل طلب منك لقاء أو إشي مقابل عدم النشر؟", safetyFollowUpReply.Message);
+        conversation.Add(new IntakeChatMessage(IntakeChatRole.Assistant, safetyFollowUpReply.Message));
+        conversation.Add(new IntakeChatMessage(
+            IntakeChatRole.User,
+            "طلب مني نتلاقى ب فندق ع الاغلب بدو ينام معي عشان ما ينشر الصور"));
 
         var meetingReply = await guarded.ReplyAsync(conversation);
         Assert.Contains("ما في داعي لأي لقاء تحت التهديد", meetingReply.Message);
@@ -374,7 +417,7 @@ public sealed class SecurityHardeningTests
         Assert.Contains("خوفك من ردة فعل الأهل مفهوم", thirdReply.Message);
         Assert.Contains("مش لازم تكون البداية معهم", thirdReply.Message);
         Assert.Contains("شخص موثوق خارج العائلة", thirdReply.Message);
-        Assert.Contains("في حدا موثوق ممكن تتواصل معه اليوم؟", thirdReply.Message);
+        Assert.Contains("في حدا آمن ممكن تتواصل معه اليوم؟", thirdReply.Message);
         Assert.DoesNotContain("هل هو قريب منك أو بعرف مكانك هسا؟", thirdReply.Message);
         Assert.Null(thirdReply.Assessment);
 
@@ -387,12 +430,39 @@ public sealed class SecurityHardeningTests
         Assert.Null(whatToDoReply.Assessment);
 
         conversation.Add(new IntakeChatMessage(IntakeChatRole.Assistant, whatToDoReply.Message));
-        conversation.Add(new IntakeChatMessage(IntakeChatRole.User, "حكتلك فوق"));
+        conversation.Add(new IntakeChatMessage(IntakeChatRole.User, "حكتلك"));
         var acknowledgmentReply = await guarded.ReplyAsync(conversation);
         Assert.Contains("معك حق", acknowledgmentReply.Message);
         Assert.Contains("بعتذر عن تكرار السؤال", acknowledgmentReply.Message);
         Assert.DoesNotContain("هل هو قريب منك أو بعرف مكانك هسا؟", acknowledgmentReply.Message);
         Assert.Null(acknowledgmentReply.Assessment);
+
+        conversation.Add(new IntakeChatMessage(IntakeChatRole.Assistant, acknowledgmentReply.Message));
+        conversation.Add(new IntakeChatMessage(IntakeChatRole.User, "ما بوثق بحد وخايفه كثير"));
+        var distrustReply = await guarded.ReplyAsync(conversation);
+        Assert.Contains("ما رح أضغط عليك", distrustReply.Message);
+        Assert.DoesNotContain("في حدا آمن ممكن تتواصل معه اليوم؟", distrustReply.Message);
+        Assert.Null(distrustReply.Assessment);
+
+        conversation.Add(new IntakeChatMessage(IntakeChatRole.Assistant, distrustReply.Message));
+        conversation.Add(new IntakeChatMessage(
+            IntakeChatRole.User,
+            "ما راح احكي لاي حد والسبب اني بخاف خصوصا اني قاصر"));
+        var minorReply = await guarded.ReplyAsync(conversation);
+        Assert.Contains("إنك قاصر", minorReply.Message);
+        Assert.Contains("ما رح أضغط عليك", minorReply.Message);
+        Assert.Contains("لا تروح لأي لقاء", minorReply.Message);
+        Assert.DoesNotContain("في حدا آمن ممكن تتواصل معه اليوم؟", minorReply.Message);
+        Assert.Null(minorReply.Assessment);
+
+        conversation.Add(new IntakeChatMessage(IntakeChatRole.Assistant, minorReply.Message));
+        conversation.Add(new IntakeChatMessage(IntakeChatRole.User, "بس هو بهددني"));
+        var ongoingThreatReply = await guarded.ReplyAsync(conversation);
+        Assert.Contains("التهديد لسه قائم", ongoingThreatReply.Message);
+        Assert.Contains("ما رح أطلب منك تعيد القصة", ongoingThreatReply.Message);
+        Assert.DoesNotContain("شخص موثوق", ongoingThreatReply.Message);
+        Assert.Null(ongoingThreatReply.Assessment);
+
         Assert.Equal(0, providerCalls);
     }
 
@@ -419,7 +489,7 @@ public sealed class SecurityHardeningTests
         Assert.Equal(0, providerCalls);
         Assert.Contains("التهديد بنشر صور خاصة", reply.Message);
         Assert.Contains("مش ذنبك", reply.Message);
-        Assert.Contains("هل طلب منك لقاء أو إشي مقابل عدم النشر؟", reply.Message);
+        Assert.Contains("هل أنت بمكان آمن هسا؟", reply.Message);
         Assert.DoesNotContain("الطوارئ", reply.Message);
         Assert.Null(reply.Assessment);
     }
@@ -443,7 +513,7 @@ public sealed class SecurityHardeningTests
         ]);
 
         Assert.Contains("التهديد بنشر صور خاصة", reply.Message);
-        Assert.Contains("هل طلب منك لقاء أو إشي مقابل عدم النشر؟", reply.Message);
+        Assert.Contains("هل أنت بمكان آمن هسا؟", reply.Message);
         Assert.Null(reply.Assessment);
     }
 

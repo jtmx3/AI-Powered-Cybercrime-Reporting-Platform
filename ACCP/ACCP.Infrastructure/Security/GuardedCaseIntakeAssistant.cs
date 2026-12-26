@@ -46,8 +46,9 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             throw new InvalidOperationException(ex.Message);
         }
 
-        // High-risk, coercive meeting requests get an immediate safety response;
-        // the first intake turn is also deterministic so it never waits for a cold model.
+        // High-risk image-threat turns are always deterministic. The first turn of a
+        // new conversation and bare greetings are fast; reports after a stored welcome
+        // still pass through the guarded model and its input sanitization.
         IntakeAssistantReply reply;
         if (IsImmediatePhysicalDanger(isolatedConversation))
         {
@@ -57,8 +58,15 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
         {
             reply = CreateCoercedMeetingResponse(isolatedConversation);
         }
-        else if (isolatedConversation.Count == 1 &&
-            isolatedConversation[0].Role == IntakeChatRole.User)
+        else if (HasSexualImageThreat(isolatedConversation))
+        {
+            // Keep high-risk image-threat turns deterministic; a generic model
+            // question must not override the safety playbook.
+            reply = CreateFastIntakeReply(isolatedConversation);
+        }
+        else if (isolatedConversation.Count == 1 ||
+            (isolatedConversation.Count(message => message.Role == IntakeChatRole.User) == 1 &&
+             IsSimpleGreeting(isolatedConversation.Last(message => message.Role == IntakeChatRole.User).Content)))
         {
             reply = CreateFastIntakeReply(isolatedConversation);
         }
@@ -137,10 +145,15 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
 
             var scenarioTurn = ScenarioTurn(
                 "صور", "صورة", "عاري", "عاريه", "عارية", "حميمة", "حميمه", "ابتزاز");
+            var hasAnsweredSafety = ContainsAny(
+                context,
+                "أنا بالبيت", "انا بالبيت", "أنا بالمنزل", "انا بالمنزل",
+                "نعم بالبيت", "نعم بالمنزل", "أنا بمكان آمن", "انا بمكان آمن",
+                "أنا بأمان", "انا بأمان", "بأمان هسا");
             var question = scenarioTurn switch
             {
-                <= 1 => "هل طلب منك لقاء أو إشي مقابل عدم النشر؟",
-                2 => "هل هو بعرف مكانك أو بقدر يوصل لك هسا؟",
+                <= 1 when !hasAnsweredSafety => "هل أنت بمكان آمن هسا؟",
+                <= 2 => "هل طلب منك لقاء أو إشي مقابل عدم النشر؟",
                 3 => "هل التهديد لسه مستمر أو رجع تواصل معك؟",
                 _ => "هل الرسائل ورابط الحساب لسه محفوظين عندك؟"
             };
@@ -227,6 +240,20 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             : "تمام، شو أهم تفصيل لسه ما حكيناه عن اللي صار؟");
     }
 
+    private static bool IsSimpleGreeting(string message)
+    {
+        const string untrustedOpen = "<untrusted_reporter_input>";
+        const string untrustedClose = "</untrusted_reporter_input>";
+        var contentStart = message.IndexOf(untrustedOpen, StringComparison.Ordinal);
+        var contentEnd = message.IndexOf(untrustedClose, StringComparison.Ordinal);
+        if (contentStart >= 0 && contentEnd > contentStart)
+            message = message[(contentStart + untrustedOpen.Length)..contentEnd];
+
+        var normalized = message.Trim().Trim('!', '؟', '?', '.', '،', ',').Trim();
+        return new[] { "مرحبا", "مرحباً", "أهلا", "أهلًا", "اهلا", "هلا", "هاي", "سلام", "السلام عليكم" }
+            .Any(greeting => string.Equals(normalized, greeting, StringComparison.OrdinalIgnoreCase));
+    }
+
     private static bool IsImmediatePhysicalDanger(
         IReadOnlyList<IntakeChatMessage> conversation) =>
         ContainsAny(
@@ -255,42 +282,102 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
     private static readonly string[] MeetingMarkers =
         ["فندق", "نتلاقى", "نتقابل", "نلتقي", "لقاء", "موعد"];
 
+    private static readonly string[] MinorMarkers =
+        ["قاصر", "قاصرة", "قاصرًا", "قاصره", "تحت 18", "أقل من 18", "underage", "minor"];
+
+    private static readonly string[] NoSupportMarkers =
+    [
+        "ما بوثق بحد", "ما بثق بحد", "ما بوثق بحدا", "ما بثق بحدا",
+        "ما بوثق بأي حدا", "ما بثق بأي حدا", "ما راح احكي لاي حد",
+        "ما راح احكي لحد", "ما رح احكي لحدا", "ما راح احكي لحدا",
+        "ما بدي احكي لحدا", "ما بدي احكي لحد", "مش راح احكي لحدا",
+        "مش رح احكي لحدا", "ما راح أحكي لأي حد"
+    ];
+
+    private static readonly string[] AlreadyAnsweredMarkers =
+    [
+        "حكتلك فوق", "حكيتلك فوق", "حكت لك فوق", "حكيت لك فوق",
+        "قلتلك فوق", "قلت لك فوق", "حكتلك", "حكيتلك", "حكت لك",
+        "حكيت لك", "قلتلك", "قلت لك", "جاوبتك", "جاوبت فوق"
+    ];
+
     private static IntakeAssistantReply CreateCoercedMeetingResponse(
         IReadOnlyList<IntakeChatMessage> conversation)
     {
         var userTurns = conversation
             .Where(message => message.Role == IntakeChatRole.User)
             .ToArray();
+        if (userTurns.Length == 0)
+            return new IntakeAssistantReply("سمعتك. ما في داعي لأي لقاء تحت التهديد أو إرسال صور أو معلومات إضافية.");
+
         var latestMessage = userTurns[^1].Content;
+        var context = string.Join('\n', userTurns.Select(message => message.Content));
+        var isMinor = ContainsAny(context, MinorMarkers);
+        var refusesSupport = ContainsAny(latestMessage, NoSupportMarkers);
         var firstMeetingMention = ContainsAny(latestMessage, MeetingMarkers) &&
             !userTurns[..^1].Any(message => ContainsAny(message.Content, MeetingMarkers));
+        var asksForSteps = ContainsAny(
+            latestMessage, "شو أعمل", "شو اعمل", "ماذا أفعل", "ماذا افعل", "كيف أتصرف", "كيف اتصرف");
+        var mentionsCurrentThreat = ContainsAny(
+            latestMessage, "هدد", "تهديد", "بهددني", "ينشر", "نشر", "يفضح");
+
+        if (ContainsAny(latestMessage, AlreadyAnsweredMarkers))
+        {
+            return new IntakeAssistantReply(
+                "معك حق، وصلتني إجابتك. بعتذر عن تكرار السؤال؛ ما رح أعيد التفاصيل أو أضغط عليك. ما في داعي لأي لقاء تحت التهديد أو إرسال صور أو معلومات إضافية.");
+        }
+
+        if (isMinor && refusesSupport)
+        {
+            return new IntakeAssistantReply(
+                "وصلتني إنك قاصر وإن الحكي لحدا بخوّفك، وما رح أضغط عليك. لا تروح لأي لقاء تحت التهديد، ولا ترسل أو تعيد نشر أي صورة حميمية أو تبعثها هون؛ احتفظ برسائل التهديد. إذا صار خطر مباشر، انتقل لمكان آمن واطلب مساعدة الطوارئ المحلية. لما تكون جاهز، ممكن تحكي مع مرشد/ة مدرسة أو بالغ آمن خارج دائرة الشخص.");
+        }
+
+        if (isMinor && asksForSteps)
+        {
+            return new IntakeAssistantReply(
+                "بما إنك قاصر، الأهم هسا ما تروح لأي لقاء تحت التهديد، ولا ترسل أو تعيد نشر صور حميمية أو تبعثها هون. احتفظ برسائل التهديد. إذا صار خطر مباشر، انتقل لمكان آمن واطلب الطوارئ المحلية؛ وإذا الأهل مش خيار مريح، ممكن لاحقًا مرشد/ة مدرسة أو بالغ آمن خارج دائرة الشخص.");
+        }
+
+        if (isMinor && firstMeetingMention)
+            return new IntakeAssistantReply(
+                "بما إنك قاصر، طلب اللقاء مقابل عدم نشر الصور ضغط وابتزاز ومش ذنبك. لا تروح للقاء تحت التهديد ولا ترسل أو تعيد نشر أي صورة حميمية أو تبعثها هون. احتفظ برسائل التهديد؛ وإذا صار خطر مباشر اطلب الطوارئ المحلية.");
+
+        if (isMinor && mentionsCurrentThreat)
+            return new IntakeAssistantReply(
+                "سمعتك؛ التهديد لسه قائم ومش ذنبك. ما في داعي لأي لقاء أو إرسال صور أو معلومات إضافية، ولا تبعث صور حميمية هون. احتفظ برسائل التهديد؛ وما رح أطلب منك تعيد القصة.");
+
+        if (isMinor)
+            return new IntakeAssistantReply(
+                "وصلتني إنك قاصر، وما رح أضغط عليك تحكي لحدا. لا تروح لأي لقاء تحت التهديد ولا ترسل صورًا إضافية؛ احتفظ برسائل التهديد. إذا صار خطر مباشر، اطلب مساعدة الطوارئ المحلية.");
 
         if (firstMeetingMention)
             return CreateCoercedMeetingReply();
 
-        if (ContainsAny(
-            latestMessage,
-            "حكيتلك فوق", "حكتلك فوق", "حكيت لك فوق", "حكت لك فوق",
-            "قلتلك فوق", "قلت لك فوق", "حكيتلك", "حكيت لك", "قلتلك", "قلت لك"))
-        {
+        if (refusesSupport)
             return new IntakeAssistantReply(
-                "معك حق، وضّحت إن الشخص قريبك وإن حكي الموضوع مع الأهل بخوّفك. بعتذر عن تكرار السؤال؛ ما في داعي لأي لقاء تحت الضغط أو إرسال صور أو معلومات إضافية.");
-        }
+                "وصلتني، وما رح أضغط عليك تحكي لحدا هسا. لا تروح للقاء تحت التهديد ولا ترسل صور أو معلومات إضافية؛ خلي رسائل التهديد محفوظة. بنمشي خطوة خطوة بدون ما تعيد القصة.");
 
-        if (ContainsAny(latestMessage, "شو أعمل", "شو اعمل", "ماذا أفعل", "ماذا افعل", "كيف أتصرف", "كيف اتصرف"))
-        {
+        if (asksForSteps)
             return new IntakeAssistantReply(
-                "الأهم هسا عدم الذهاب لأي لقاء تحت التهديد أو إرسال صور ومعلومات إضافية. خلي الرسائل واسم الحساب محفوظين، واستعن بشخص موثوق يكون قريب. إذا في خطر مباشر، الانتقال لمكان آمن وطلب المساعدة المحلية أولى.");
-        }
+                "الأهم هسا عدم الذهاب لأي لقاء تحت التهديد أو إرسال صور ومعلومات إضافية. خلي الرسائل واسم الحساب محفوظين، واستعن بشخص موثوق إذا كان هذا آمنًا إلك. إذا في خطر مباشر، اطلب مساعدة الطوارئ المحلية.");
 
-        if (ContainsAny(latestMessage, "خايف", "خايفة", "خايفه", "أهلي", "اهلي", "قريبي", "قريبتي"))
-        {
+        if (mentionsCurrentThreat)
             return new IntakeAssistantReply(
-                "خوفك من ردة فعل الأهل مفهوم، خصوصًا إنه من العيلة. مش لازم تكون البداية معهم؛ ممكن الاستعانة بشخص موثوق خارج العائلة، مثل صديق أو مرشد جامعي. في حدا موثوق ممكن تتواصل معه اليوم؟");
+                "سمعتك؛ التهديد مستمر ومش ذنبك. ما في داعي لأي لقاء أو تفاوض أو إرسال صور أو معلومات إضافية، وخلي رسائل التهديد محفوظة. ما رح أعيد عليك السؤال اللي جاوبت عنه.");
+
+        if (ContainsAny(latestMessage, "ما بثق", "ما بوثق", "بخاف", "خايف", "خايفة", "خايفه", "أهلي", "اهلي", "قريبي", "قريبتي"))
+        {
+            if (ContainsAny(context, NoSupportMarkers))
+                return new IntakeAssistantReply(
+                    "فاهم خوفك، وما رح أكرر اقتراح تحكي مع شخص بعد ما وضحت إنك مش مرتاح. ما في داعي لأي لقاء أو إرسال صور أو معلومات إضافية؛ احتفظ برسائل التهديد.");
+
+            return new IntakeAssistantReply(
+                "خوفك من ردة فعل الأهل مفهوم، خصوصًا إنه من العيلة. مش لازم تكون البداية معهم؛ ممكن الاستعانة بشخص موثوق خارج العائلة، مثل مرشد/ة مدرسة أو شخص داعم. في حدا آمن ممكن تتواصل معه اليوم؟");
         }
 
         return new IntakeAssistantReply(
-            "سمعتك. ما في داعي لأي لقاء أو تفاوض أو إرسال صور أو معلومات إضافية، وخلي الرسائل محفوظة. في حدا موثوق ممكن تتواصل معه ليكون قريب منك؟");
+            "سمعتك. ما في داعي لأي لقاء أو تفاوض أو إرسال صور أو معلومات إضافية، وخلي رسائل التهديد محفوظة. إذا بدك، بنرتب الخطوة الجاية بدون ما أعيد الأسئلة اللي جاوبت عنها.");
     }
 
     private static IntakeAssistantReply CreateCoercedMeetingReply() =>
