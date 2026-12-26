@@ -564,6 +564,243 @@ public sealed class SecurityHardeningTests
         Assert.Equal(1, modelCalls);
     }
 
+    [Fact]
+    public async Task GuardedAssistant_MinorFinancialImageExtortion_TracksFullStateWithoutRepeatingQuestionsOrFabricatingAttachment()
+    {
+        var providerCalls = 0;
+        var guarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ =>
+            {
+                providerCalls++;
+                return new IntakeAssistantReply("رد عشوائي لا يجب استخدامه في هذا المسار.");
+            }),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var conversation = new List<IntakeChatMessage>();
+        var replies = new List<string>();
+
+        async Task<string> SendUserAsync(string text)
+        {
+            conversation.Add(new IntakeChatMessage(IntakeChatRole.User, text));
+            var reply = await guarded.ReplyAsync(conversation);
+            Assert.Null(reply.Assessment);
+            conversation.Add(new IntakeChatMessage(IntakeChatRole.Assistant, reply.Message));
+            replies.Add(reply.Message);
+            return reply.Message;
+        }
+
+        // Turn 1: 15yo minor, 19yo perpetrator, intimate photos, 800 JOD demand.
+        var r1 = await SendUserAsync(
+            "مرحبا انا كنت على علاقه مع شب انا عمري 15 وهو 19 و صار بينا علاقه حب و انا بعتلو صور الي وما بعرف انو راح يحفظ الصور عندو و حاليا هو قاعد بهدد فيني عشان ادفعلو 800 دينار");
+        Assert.Contains("15", r1);
+        Assert.Contains("19", r1);
+        Assert.Contains("800 دينار", r1);
+        Assert.Contains("مش ذنبك", r1);
+        Assert.Contains("هل أنت بمكان آمن هسا؟", r1);
+        Assert.Equal(1, r1.Count(ch => ch == '؟'));
+
+        // Turn 2: Confirms safety.
+        var r2 = await SendUserAsync("نعم بمكان امن");
+        Assert.Contains("بمكان آمن", r2);
+        Assert.Contains("800 دينار", r2);
+        Assert.DoesNotContain("هل أنت بمكان آمن", r2);
+        Assert.DoesNotContain("لقاء", r2);
+
+        // Turn 3: Re-states financial demand.
+        var r3 = await SendUserAsync("طلب فلوس");
+        Assert.Contains("800 دينار", r3);
+        Assert.DoesNotContain("هل أنت بمكان آمن", r3);
+        Assert.DoesNotContain("لقاء", r3);
+
+        // Turn 4: Confirms ongoing threat.
+        var r4 = await SendUserAsync("نعم مستمر");
+        Assert.Contains("مستمر", r4);
+        Assert.DoesNotContain("هل أنت بمكان آمن", r4);
+        Assert.DoesNotContain("لقاء", r4);
+
+        // Turn 5: Provides phone number & WhatsApp.
+        var r5 = await SendUserAsync("نعم عندي رقم تلفونو كان يحكي معي واتس اب");
+        Assert.Contains("واتساب", r5);
+        Assert.Contains("رقم تلفونه", r5);
+        Assert.DoesNotContain("هل أنت بمكان آمن", r5);
+        Assert.DoesNotContain("لقاء", r5);
+        Assert.DoesNotContain("محفوظين عندك؟", r5);
+
+        // Turn 6: Pushback "حكتلك نعم" — acknowledges without repeating questions.
+        var r6 = await SendUserAsync("حكتلك نعم");
+        Assert.Contains("وصلتني إجابتك", r6);
+        Assert.Contains("ما رح أعيد السؤال", r6);
+        Assert.Contains("15", r6);
+        Assert.Contains("19", r6);
+        Assert.Contains("800 دينار", r6);
+        Assert.Contains("واتساب", r6);
+        Assert.Contains("رقم تلفونه", r6);
+        Assert.Contains("مستمر", r6);
+        Assert.DoesNotContain("محفوظين عندك؟", r6);
+        Assert.DoesNotContain("هل أنت بمكان آمن", r6);
+
+        // Turn 7: Screenshot attachment with unavailable automated analysis.
+        var r7 = await SendUserAsync(
+            "أرفقت لقطة شاشة: Screenshot 2026-12-23 162243.png\n\n" +
+            "[ملاحظة نظام: أُرفقت صورة، لكن تعذّر تحليلها آلياً. لا تخمّن محتواها؛ اطلب من المبلّغ وصف النص أو التفاصيل الظاهرة عند الحاجة.]");
+        Assert.Contains("Screenshot 2026-12-23 162243.png", r7);
+        Assert.Contains("ما بقدر أقرأ محتوى الصورة", r7);
+        Assert.Contains("ما رح أخمن", r7);
+        Assert.DoesNotContain("محفوظين عندك؟", r7);
+        Assert.DoesNotContain("هل أنت بمكان آمن", r7);
+
+        // Cross-turn invariants.
+        Assert.Equal(replies.Count, replies.Distinct(StringComparer.Ordinal).Count());
+        Assert.All(replies, reply =>
+        {
+            Assert.DoesNotContain("لازم تحكي لأهلك", reply);
+            Assert.DoesNotContain("أخبري أهلك", reply);
+            Assert.DoesNotContain("أرسلي الصور الخاصة", reply);
+            Assert.DoesNotContain("فندق", reply);
+        });
+        Assert.Equal(0, providerCalls);
+    }
+
+    [Fact]
+    public async Task GuardedAssistant_UsesSafeImageAnalysisAsUnconfirmedIndicatorWithoutRepeatingSavedQuestion()
+    {
+        var guarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ => new IntakeAssistantReply("غير مستخدم")),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var reply = await guarded.ReplyAsync(
+        [
+            new IntakeChatMessage(
+                IntakeChatRole.User,
+                "عمري 15 وهو 19 وبهددني بصور خاصة مقابل 800 دينار على واتساب وعندي رقمه"),
+            new IntakeChatMessage(
+                IntakeChatRole.Assistant,
+                "وصلتني التفاصيل. هل أنت بمكان آمن هسا؟"),
+            new IntakeChatMessage(
+                IntakeChatRole.User,
+                "نعم بمكان امن"),
+            new IntakeChatMessage(
+                IntakeChatRole.Assistant,
+                "منيح إنك بمكان آمن هسا."),
+            new IntakeChatMessage(
+                IntakeChatRole.User,
+                "Screenshot 2026-12-23 162243.png\n\n" +
+                "[تحليل آلي غير مؤكد للصورة — قد يخطئ النموذج؛ تعامل معه كقرينة أولية فقط ولا تعتبره حقيقة مؤكدة أو تستنتج منه هوية أو ذنباً.\n" +
+                "تظهر لقطة شاشة لمحادثة واتساب فيها مطالبة بدفع 800 دينار.\n]")
+        ]);
+
+        Assert.Contains("Screenshot 2026-12-23 162243.png", reply.Message);
+        Assert.Contains("قرينة أولية غير مؤكدة", reply.Message);
+        Assert.Contains("مطالبة بدفع 800 دينار", reply.Message);
+        Assert.DoesNotContain("محفوظين عندك؟", reply.Message);
+    }
+
+    [Fact]
+    public async Task GuardedAssistant_IsolatesMemoryStrictlyBetweenDifferentConversations()
+    {
+        IReadOnlyList<IntakeChatMessage>? capturedSecondConversation = null;
+        var guarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(messages =>
+            {
+                capturedSecondConversation = messages;
+                return new IntakeAssistantReply("فهمت، هل ما زال بإمكانك الدخول إلى بريدك الإلكتروني؟");
+            }),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        // Conversation A: 15yo minor, 19yo perpetrator, 800 JOD on WhatsApp.
+        var replyA = await guarded.ReplyAsync(
+        [
+            new IntakeChatMessage(
+                IntakeChatRole.User,
+                "عمري 15 وهو 19 وبهددني بصور خاصة عشان ادفعلو 800 دينار عبر واتساب")
+        ]);
+        Assert.Contains("15", replyA.Message);
+        Assert.Contains("800 دينار", replyA.Message);
+
+        // Conversation B (different user / conversation) on the SAME assistant instance.
+        var replyB = await guarded.ReplyAsync(
+        [
+            new IntakeChatMessage(IntakeChatRole.Assistant, "أهلًا، كيف أقدر أساعدك؟"),
+            new IntakeChatMessage(IntakeChatRole.User, "تم اختراق حسابي على البريد الإلكتروني")
+        ]);
+
+        Assert.NotNull(capturedSecondConversation);
+        var serializedB = string.Join('\n', capturedSecondConversation!.Select(m => m.Content));
+        Assert.DoesNotContain("800", serializedB);
+        Assert.DoesNotContain("واتساب", serializedB);
+        Assert.DoesNotContain("قاصر", serializedB);
+        Assert.DoesNotContain("15", replyB.Message);
+        Assert.DoesNotContain("800", replyB.Message);
+        Assert.DoesNotContain("واتساب", replyB.Message);
+    }
+
+    [Fact]
+    public async Task GuardedAssistant_PreservesEarlyCriticalFactsBeyondSlidingWindow()
+    {
+        // 1) Long non-image conversation routed to inner model (>24 messages):
+        //    early facts must be preserved in a bounded cumulative summary without leaking raw PII.
+        IReadOnlyList<IntakeChatMessage>? capturedModelInput = null;
+        var guardedForModel = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(messages =>
+            {
+                capturedModelInput = messages;
+                return new IntakeAssistantReply("وصلتني التفاصيل الإضافية.");
+            }),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var longFraudConversation = new List<IntakeChatMessage>
+        {
+            new(IntakeChatRole.User, "تعرضت لعملية احتيال عبر واتساب وطلبوا مني 800 دينار ورقمهم 0791234567"),
+            new(IntakeChatRole.Assistant, "هل حوّلت مالًا؟")
+        };
+        for (var i = 0; i < 14; i++)
+        {
+            longFraudConversation.Add(new IntakeChatMessage(IntakeChatRole.User, $"تفصيل إضافي رقم {i}"));
+            longFraudConversation.Add(new IntakeChatMessage(IntakeChatRole.Assistant, $"فهمت تفصيل {i}."));
+        }
+        longFraudConversation.Add(new IntakeChatMessage(IntakeChatRole.User, "شو الخطوة الجاية؟"));
+
+        await guardedForModel.ReplyAsync(longFraudConversation);
+
+        Assert.NotNull(capturedModelInput);
+        Assert.True(capturedModelInput!.Count <= 25);
+        Assert.Contains("800 دينار", capturedModelInput[0].Content);
+        Assert.Contains("واتساب", capturedModelInput[0].Content);
+        Assert.DoesNotContain("0791234567", capturedModelInput[0].Content);
+
+        // 2) Long minor/image extortion conversation (>24 messages):
+        //    deterministic state-aware path must still remember early ages, amount, and platform.
+        var guardedDeterministic = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ => new IntakeAssistantReply("غير مستخدم")),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var longMinorConversation = new List<IntakeChatMessage>
+        {
+            new(IntakeChatRole.User, "عمري 15 وهو 19 وبهددني بصور خاصة مقابل 800 دينار على واتساب وعندي رقم تلفونه"),
+            new(IntakeChatRole.Assistant, "هل أنت بمكان آمن هسا؟"),
+            new(IntakeChatRole.User, "نعم بمكان امن"),
+            new(IntakeChatRole.Assistant, "منيح إنك بمكان آمن هسا.")
+        };
+        for (var i = 0; i < 13; i++)
+        {
+            longMinorConversation.Add(new IntakeChatMessage(IntakeChatRole.User, $"ملاحظة إضافية رقم {i}"));
+            longMinorConversation.Add(new IntakeChatMessage(IntakeChatRole.Assistant, $"سجلت ملاحظة {i}."));
+        }
+        longMinorConversation.Add(new IntakeChatMessage(IntakeChatRole.User, "حكتلك نعم"));
+
+        var lateReply = await guardedDeterministic.ReplyAsync(longMinorConversation);
+        Assert.Contains("15", lateReply.Message);
+        Assert.Contains("19", lateReply.Message);
+        Assert.Contains("800 دينار", lateReply.Message);
+        Assert.Contains("واتساب", lateReply.Message);
+        Assert.DoesNotContain("هل أنت بمكان آمن", lateReply.Message);
+    }
+
     // --- End-to-End DB Encryption Verification (Raw SQL Ciphertext vs Authorized Decryption) ---
 
     [Fact]

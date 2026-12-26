@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ACCP.Application.Chat;
+using ACCP.Infrastructure.Security;
 using Microsoft.Extensions.Options;
 
 namespace ACCP.Web.Services.Chat;
@@ -133,9 +134,14 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
 
         var endpoint = _options.GetValidatedEndpoint();
         var history = GetRecentModelHistory(conversation);
+        var trimmedSummary = BuildTrimmedMemorySummary(conversation, history.Count);
+        var systemPrompt = string.IsNullOrWhiteSpace(trimmedSummary)
+            ? BuildSystemPrompt()
+            : BuildSystemPrompt() + "\n\n" + trimmedSummary;
+
         var messages = new List<OllamaMessage>(history.Count + 1)
         {
-            new("system", BuildSystemPrompt())
+            new("system", systemPrompt)
         };
 
         foreach (var turn in history)
@@ -179,6 +185,18 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
 
         recent.Reverse();
         return recent;
+    }
+
+    private static string BuildTrimmedMemorySummary(
+        IReadOnlyList<IntakeChatMessage> conversation,
+        int keptCount)
+    {
+        var trimmedCount = conversation.Count - keptCount;
+        if (trimmedCount <= 0)
+            return string.Empty;
+
+        var trimmedPrefix = conversation.Take(trimmedCount).ToArray();
+        return IntakeConversationState.Extract(trimmedPrefix).BuildCumulativeSummary();
     }
 
     private IntakeAssistantReply ParseFinalResponse(OllamaResponseSnapshot result)

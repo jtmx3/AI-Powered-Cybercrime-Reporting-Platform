@@ -172,6 +172,45 @@ public sealed class OllamaCaseIntakeAssistantTests
     }
 
     [Fact]
+    public async Task ReplyAsync_PreservesEarlyCaseFactsInSummaryWhenHistoryExceedsCharacterBudget()
+    {
+        string? requestJson = null;
+        using var client = CreateClient(async request =>
+        {
+            requestJson = await request.Content!.ReadAsStringAsync();
+            return JsonResponse(OllamaResponse(
+                """{"message":"وصلتني التفاصيل الإضافية.","assessment":null}"""));
+        });
+        var assistant = CreateAssistant(client);
+
+        var conversation = new List<IntakeChatMessage>
+        {
+            new(IntakeChatRole.User, "عمري 15 وهو 19 وتعرضت لابتزاز عبر واتساب مقابل 800 دينار وأنا بمكان آمن"),
+            new(IntakeChatRole.Assistant, "وصلتني التفاصيل.")
+        };
+        for (var i = 0; i < 8; i++)
+        {
+            conversation.Add(new IntakeChatMessage(
+                i % 2 == 0 ? IntakeChatRole.User : IntakeChatRole.Assistant,
+                $"filler-{i}: {new string('أ', 1_000)}"));
+        }
+        conversation.Add(new IntakeChatMessage(IntakeChatRole.User, "آخر رسالة في المحادثة"));
+
+        await assistant.ReplyAsync(conversation);
+
+        Assert.NotNull(requestJson);
+        using var sent = JsonDocument.Parse(requestJson!);
+        var messages = sent.RootElement.GetProperty("messages");
+        var systemPrompt = messages[0].GetProperty("content").GetString();
+        Assert.NotNull(systemPrompt);
+        Assert.Contains("15", systemPrompt);
+        Assert.Contains("19", systemPrompt);
+        Assert.Contains("800 دينار", systemPrompt);
+        Assert.Contains("واتساب", systemPrompt);
+        Assert.Equal("آخر رسالة في المحادثة", messages[messages.GetArrayLength() - 1].GetProperty("content").GetString());
+    }
+
+    [Fact]
     public async Task ReplyAsync_PreservesMoreThanEightMessagesWithinBoundedConversationMemory()
     {
         string? requestJson = null;
