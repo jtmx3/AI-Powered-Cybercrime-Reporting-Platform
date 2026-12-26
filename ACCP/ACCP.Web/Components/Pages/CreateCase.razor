@@ -341,22 +341,33 @@
 
                     @if (pendingReply)
                     {
-                        <div class="panel-actions">
-                            <button type="button" class="btn btn-primary" disabled="@busy" @onclick="RequestReply">
-                                إعادة المحاولة
-                            </button>
-                            @if (pendingSaved)
-                            {
-                                <button type="button" class="btn btn-outline-secondary" disabled="@busy" @onclick="ContinueConversation">
-                                    كتابة رسالة أخرى
-                                </button>
-                            }
-                            <p class="small muted mb-0">
+                        @if (busy)
+                        {
+                            <p class="small muted mb-2" role="status">
                                 @(pendingSaved
-                                    ? "رسالتك ومرفقاتك محفوظة. إعادة المحاولة تطلب الرد ولا تكرر الرسالة."
-                                    : "لم يتأكد حفظ رسالتك بعد. أعد المحاولة بنفس الرسالة.")
+                                    ? "رسالتك محفوظة؛ جارٍ تجهيز رد المساعد…"
+                                    : "جارٍ حفظ رسالتك ثم تجهيز الرد…")
                             </p>
-                        </div>
+                        }
+                        else
+                        {
+                            <div class="panel-actions">
+                                <button type="button" class="btn btn-primary" @onclick="RequestReply">
+                                    إعادة المحاولة
+                                </button>
+                                @if (pendingSaved)
+                                {
+                                    <button type="button" class="btn btn-outline-secondary" @onclick="ContinueConversation">
+                                        كتابة رسالة أخرى
+                                    </button>
+                                }
+                                <p class="small muted mb-0">
+                                    @(pendingSaved
+                                        ? "رسالتك ومرفقاتك محفوظة. إعادة المحاولة تطلب الرد ولا تكرر الرسالة."
+                                        : "لم يتأكد حفظ رسالتك بعد. أعد المحاولة بنفس الرسالة.")
+                                </p>
+                            </div>
+                        }
                     }
                     else
                     {
@@ -1239,12 +1250,6 @@
         pendingReply = true;
         shouldScrollToBottom = true;
 
-        if (mediaModule is not null)
-        {
-            try { await mediaModule.InvokeVoidAsync("resetTextareaHeight", "chat-message"); }
-            catch { }
-        }
-
         await RequestReply();
     }
 
@@ -1365,6 +1370,12 @@
 
         try
         {
+            if (mediaModule is not null)
+            {
+                try { await mediaModule.InvokeVoidAsync("resetTextareaHeight", "chat-message"); }
+                catch { }
+            }
+
             if (!pendingSaved)
             {
                 activeConversationId ??= Guid.NewGuid();
