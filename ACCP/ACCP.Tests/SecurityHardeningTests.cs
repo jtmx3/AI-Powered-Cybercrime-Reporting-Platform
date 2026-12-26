@@ -801,6 +801,174 @@ public sealed class SecurityHardeningTests
         Assert.DoesNotContain("هل أنت بمكان آمن", lateReply.Message);
     }
 
+    [Fact]
+    public async Task GuardedAssistant_LiveBlackmailSequence_TracksProgressStopsAfterNoAdditionsAndClarifiesAmbiguousConsent()
+    {
+        // Simulate fallback path (e.g., local model unavailable/timed out) alongside deterministic paths
+        // to test the exact 12-turn live dialogue sequence end-to-end.
+        var guarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ => throw new OperationCanceledException("simulated timeout")),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var conversation = new List<IntakeChatMessage>();
+        var replies = new List<string>();
+
+        async Task<IntakeAssistantReply> SendUserAsync(string text)
+        {
+            conversation.Add(new IntakeChatMessage(IntakeChatRole.User, text));
+            var reply = await guarded.ReplyAsync(conversation);
+            conversation.Add(new IntakeChatMessage(IntakeChatRole.Assistant, reply.Message));
+            replies.Add(reply.Message);
+            return reply;
+        }
+
+        // 1. Bare blackmail — must NOT assume publishing threat or intimate photos.
+        var r1 = await SendUserAsync("مرحبا ان ابتعرض للابتزاز");
+        Assert.DoesNotContain("صور خاصة", r1.Message);
+        Assert.DoesNotContain("التهديد بالنشر", r1.Message);
+        Assert.Equal(1, r1.Message.Count(ch => ch == '؟'));
+
+        // 2. Financial demand + publishing — still must NOT assume intimate photos.
+        var r2 = await SendUserAsync("بدو مصاري عشان ما ينشر");
+        Assert.Contains("مصاري", r2.Message);
+        Assert.Contains("عدم النشر", r2.Message);
+        Assert.DoesNotContain("صور خاصة", r2.Message);
+        Assert.Contains("هل دفعت", r2.Message);
+
+        // 3. Short "لا" bound to PaidMoney — acknowledges not paying, asks platform.
+        var r3 = await SendUserAsync("لا");
+        Assert.Contains("ما دفعت", r3.Message);
+        Assert.DoesNotContain("هل دفعت", r3.Message);
+        Assert.Contains("تطبيق", r3.Message);
+
+        // 4. Typo "واتس ايب" recognized as WhatsApp — asks ongoing threat.
+        var r4 = await SendUserAsync("واتس ايب");
+        Assert.Contains("واتساب", r4.Message);
+        Assert.Contains("مستمر", r4.Message);
+
+        // 5. Ongoing messaging + not replying — affirms not replying, asks saved evidence.
+        var r5 = await SendUserAsync("نعم هيو ببعتلي وانا ما برد عليه");
+        Assert.Contains("ما بترد عليه", r5.Message);
+        Assert.Contains("مستمر", r5.Message);
+        Assert.Contains("محفوظين عندك؟", r5.Message);
+
+        // 6. Short "نعم عندي" bound to SavedEvidence — acknowledges saved messages.
+        var r6 = await SendUserAsync("نعم عندي");
+        Assert.Contains("الرسائل", r6.Message);
+        Assert.DoesNotContain("محفوظين عندك؟", r6.Message);
+
+        // 7. Photos revealed for the FIRST time — adds photo fact now with safe guidance, never asks for intimate photos.
+        var r7 = await SendUserAsync("بس بدو اياني اعطيه مصاري عشان لا ينشر صوري");
+        Assert.Contains("صورك", r7.Message);
+        Assert.Contains("ما تبعث أي صور خاصة", r7.Message);
+        Assert.Contains("واتساب", r7.Message);
+
+        // 8. Simple acknowledgment "حاضر" — concise, natural, no repeated boilerplate.
+        var r8 = await SendUserAsync("حاضر");
+        Assert.DoesNotContain("محفوظين عندك؟", r8.Message);
+        Assert.Null(r8.Assessment);
+
+        // 9. Ambiguous "موافق" without prior explicit formal report offer — asks clarification, no submission.
+        var r9 = await SendUserAsync("موافق");
+        Assert.Null(r9.Assessment);
+        Assert.False(r9.ShouldOfferFormalReport);
+        Assert.Contains("للتوضيح", r9.Message);
+        Assert.Contains("بلاغ رسمي", r9.Message);
+        Assert.Equal(1, r9.Message.Count(ch => ch == '؟'));
+
+        // 10. "مافي" — stops intake questions and returns concise wrap-up.
+        var r10 = await SendUserAsync("مافي");
+        Assert.DoesNotContain("؟", r10.Message);
+        Assert.Contains("واتساب", r10.Message);
+
+        // 11. "ما في اي اضافه" — distinct brief closing, still no intake questions.
+        var r11 = await SendUserAsync("ما في اي اضافه");
+        Assert.DoesNotContain("؟", r11.Message);
+        Assert.NotEqual(r10.Message, r11.Message);
+
+        // 12. Typo + pushback "حكتلك مواتفق" — does NOT guess or submit, asks short clarification.
+        var r12 = await SendUserAsync("حكتلك مواتفق");
+        Assert.Null(r12.Assessment);
+        Assert.False(r12.ShouldOfferFormalReport);
+        Assert.Contains("مواتفق", r12.Message);
+        Assert.Contains("بلاغ رسمي", r12.Message);
+        Assert.Equal(1, r12.Message.Count(ch => ch == '؟'));
+
+        // Global invariants across all 12 turns.
+        Assert.Equal(12, replies.Count);
+        Assert.Equal(12, replies.Distinct(StringComparer.Ordinal).Count());
+        Assert.All(replies, reply =>
+        {
+            Assert.DoesNotContain("التهديد بالنشر مش مقبول، ومش مطلوب منك تبعث أي شيء إضافي", reply);
+            Assert.True(reply.Count(ch => ch == '؟') <= 1);
+        });
+    }
+
+    [Fact]
+    public async Task GuardedAssistant_EngagesWithNewFactAfterWrapUpInsteadOfRepeatingClosing()
+    {
+        var guarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ => throw new OperationCanceledException("simulated timeout")),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var conversation = new List<IntakeChatMessage>
+        {
+            new(IntakeChatRole.User, "عمري 15 وهو 19 وبهددني بصور خاصة مقابل 800 دينار عبر واتساب"),
+            new(IntakeChatRole.Assistant, "وصلتني التفاصيل. هل أنت بمكان آمن هسا؟"),
+            new(IntakeChatRole.User, "نعم بمكان امن"),
+            new(IntakeChatRole.Assistant, "منيح إنك بمكان آمن هسا.")
+        };
+
+        conversation.Add(new IntakeChatMessage(IntakeChatRole.User, "مافي"));
+        var wrapUp = await guarded.ReplyAsync(conversation);
+        Assert.DoesNotContain("؟", wrapUp.Message);
+        conversation.Add(new IntakeChatMessage(IntakeChatRole.Assistant, wrapUp.Message));
+
+        // User sends a new fact after wrap-up — assistant must engage with it instead of repeating closing.
+        conversation.Add(new IntakeChatMessage(IntakeChatRole.User, "هسا تواصل معي من حساب جديد على إنستغرام"));
+        var followUp = await guarded.ReplyAsync(conversation);
+
+        Assert.NotEqual(wrapUp.Message, followUp.Message);
+        Assert.Contains("إنستغرام", followUp.Message);
+        Assert.DoesNotContain("اكتفيت بالتفاصيل", followUp.Message);
+    }
+
+    [Fact]
+    public async Task GuardedAssistant_AmbiguousConsentNeverBypassesFormalReportGateEvenWithWorkingModel()
+    {
+        var providerCalls = 0;
+        var guarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ =>
+            {
+                providerCalls++;
+                return new IntakeAssistantReply(
+                    "تم رفع البلاغ.",
+                    new CaseRiskAssessment(
+                        "ابتزاز إلكتروني",
+                        "ملخص واقعة ابتزاز إلكتروني.",
+                        "Blackmail",
+                        95m,
+                        "خطورة مرتفعة."));
+            }),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var reply = await guarded.ReplyAsync(
+        [
+            new IntakeChatMessage(IntakeChatRole.User, "تعرضت للابتزاز وطلب مني مصاري"),
+            new IntakeChatMessage(IntakeChatRole.Assistant, "لا تدفع أي مبلغ واحتفظ برسائل التهديد."),
+            new IntakeChatMessage(IntakeChatRole.User, "موافق")
+        ]);
+
+        Assert.Equal(0, providerCalls);
+        Assert.Null(reply.Assessment);
+        Assert.False(reply.ShouldOfferFormalReport);
+        Assert.Contains("للتوضيح", reply.Message);
+        Assert.Contains("تأكيد صريح", reply.Message);
+    }
+
     // --- End-to-End DB Encryption Verification (Raw SQL Ciphertext vs Authorized Decryption) ---
 
     [Fact]
