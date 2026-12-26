@@ -144,7 +144,7 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
             messages,
             Stream: false,
             Format: "json",
-            Think: null,
+            Think: false,
             Options: new OllamaGenerationOptions(Temperature: 0.2, NumPredict: 512));
 
         var result = await SendChatRequestAsync(endpoint, request, cancellationToken);
@@ -157,30 +157,39 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
                 result.ThinkingLength,
                 result.DoneReason);
 
-            // Match the simple JSON mode that is supported by the installed Jais
-            // model; do not force a schema or a model-specific thinking setting.
-            var fallbackRequest = request with
-            {
-                Think = null,
-                Options = new OllamaGenerationOptions(
-                    Temperature: 0.2,
-                    NumPredict: 768)
-            };
-            result = await SendChatRequestAsync(
+            return ParseFinalResponse(await SendChatRequestAsync(
                 endpoint,
-                fallbackRequest,
-                cancellationToken);
+                CreateFallbackRequest(request),
+                cancellationToken));
         }
 
-        if (string.IsNullOrWhiteSpace(result.Content))
+        try
+        {
+            return ParseFinalResponse(result);
+        }
+        catch (InvalidModelResponseException)
         {
             _logger.LogWarning(
-                "Ollama returned no final content after the bounded retry. Model: {Model}. Thinking length: {ThinkingLength}. Done reason: {DoneReason}.",
+                "Ollama produced an invalid final reply. Retrying once with the bounded fallback request. Model: {Model}.",
+                _options.Model);
+            return ParseFinalResponse(await SendChatRequestAsync(
+                endpoint,
+                CreateFallbackRequest(request),
+                cancellationToken));
+        }
+    }
+
+    private IntakeAssistantReply ParseFinalResponse(OllamaResponseSnapshot result)
+    {
+        if (string.IsNullOrWhiteSpace(result.Content) ||
+            string.Equals(result.DoneReason, "length", StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.LogWarning(
+                "Ollama returned no usable final content. Model: {Model}. Thinking length: {ThinkingLength}. Done reason: {DoneReason}.",
                 _options.Model,
                 result.ThinkingLength,
                 result.DoneReason);
-            LogInvalidResponse(
-                $"EmptyMessageContentAfterFallback_{result.DoneReason}");
+            LogInvalidResponse($"EmptyOrTruncatedFinalContent_{result.DoneReason}");
             throw InvalidModelResponse();
         }
 
@@ -195,6 +204,15 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
 
         return ParseAssistantReply(result.Content);
     }
+
+    private static OllamaChatRequest CreateFallbackRequest(OllamaChatRequest request) =>
+        request with
+        {
+            Think = false,
+            Options = new OllamaGenerationOptions(
+                Temperature: 0.2,
+                NumPredict: 768)
+        };
 
     private async Task<OllamaResponseSnapshot> SendChatRequestAsync(
         Uri endpoint,
@@ -514,8 +532,11 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
            - لا تضف markdown fences أو خصائص أخرى.
         """;
 
-    private static InvalidOperationException InvalidModelResponse() =>
+    private static InvalidModelResponseException InvalidModelResponse() =>
         new("لم يُرجع النموذج المحلي ردّاً صالحاً. لم يتم إنشاء تقييم أو تقديم بلاغ؛ أعد المحاولة أو أكمل لاحقاً.");
+
+    private sealed class InvalidModelResponseException(string message)
+        : InvalidOperationException(message);
 
     private sealed record OllamaMessage(string Role, string Content);
 
@@ -534,8 +555,7 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
         bool Stream,
         string Format,
         [property: JsonPropertyName("think")]
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        bool? Think,
+        bool Think,
         OllamaGenerationOptions Options);
 
     private sealed record ModelAssessment(
