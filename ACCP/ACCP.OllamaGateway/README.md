@@ -1,6 +1,6 @@
 # ACCP Ollama Gateway (free demo bridge)
 
-This small .NET 10 gateway lets the hosted ACCP application call the existing `accp-jais:latest` Ollama model on a Windows development PC. It listens only on `127.0.0.1:11435`, forwards only validated `POST /api/chat` requests to Ollama at `127.0.0.1:11434`, requires a strong bearer secret, limits body size/output tokens/request rate, permits one active inference at a time, and does not log prompts or completions. Never expose Ollama port 11434 directly.
+This small .NET 10 gateway lets the hosted ACCP application call the existing `qwen3.5:4b-q4_K_M` Ollama model on a Windows development PC. It listens only on `127.0.0.1:11435`, forwards only validated `POST /api/chat` requests to Ollama at `127.0.0.1:11434`, requires a strong bearer secret, limits body size/output tokens/request rate, permits one active inference at a time, and does not log prompts or completions. Never expose Ollama port 11434 directly.
 
 ## Important limitations
 
@@ -27,7 +27,7 @@ This is a zero-cost graduation/demo arrangement, not a 24/7 hosted inference ser
        [Environment]::SetEnvironmentVariable('ACCP_OLLAMA_GATEWAY_TOKEN', $token, 'User')
    }
    $env:ACCP_OLLAMA_GATEWAY_TOKEN = $token
-   $env:ACCP_OLLAMA_MODEL = 'accp-jais:latest'
+   $env:ACCP_OLLAMA_MODEL = 'qwen3.5:4b-q4_K_M'
    ```
 
 3. In this PowerShell window, start the gateway. It binds only to loopback:
@@ -53,8 +53,8 @@ In the website's control panel, add these **environment variables** (not checked
 | `AI__Ollama__Enabled` | `true` |
 | `AI__Ollama__Endpoint` | `https://<the-current-Quick-Tunnel-host>/` |
 | `AI__Ollama__ApiKey` | The same locally stored `ACCP_OLLAMA_GATEWAY_TOKEN` value |
-| `AI__Ollama__Model` | `accp-jais:latest` |
-| `AI__Ollama__TimeoutSeconds` | `60` |
+| `AI__Ollama__Model` | `qwen3.5:4b-q4_K_M` |
+| `AI__Ollama__TimeoutSeconds` | `10` |
 
 Set the token directly in the hosting control panel; never send it to the client/browser or commit it. Restart the website after changing settings. When the Quick Tunnel hostname changes, update `AI__Ollama__Endpoint` and restart the site again. Re-publish the ASP.NET website build from `ACCP/ACCP.Web/ACCP.Web.csproj` so the latest application code is on MonsterASP; a GitHub push alone does not deploy unless a deployment action has separately been configured.
 

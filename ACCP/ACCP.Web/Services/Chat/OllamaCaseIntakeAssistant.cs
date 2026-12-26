@@ -13,11 +13,11 @@ public sealed class OllamaAssistantOptions
 {
     public bool Enabled { get; set; }
     public string Endpoint { get; set; } = "http://127.0.0.1:11434";
-    public string Model { get; set; } = "accp-jais:latest";
+    public string Model { get; set; } = "qwen3.5:4b-q4_K_M";
     public string VisionModel { get; set; } = "qwen3.5:4b-q4_K_M";
     public string ApiKey { get; set; } = string.Empty;
     // The assistant applies a shorter hard cap so a slow local model cannot stall intake.
-    public int TimeoutSeconds { get; set; } = 8;
+    public int TimeoutSeconds { get; set; } = 10;
     public int VisionTimeoutSeconds { get; set; } = 28;
 
     public bool HasSecureEndpoint
@@ -101,7 +101,7 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
 {
     private const int MaxResponseCharacters = 256 * 1024;
     private const int MaxResponseBytes = 256 * 1024;
-    private const int MaxInferenceSeconds = 8;
+    private const int MaxInferenceSeconds = 10;
     private const int MaxModelHistoryMessages = 24;
     private const int MaxModelHistoryCharacters = 6_000;
     private static readonly JsonSerializerOptions JsonOptions = new()

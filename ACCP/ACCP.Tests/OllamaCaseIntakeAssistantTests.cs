@@ -31,7 +31,7 @@ public sealed class OllamaCaseIntakeAssistantTests
         Assert.Null(reply.Assessment);
         Assert.NotNull(requestJson);
         using var sent = JsonDocument.Parse(requestJson!);
-        Assert.Equal("accp-jais:latest", sent.RootElement.GetProperty("model").GetString());
+        Assert.Equal("qwen3.5:4b-q4_K_M", sent.RootElement.GetProperty("model").GetString());
         Assert.False(sent.RootElement.GetProperty("stream").GetBoolean());
         Assert.Equal("json", sent.RootElement.GetProperty("format").GetString());
         Assert.False(sent.RootElement.GetProperty("think").GetBoolean());

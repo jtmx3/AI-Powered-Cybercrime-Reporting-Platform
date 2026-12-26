@@ -14,7 +14,7 @@ if (!IsStrongToken(gatewayToken))
         "Set ACCP_OLLAMA_GATEWAY_TOKEN to a random secret of at least 32 characters before starting the gateway.");
 }
 
-var model = Environment.GetEnvironmentVariable("ACCP_OLLAMA_MODEL") ?? "accp-jais:latest";
+var model = Environment.GetEnvironmentVariable("ACCP_OLLAMA_MODEL") ?? "qwen3.5:4b-q4_K_M";
 if (string.IsNullOrWhiteSpace(model) || model.Length > 128 || model.Any(char.IsControl))
     throw new InvalidOperationException("ACCP_OLLAMA_MODEL is invalid.");
 
