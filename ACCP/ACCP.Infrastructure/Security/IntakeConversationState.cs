@@ -822,31 +822,44 @@ public sealed partial class IntakeConversationState
         if (string.IsNullOrWhiteSpace(normalizedAssistant))
             return QuestionTopic.None;
 
-        if (ContainsAny(normalizedAssistant, "بمكان امن", "مكان امن", "انت بامان"))
+        var questionMarkIndex = normalizedAssistant.LastIndexOfAny(['؟', '?']);
+        if (questionMarkIndex < 0)
+            return QuestionTopic.None;
+
+        var beforeQuestionMark = normalizedAssistant[..questionMarkIndex];
+        var sentenceBoundary = beforeQuestionMark.LastIndexOfAny(['.', '!', '؛', '\n', '\r']);
+        var questionClause = sentenceBoundary >= 0
+            ? beforeQuestionMark[(sentenceBoundary + 1)..].Trim()
+            : beforeQuestionMark.Trim();
+
+        if (string.IsNullOrWhiteSpace(questionClause))
+            return QuestionTopic.None;
+
+        if (ContainsAny(questionClause, "بمكان امن", "مكان امن", "انت بامان"))
             return QuestionTopic.Safety;
 
-        if (ContainsAny(normalizedAssistant, "دفعت", "حولت مالا", "حولت اي مبلغ", "دفعت اي مبلغ", "دفعت له اي مبلغ", "جزء من"))
+        if (ContainsAny(questionClause, "دفعت", "حولت مالا", "حولت اي مبلغ", "دفعت اي مبلغ", "دفعت له اي مبلغ", "جزء من"))
             return QuestionTopic.PaidMoney;
 
-        if (ContainsAny(normalizedAssistant, "طلب منك لقاء", "طلب منك مالا", "مقابل عدم النشر", "شو بالضبط اللي بطلبه"))
+        if (ContainsAny(questionClause, "طلب منك لقاء", "طلب منك مالا", "مقابل عدم النشر", "شو بالضبط اللي بطلبه"))
             return QuestionTopic.DemandType;
 
-        if (ContainsAny(normalizedAssistant, "لسه مستمر", "ما زال التهديد", "التهديد مستمر", "التهديد قائم", "رجع تواصل"))
+        if (ContainsAny(questionClause, "لسه مستمر", "ما زال التهديد", "التهديد مستمر", "التهديد قائم", "رجع تواصل"))
             return QuestionTopic.OngoingThreat;
 
-        if (ContainsAny(normalizedAssistant, "الرسائل ورابط الحساب", "رسائل التهديد", "محفوظين عندك", "محفوظه عندك", "متاحا للاطلاع"))
+        if (ContainsAny(questionClause, "الرسائل ورابط الحساب", "رسائل التهديد", "محفوظين عندك", "محفوظه عندك", "متاحا للاطلاع"))
             return QuestionTopic.SavedEvidence;
 
-        if (ContainsAny(normalizedAssistant, "على اي تطبيق", "على اي منصة", "على اي منصه", "اي وسيلة تواصل", "اي وسيله تواصل"))
+        if (ContainsAny(questionClause, "على اي تطبيق", "على اي منصة", "على اي منصه", "اي وسيلة تواصل", "اي وسيله تواصل"))
             return QuestionTopic.PlatformOrContact;
 
-        if (ContainsAny(normalizedAssistant, "قريب منك او بعرف مكانك", "بعرف مكانك"))
+        if (ContainsAny(questionClause, "قريب منك او بعرف مكانك", "بعرف مكانك"))
             return QuestionTopic.Proximity;
 
-        if (ContainsAny(normalizedAssistant, "في حدا امن ممكن تتواصل معه"))
+        if (ContainsAny(questionClause, "في حدا امن ممكن تتواصل معه"))
             return QuestionTopic.TrustedPerson;
 
-        if (ContainsAny(normalizedAssistant, "تفصيل اضافي", "اي اضافه", "اي اضافة", "اشي تاني حاب تضيفه"))
+        if (ContainsAny(questionClause, "تفصيل اضافي", "اي اضافه", "اي اضافة", "اشي تاني حاب تضيفه"))
             return QuestionTopic.AdditionalDetails;
 
         return QuestionTopic.None;
