@@ -190,7 +190,23 @@ public sealed class OllamaCaseIntakeAssistantTests
             assistant.ReplyAsync(
                 [new IntakeChatMessage(IntakeChatRole.User, "مرحبا")]));
 
-        Assert.Contains("تأخر رد النموذج المحلي", exception.Message);
+        Assert.Contains("تأخر رد خدمة النموذج", exception.Message);
+    }
+
+    [Fact]
+    public async Task ReplyAsync_RejectsOversizedHttpResponse()
+    {
+        using var client = CreateClient(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                new string('x', 256 * 1024 + 1),
+                Encoding.UTF8,
+                "application/json")
+        }));
+        var assistant = CreateAssistant(client);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => assistant.ReplyAsync(
+            [new IntakeChatMessage(IntakeChatRole.User, "مرحبا")]));
     }
 
     [Fact]
@@ -273,10 +289,78 @@ public sealed class OllamaCaseIntakeAssistantTests
         Assert.False(sent);
     }
 
-    private static OllamaCaseIntakeAssistant CreateAssistant(HttpClient client) =>
+    [Fact]
+    public async Task ReplyAsync_UsesBearerTokenForAuthenticatedRemoteGateway()
+    {
+        const string apiKey = "test-key-with-at-least-thirty-two-characters";
+        string? authorization = null;
+        string? requestUri = null;
+        using var client = CreateClient(request =>
+        {
+            authorization = request.Headers.Authorization?.ToString();
+            requestUri = request.RequestUri?.ToString();
+            return Task.FromResult(JsonResponse(OllamaResponse(
+                """{"message":"ما الذي حدث؟","assessment":null}""")));
+        });
+        var assistant = CreateAssistant(client, new OllamaAssistantOptions
+        {
+            Endpoint = "https://accp-demo.trycloudflare.com/",
+            ApiKey = apiKey
+        });
+
+        var reply = await assistant.ReplyAsync(
+            [new IntakeChatMessage(IntakeChatRole.User, "مرحبا")]);
+
+        Assert.Equal("ما الذي حدث؟", reply.Message);
+        Assert.Equal($"Bearer {apiKey}", authorization);
+        Assert.Equal("https://accp-demo.trycloudflare.com/api/chat", requestUri);
+    }
+
+    [Fact]
+    public void Options_RejectRemoteHttpAndWeakOrMissingKeys()
+    {
+        Assert.False(new OllamaAssistantOptions
+        {
+            Endpoint = "http://inference.example/",
+            ApiKey = "this-key-is-long-enough-to-pass-the-minimum"
+        }.HasSecureEndpoint);
+
+        Assert.False(new OllamaAssistantOptions
+        {
+            Endpoint = "https://inference.example/",
+            ApiKey = "this-key-is-long-enough-to-pass-the-minimum"
+        }.HasSecureEndpoint);
+
+        Assert.False(new OllamaAssistantOptions
+        {
+            Endpoint = "https://accp-demo.trycloudflare.com/",
+            ApiKey = "short"
+        }.HasSecureEndpoint);
+
+        Assert.False(new OllamaAssistantOptions
+        {
+            Endpoint = "https://accp-demo.trycloudflare.com:8443/",
+            ApiKey = "this-key-is-long-enough-to-pass-the-minimum"
+        }.HasSecureEndpoint);
+
+        Assert.True(new OllamaAssistantOptions
+        {
+            Endpoint = "https://accp-demo.trycloudflare.com/",
+            ApiKey = "this-key-is-long-enough-to-pass-the-minimum"
+        }.HasSecureRemoteEndpoint);
+
+        Assert.True(new OllamaAssistantOptions
+        {
+            Endpoint = "http://127.0.0.1:11434"
+        }.HasSecureLocalEndpoint);
+    }
+
+    private static OllamaCaseIntakeAssistant CreateAssistant(
+        HttpClient client,
+        OllamaAssistantOptions? options = null) =>
         new(
             client,
-            Options.Create(new OllamaAssistantOptions()),
+            Options.Create(options ?? new OllamaAssistantOptions()),
             NullLogger<OllamaCaseIntakeAssistant>.Instance);
 
     private static HttpClient CreateClient(

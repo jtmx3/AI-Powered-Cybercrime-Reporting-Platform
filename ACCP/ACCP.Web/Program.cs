@@ -501,10 +501,12 @@ builder.Services.AddScoped<ICaseIntakeAssistant>(sp =>
     var ollamaOptions = sp
         .GetRequiredService<IOptions<OllamaAssistantOptions>>()
         .Value;
-    ICaseIntakeAssistant provider = builder.Environment.IsDevelopment() &&
-        ollamaOptions.Enabled
-            ? sp.GetRequiredService<OllamaCaseIntakeAssistant>()
-            : sp.GetRequiredService<UnavailableCaseIntakeAssistant>();
+    var safeEndpointForEnvironment = builder.Environment.IsDevelopment()
+        ? ollamaOptions.HasSecureLocalEndpoint || ollamaOptions.HasSecureRemoteEndpoint
+        : ollamaOptions.HasSecureRemoteEndpoint;
+    ICaseIntakeAssistant provider = ollamaOptions.Enabled && safeEndpointForEnvironment
+        ? sp.GetRequiredService<OllamaCaseIntakeAssistant>()
+        : sp.GetRequiredService<UnavailableCaseIntakeAssistant>();
 
     return new GuardedCaseIntakeAssistant(
         provider,

@@ -1,4 +1,6 @@
 using System.Net.Http.Json;
+using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ACCP.Application.Chat;
@@ -11,22 +13,55 @@ public sealed class OllamaAssistantOptions
     public bool Enabled { get; set; }
     public string Endpoint { get; set; } = "http://127.0.0.1:11434";
     public string Model { get; set; } = "accp-jais:latest";
+    public string ApiKey { get; set; } = string.Empty;
     // Bound each local inference attempt so the bounded retry fits the UI timeout.
     public int TimeoutSeconds { get; set; } = 60;
+
+    public bool HasSecureEndpoint
+    {
+        get
+        {
+            try
+            {
+                _ = GetValidatedEndpoint();
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        }
+    }
+
+    public bool HasSecureRemoteEndpoint =>
+        HasSecureEndpoint &&
+        Uri.TryCreate(Endpoint, UriKind.Absolute, out var remoteEndpoint) &&
+        !remoteEndpoint.IsLoopback;
+
+    public bool HasSecureLocalEndpoint =>
+        HasSecureEndpoint &&
+        Uri.TryCreate(Endpoint, UriKind.Absolute, out var localEndpoint) &&
+        localEndpoint.IsLoopback;
 
     public Uri GetValidatedEndpoint()
     {
         if (!Uri.TryCreate(Endpoint, UriKind.Absolute, out var endpoint) ||
             endpoint.Scheme is not ("http" or "https") ||
-            !endpoint.IsLoopback ||
             !string.IsNullOrEmpty(endpoint.UserInfo) ||
             endpoint.AbsolutePath != "/" ||
             !string.IsNullOrEmpty(endpoint.Query) ||
             !string.IsNullOrEmpty(endpoint.Fragment))
         {
-            throw new InvalidOperationException(
-                "عنوان Ollama يجب أن يكون عنوانًا محليًا على نفس الجهاز.");
+            throw new InvalidOperationException("عنوان Ollama غير صالح.");
         }
+
+        if (!endpoint.IsLoopback &&
+            (endpoint.Scheme != Uri.UriSchemeHttps ||
+             !endpoint.IsDefaultPort ||
+             !IsAllowedQuickTunnelHost(endpoint) ||
+             !IsStrongApiKey(ApiKey)))
+            throw new InvalidOperationException(
+                "الاتصال البعيد يتطلب عنوان Cloudflare Quick Tunnel عبر HTTPS ومفتاحًا سريًا لا يقل عن 32 محرفًا.");
 
         if (string.IsNullOrWhiteSpace(Model) || Model.Length > 128 ||
             Model.Any(char.IsControl))
@@ -43,16 +78,26 @@ public sealed class OllamaAssistantOptions
 
         return endpoint;
     }
+
+    public static bool IsStrongApiKey(string? value) =>
+        !string.IsNullOrWhiteSpace(value) &&
+        value.Length >= 32 &&
+        !value.Any(char.IsControl);
+
+    private static bool IsAllowedQuickTunnelHost(Uri endpoint) =>
+        endpoint.HostNameType == UriHostNameType.Dns &&
+        endpoint.DnsSafeHost.EndsWith(".trycloudflare.com", StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>
-/// Local-only Ollama adapter for the cybercrime intake assistant.
+/// Ollama adapter with local loopback support and authenticated HTTPS for remote gateways.
 /// The model proposes a reply and optional assessment; the guarded wrapper
 /// validates input and output, while the application controls report consent.
 /// </summary>
 public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
 {
     private const int MaxResponseCharacters = 256 * 1024;
+    private const int MaxResponseBytes = 256 * 1024;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true
@@ -156,30 +201,45 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
         OllamaChatRequest request,
         CancellationToken cancellationToken)
     {
+        using var timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutSource.CancelAfter(TimeSpan.FromSeconds(_options.TimeoutSeconds));
+        var requestCancellationToken = timeoutSource.Token;
+
         HttpResponseMessage response;
         try
         {
-            response = await _httpClient.PostAsJsonAsync(
-                new Uri(endpoint, "api/chat"),
-                request,
-                cancellationToken);
+            using var httpRequest = new HttpRequestMessage(
+                HttpMethod.Post,
+                new Uri(endpoint, "api/chat"))
+            {
+                Content = JsonContent.Create(request)
+            };
+
+            if (!endpoint.IsLoopback)
+                httpRequest.Headers.Authorization =
+                    new AuthenticationHeaderValue("Bearer", _options.ApiKey);
+
+            response = await _httpClient.SendAsync(
+                httpRequest,
+                HttpCompletionOption.ResponseHeadersRead,
+                requestCancellationToken);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             _logger.LogWarning(
-                "Local Ollama request timed out for model {Model}.",
+                "Ollama request timed out for model {Model}.",
                 _options.Model);
             throw new InvalidOperationException(
-                "تأخر رد النموذج المحلي. تأكد أن Ollama يعمل ثم أعد المحاولة.");
+                "تأخر رد خدمة النموذج. أعد المحاولة بعد قليل.");
         }
         catch (HttpRequestException ex)
         {
             _logger.LogWarning(
-                "Could not reach local Ollama for model {Model}. Error type: {ErrorType}.",
+                "Could not reach Ollama inference endpoint for model {Model}. Error type: {ErrorType}.",
                 _options.Model,
                 ex.GetType().Name);
             throw new InvalidOperationException(
-                "تعذر الاتصال بـOllama على هذا الجهاز. شغّل Ollama وتأكد أن النموذج متاح، ثم أعد المحاولة.");
+                "تعذر الاتصال بخدمة النموذج. أعد المحاولة لاحقًا.");
         }
 
         using (response)
@@ -187,14 +247,39 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
             if (!response.IsSuccessStatusCode)
             {
                 _logger.LogWarning(
-                    "Ollama returned HTTP {StatusCode} for model {Model}.",
+                    "Ollama endpoint returned HTTP {StatusCode} for model {Model}.",
                     (int)response.StatusCode,
                     _options.Model);
                 throw new InvalidOperationException(
-                    "رفض Ollama الطلب. تأكد أن اسم النموذج accp-jais:latest موجود في Ollama.");
+                    "رفضت خدمة النموذج الطلب. تحقق من إعداد الخدمة ثم أعد المحاولة.");
             }
 
-            var responseText = await response.Content.ReadAsStringAsync(cancellationToken);
+            string responseText;
+            try
+            {
+                responseText = await ReadBoundedResponseTextAsync(
+                    response.Content,
+                    requestCancellationToken);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                _logger.LogWarning(
+                    "Ollama response body timed out for model {Model}.",
+                    _options.Model);
+                throw new InvalidOperationException(
+                    "تأخر رد خدمة النموذج. أعد المحاولة بعد قليل.");
+            }
+            catch (InvalidDataException)
+            {
+                LogInvalidResponse("OversizedHttpResponse");
+                throw InvalidModelResponse();
+            }
+            catch (DecoderFallbackException)
+            {
+                LogInvalidResponse("InvalidOllamaHttpEncoding");
+                throw InvalidModelResponse();
+            }
+
             if (responseText.Length == 0)
             {
                 LogInvalidResponse("EmptyHttpResponse");
@@ -251,6 +336,32 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
                     doneReason);
             }
         }
+    }
+
+    private static async Task<string> ReadBoundedResponseTextAsync(
+        HttpContent content,
+        CancellationToken cancellationToken)
+    {
+        if (content.Headers.ContentLength is > MaxResponseBytes)
+            throw new InvalidDataException("Ollama response exceeds the configured limit.");
+
+        await using var responseStream = await content.ReadAsStreamAsync(cancellationToken);
+        await using var buffer = new MemoryStream();
+        var chunk = new byte[8192];
+        while (true)
+        {
+            var read = await responseStream.ReadAsync(chunk, cancellationToken);
+            if (read == 0)
+                break;
+            if (buffer.Length + read > MaxResponseBytes)
+                throw new InvalidDataException("Ollama response exceeds the configured limit.");
+            await buffer.WriteAsync(chunk.AsMemory(0, read), cancellationToken);
+        }
+
+        return new UTF8Encoding(false, true).GetString(
+            buffer.GetBuffer(),
+            0,
+            checked((int)buffer.Length));
     }
 
     private IntakeAssistantReply ParseAssistantReply(string content)
