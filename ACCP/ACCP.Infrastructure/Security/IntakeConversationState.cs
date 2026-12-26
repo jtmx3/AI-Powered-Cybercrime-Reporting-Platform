@@ -1,13 +1,59 @@
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using ACCP.Application.Chat;
 
 namespace ACCP.Infrastructure.Security;
 
+public enum IntakeConversationStage
+{
+    Initial,
+    CrimeIdentification,
+    SafetyAssessment,
+    InformationCollection,
+    EvidenceCollection,
+    ReportPreparation,
+    ConsentConfirmation,
+    ReportSubmission,
+    Completed
+}
+
+public enum IntakeReportWorkflowState
+{
+    None,
+    ConsentOffered,
+    ConsentGiven,
+    ReportPrepared,
+    ReportSubmitted,
+    SubmissionFailed,
+    ConsentWithdrawn
+}
+
+public enum IntakeUserIntent
+{
+    Unknown,
+    Greeting,
+    ReportIncident,
+    ProvideInformation,
+    ProvideEvidence,
+    RequestGuidance,
+    RequestFormalReport,
+    ReportConsent,
+    ConfirmReportConsent,
+    WithdrawConsent,
+    DeclineReport,
+    NoMoreInformation,
+    AmbiguousConsent,
+    SimpleAcknowledgment,
+    AlreadyAnsweredPushback,
+    RefuseSupport,
+    UpdateOrCorrectInformation
+}
+
 /// <summary>
 /// Per-call, stateless-across-requests structured memory extracted directly from
 /// a single persisted conversation's messages. Never stores cross-session state
-/// and never copies raw PII (phone numbers, IDs, emails) into summaries.
+/// and never copies raw PII (phone numbers, IDs, emails) into summaries or JSON.
 /// </summary>
 public sealed partial class IntakeConversationState
 {
@@ -18,10 +64,16 @@ public sealed partial class IntakeConversationState
     private const string UntrustedClose = "</untrusted_reporter_input>";
 
     private static readonly string[] ImmediateDangerMarkers =
-        ["قتل", "سلاح", "رح يعتدي", "اعتداء مباشر", "خطر مباشر", "يلاحقني", "عند باب البيت"];
+        ["قتل", "سلاح", "رح يعتدي", "اعتداء مباشر", "خطر مباشر", "يلاحقني", "عند باب البيت", "برا البيت بهددني"];
 
     private static readonly string[] IntimateImageMarkers =
         ["صور", "صورة", "صوري", "عاري", "عاريه", "عارية", "حميمة", "حميمه", "مقطع خاص", "فيديو خاص"];
+
+    private static readonly string[] AiModifiedImageMarkers =
+    [
+        "الذكاء الاصطناعي", "ذكاء اصطناعي", "معدله", "معدلة", "مفبركه", "مفبركة",
+        "تركيب صور", "صور مركبة", "صور مركبه", "deepfake", "ai-generated", "ai generated"
+    ];
 
     private static readonly string[] ThreatMarkers =
         ["هدد", "بهدد", "تهديد", "نشر", "ينشر", "يفضح", "ابتزاز", "blackmail"];
@@ -63,12 +115,12 @@ public sealed partial class IntakeConversationState
         "مستمر", "لسه بهدد", "لسا بهدد", "ما زال", "بعده بهدد", "بعدو بهدد",
         "رجع تواصل", "قاعد بهدد", "لسه قائم", "تهديد قائم", "كل يوم بهدد",
         "ببعتلي", "يبعتلي", "هيو ببعتلي", "هيو يبعتلي", "بتواصل معي", "يتواصل معي",
-        "بعده ببعت", "بعدو ببعت", "لسه ببعت", "لسا ببعت"
+        "بعده ببعت", "بعدو ببعت", "لسه ببعت", "لسا ببعت", "التواصل مستمر"
     ];
 
     private static readonly string[] OngoingThreatNegativeMarkers =
     [
-        "توقف", "وقف التهديد", "ما رجع تواصل", "انتهى التهديد"
+        "توقف", "توقفت", "وقف التهديد", "ما رجع تواصل", "انتهى التهديد", "بطل يتواصل", "بطل يهدد"
     ];
 
     private static readonly string[] NotReplyingMarkers =
@@ -76,9 +128,23 @@ public sealed partial class IntakeConversationState
 
     private static readonly string[] SavedEvidenceMarkers =
     [
-        "عندي الرسائل", "الرسائل عندي", "محفوظين", "محفوظة", "محفوظه",
+        "عندي الرسائل", "الرسائل عندي", "محفوظين", "محفوظة", "محفوظه", "عندي محفوظين",
         "معي الرسائل", "صورت الشاشة", "صورت الشاشه", "سكرين", "screenshot",
-        "لقطة شاشة", "لقطه شاشه", "عندي رقم", "عندي حساب", "معي رقمه", "معي رقمو"
+        "لقطة شاشة", "لقطه شاشه", "عندي رقم", "عندي حساب", "معي رقمه", "معي رقمو",
+        "ايصال", "ايصالات", "وصل تحويل"
+    ];
+
+    private static readonly string[] NoEvidenceMarkers =
+    [
+        "ما عندي ادلة", "ما عندي ادله", "لا توجد ادلة", "لا توجد ادله",
+        "حذفت الرسائل", "مسحت المحادثة", "مسحت المحادثه", "انحذفت الرسائل",
+        "ما احتفظت", "ما عندي شي محفوظ", "ما عندي اشي محفوظ", "ما صورت"
+    ];
+
+    private static readonly string[] ScreenRecordingMarkers =
+    [
+        "تسجيل شاشة", "تسجيل شاشه", "تسجيل شاشاه", "تسجيل للشاشة", "تسجيل للشاشه",
+        "سجلت الشاشة", "سجلت الشاشه", "فيديو للشاشة", "فيديو للشاشه", "screen recording"
     ];
 
     private static readonly string[] PerpetratorPhoneMarkers =
@@ -115,7 +181,7 @@ public sealed partial class IntakeConversationState
     ];
 
     private static readonly string[] AskForStepsMarkers =
-        ["شو اعمل", "ماذا افعل", "كيف اتصرف", "شو اسوي", "شو الحل"];
+        ["شو اعمل", "ماذا افعل", "كيف اتصرف", "شو اسوي", "شو الحل", "مش عارف", "مو عارف", "مش عارفة", "مش عارفه"];
 
     private static readonly string[] PaidMoneyPositiveMarkers =
         ["دفعت", "حولت", "بعتتلو فلوس", "بعتله مصاري", "دفعتلو", "دفعتله"];
@@ -130,7 +196,7 @@ public sealed partial class IntakeConversationState
         ["نعم", "اه", "ايوة", "ايوا", "ايوه", "صح", "اكيد", "طبعا", "موجود", "موجودين", "عندي", "بلى"];
 
     private static readonly string[] ShortNegativeTokens =
-        ["لا", "لسه", "لسا", "للحين لا", "ما في", "مافي", "مافيش", "مفيش", "لا ما"];
+        ["لا", "لسه", "لسا", "للحين لا", "ما في", "مافي", "مافيش", "مفيش", "لا ما", "لا يوجد", "لايوجد"];
 
     private static readonly string[] SimpleAcknowledgmentTokens =
         ["حاضر", "تمام", "ماشي", "طيب", "اوك", "اوكي", "ok", "فهمت", "شكرا", "يسلمو", "الله يعطيك العافية", "الله يعطيك العافيه"];
@@ -138,15 +204,39 @@ public sealed partial class IntakeConversationState
     private static readonly string[] NoMoreDetailsPhrases =
     [
         "مافي", "ما في", "مافيش", "مفيش",
+        "لا يوجد", "لايوجد", "لا يوجد شيء", "لا يوجد شي", "لا يوجد اضافات", "لا يوجد اضافة", "لا يوجد اضافه",
+        "ما عندي", "ما عندي اضافة", "ما عندي اضافه", "ما عندي اي اضافة", "ما عندي اي اضافه",
         "ما في اي اضافة", "ما في اي اضافه", "مافي اي اضافة", "مافي اي اضافه",
         "ما في اضافة", "ما في اضافه", "مافي اضافة", "مافي اضافه",
-        "ما عندي اضافة", "ما عندي اضافه", "ما عندي اي اضافة", "ما عندي اي اضافه",
         "ما عندي اشي", "ما عندي شي", "ما في اشي", "ما في شي", "مافي اشي", "مافي شي",
         "لا شي", "لا شيء", "لا ما في", "لا مافي", "بس هيك", "هيك بس", "خلص ما في", "لا شكرا"
     ];
 
+    private static readonly string[] ExplicitReportRequestMarkers =
+    [
+        "ارفع بلاغ", "رفع بلاغ", "رفع البلاغ", "قدم البلاغ", "تقديم البلاغ", "تقديم بلاغ",
+        "بدي اشتكي", "اريد تقديم شكوى", "تقديم شكوى", "ابغى اقدم بلاغ", "بدي اقدم بلاغ",
+        "بدي ارفع بلاغ", "جهز البلاغ", "جهزلي البلاغ"
+    ];
+
+    private static readonly string[] ConfirmConsentMarkers =
+    [
+        "ااكد", "اؤكد", "اكد لك", "اؤكد لك", "ااكد لك", "نعم اؤكد", "نعم ااكد",
+        "متاكد ارفع", "موافق واؤكد", "اؤكد تقديم البلاغ", "اكد رفع البلاغ"
+    ];
+
+    private static readonly string[] WithdrawConsentMarkers =
+    [
+        "تراجعت عن البلاغ", "تراجعت", "الغي البلاغ", "الغاء البلاغ", "بطلت بدي بلاغ",
+        "بطلت اقدم بلاغ", "ما بدي ارفع بلاغ", "ما بدي اقدم بلاغ", "لا اريد تقديم بلاغ",
+        "لا ارغب بتقديم بلاغ", "اسحب موافقتي", "سحب الموافقة", "لا ترفع بلاغ", "لا تقدم بلاغ"
+    ];
+
     private static readonly string[] ConsentTokens =
         ["موافق", "موافقة", "موافقه", "مواتفق", "مواتفقة", "مواتفقه", "اوافق", "موافك", "موفاق"];
+
+    private static readonly string[] CorrectionMarkers =
+        ["عفوا", "اسف قصدي", "اقصد", "تعديل", "تصحيح", "لا مش", "مو على", "مش على", "تغير الوضع"];
 
     private static readonly (string Canonical, string[] Keywords)[] PlatformCatalog =
     [
@@ -164,13 +254,19 @@ public sealed partial class IntakeConversationState
     public string LatestUserMessageNormalized { get; private set; } = string.Empty;
     public IReadOnlyList<string> PreviousAssistantMessages => _previousAssistantMessages;
 
+    public IntakeConversationStage Stage { get; private set; } = IntakeConversationStage.Initial;
+    public IntakeReportWorkflowState ReportWorkflowState { get; private set; } = IntakeReportWorkflowState.None;
+    public IntakeUserIntent LatestIntent { get; private set; } = IntakeUserIntent.Unknown;
+
     public int? ReporterAge { get; private set; }
     public int? OtherPartyAge { get; private set; }
     public bool IsMinor { get; private set; }
     public string? Relationship { get; private set; }
+    public string? ContradictionNote { get; private set; }
 
     public bool IsImmediatePhysicalDanger { get; private set; }
     public bool HasIntimateImageMention { get; private set; }
+    public bool IsAiModifiedImage { get; private set; }
     public bool FirstImageMentionInLatestTurn { get; private set; }
     public bool HasThreatMention { get; private set; }
     public bool MentionsPublishingThreat { get; private set; }
@@ -185,6 +281,7 @@ public sealed partial class IntakeConversationState
     public bool? IsInSafePlace { get; private set; }
     public bool? IsThreatOngoing { get; private set; }
     public bool? HasSavedMessagesOrEvidence { get; private set; }
+    public bool HasScreenRecording { get; private set; }
     public bool HasPerpetratorPhone { get; private set; }
     public bool HasPerpetratorAccount { get; private set; }
     public IReadOnlyList<string> Platforms => _platforms;
@@ -205,14 +302,19 @@ public sealed partial class IntakeConversationState
     public bool LatestConfirmedSafety { get; private set; }
     public bool LatestConfirmedMoneyDemand { get; private set; }
     public bool LatestConfirmedOngoingThreat { get; private set; }
+    public bool LatestConfirmedThreatStopped { get; private set; }
     public bool LatestUserNotReplyingToPerpetrator { get; private set; }
     public bool LatestProvidedPlatformOrContact { get; private set; }
     public bool LatestAnsweredPaidMoney { get; private set; }
     public bool LatestConfirmedSavedEvidence { get; private set; }
+    public bool LatestConfirmedNoEvidence { get; private set; }
+    public bool LatestProvidedScreenRecording { get; private set; }
+    public bool LatestTurnUpdatedInfo { get; private set; }
 
     public bool LatestTurnIsSimpleAcknowledgment { get; private set; }
     public bool LatestTurnDeclinesMoreDetails { get; private set; }
     public bool HasDeclinedMoreDetailsEarlier { get; private set; }
+    public int DeclinedMoreDetailsCount { get; private set; }
     public bool LatestTurnIsAmbiguousConsent { get; private set; }
     public bool LatestTurnConsentHasTypoOrPushback { get; private set; }
     public string? LatestConsentWordRaw { get; private set; }
@@ -223,9 +325,11 @@ public sealed partial class IntakeConversationState
     public bool AskedOngoingThreat { get; private set; }
     public bool AskedPlatformOrContact { get; private set; }
     public bool AskedSavedEvidence { get; private set; }
+    public bool AskedScreenRecording { get; private set; }
     public bool AskedProximity { get; private set; }
     public bool AskedTrustedPerson { get; private set; }
     public bool AskedAdditionalDetails { get; private set; }
+    public bool OfferedFormalReport { get; private set; }
 
     public bool IsFraudContext { get; private set; }
     public bool IsImpersonationContext { get; private set; }
@@ -241,6 +345,7 @@ public sealed partial class IntakeConversationState
         !string.IsNullOrEmpty(Relationship) ||
         IsImmediatePhysicalDanger ||
         HasSexualImageThreat ||
+        IsAiModifiedImage ||
         MentionsPublishingThreat ||
         MentionsMeetingDemand ||
         MentionsFinancialDemand ||
@@ -249,11 +354,13 @@ public sealed partial class IntakeConversationState
         IsInSafePlace.HasValue ||
         IsThreatOngoing.HasValue ||
         HasSavedMessagesOrEvidence.HasValue ||
+        HasScreenRecording ||
         HasPerpetratorPhone ||
         HasPerpetratorAccount ||
         _platforms.Count > 0 ||
         HasScreenshotAttachment ||
         RefusesSupport ||
+        ReportWorkflowState != IntakeReportWorkflowState.None ||
         IsFraudContext ||
         IsImpersonationContext ||
         IsHackingContext ||
@@ -273,9 +380,11 @@ public sealed partial class IntakeConversationState
         OngoingThreat,
         PlatformOrContact,
         SavedEvidence,
+        ScreenRecording,
         Proximity,
         TrustedPerson,
-        AdditionalDetails
+        AdditionalDetails,
+        FormalReportOffer
     }
 
     public static IntakeConversationState Extract(IReadOnlyList<IntakeChatMessage> conversation)
@@ -300,6 +409,19 @@ public sealed partial class IntakeConversationState
                 lastAssistantTopic = ClassifyAssistantQuestion(normalizedAssistant);
                 RecordAskedTopic(state, lastAssistantTopic);
                 lastAssistantOfferedFormalReport = HasExplicitFormalReportOffer(normalizedAssistant);
+                if (lastAssistantOfferedFormalReport)
+                {
+                    state.OfferedFormalReport = true;
+                    if (state.ReportWorkflowState == IntakeReportWorkflowState.None)
+                        state.ReportWorkflowState = IntakeReportWorkflowState.ConsentOffered;
+                }
+
+                if (ContainsAny(normalizedAssistant, "ملخص البلاغ", "البلاغ جاهز للمراجعة", "البلاغ جاهز للمراجعه"))
+                {
+                    if (state.ReportWorkflowState is IntakeReportWorkflowState.ConsentGiven or IntakeReportWorkflowState.ConsentOffered)
+                        state.ReportWorkflowState = IntakeReportWorkflowState.ReportPrepared;
+                }
+
                 continue;
             }
 
@@ -317,12 +439,30 @@ public sealed partial class IntakeConversationState
                 state.LatestUserMessageNormalized = normalized;
             }
 
-            // 1. Ages & minor status
-            if (!state.ReporterAge.HasValue && TryExtractReporterAge(normalized, out var reporterAge))
+            var turnHasCorrection = ContainsAny(normalized, CorrectionMarkers);
+
+            // 1. Ages & minor status (detect contradiction if age changes later)
+            if (TryExtractReporterAge(normalized, out var reporterAge))
             {
-                state.ReporterAge = reporterAge;
-                if (reporterAge < 18)
-                    state.IsMinor = true;
+                if (state.ReporterAge.HasValue && state.ReporterAge.Value != reporterAge)
+                {
+                    if (turnHasCorrection)
+                    {
+                        state.ReporterAge = reporterAge;
+                        state.IsMinor = reporterAge < 18;
+                        if (isLatest) state.LatestTurnUpdatedInfo = true;
+                    }
+                    else if (isLatest)
+                    {
+                        state.ContradictionNote = $"ذُكر سابقًا أن العمر {state.ReporterAge.Value} وذُكر الآن {reporterAge}";
+                    }
+                }
+                else
+                {
+                    state.ReporterAge = reporterAge;
+                    if (reporterAge < 18)
+                        state.IsMinor = true;
+                }
             }
 
             if (!state.OtherPartyAge.HasValue && TryExtractOtherPartyAge(normalized, out var otherAge))
@@ -355,6 +495,9 @@ public sealed partial class IntakeConversationState
                 state.HasIntimateImageMention = true;
             }
 
+            if (ContainsAny(normalized, AiModifiedImageMarkers))
+                state.IsAiModifiedImage = true;
+
             if (ContainsAny(normalized, ThreatMarkers))
                 state.HasThreatMention = true;
 
@@ -372,7 +515,17 @@ public sealed partial class IntakeConversationState
             var turnMentionsMoney = ContainsAny(normalized, FinancialDemandMarkers);
             if (TryExtractDemandedAmount(normalized, out var amount))
             {
-                state.DemandedAmount ??= amount;
+                if (!string.IsNullOrEmpty(state.DemandedAmount) &&
+                    !string.Equals(state.DemandedAmount, amount, StringComparison.OrdinalIgnoreCase) &&
+                    turnHasCorrection)
+                {
+                    state.DemandedAmount = amount;
+                    if (isLatest) state.LatestTurnUpdatedInfo = true;
+                }
+                else
+                {
+                    state.DemandedAmount ??= amount;
+                }
                 turnMentionsMoney = true;
             }
 
@@ -409,10 +562,14 @@ public sealed partial class IntakeConversationState
                     state.LatestConfirmedSafety = true;
             }
 
-            // 6. Ongoing threat
+            // 6. Ongoing threat (supports updates like "التهديد توقف")
             if (ContainsAny(normalized, OngoingThreatNegativeMarkers))
             {
+                if (state.IsThreatOngoing == true && isLatest)
+                    state.LatestTurnUpdatedInfo = true;
                 state.IsThreatOngoing = false;
+                if (isLatest)
+                    state.LatestConfirmedThreatStopped = true;
             }
             else if (ContainsAny(normalized, OngoingThreatPositiveMarkers))
             {
@@ -424,12 +581,18 @@ public sealed partial class IntakeConversationState
             if (isLatest && ContainsAny(normalized, NotReplyingMarkers))
                 state.LatestUserNotReplyingToPerpetrator = true;
 
-            // 7. Platforms & perpetrator contact
+            // 7. Platforms & perpetrator contact (supports corrections like "عفوًا، على إنستغرام")
             var providedPlatformOrContactInTurn = false;
             foreach (var (canonical, keywords) in PlatformCatalog)
             {
                 if (ContainsAny(normalized, keywords))
                 {
+                    if (turnHasCorrection && state._platforms.Count > 0 && !state._platforms.Contains(canonical, StringComparer.Ordinal))
+                    {
+                        state._platforms.Clear();
+                        if (isLatest) state.LatestTurnUpdatedInfo = true;
+                    }
+
                     if (!state._platforms.Contains(canonical, StringComparer.Ordinal))
                         state._platforms.Add(canonical);
                     providedPlatformOrContactInTurn = true;
@@ -452,13 +615,30 @@ public sealed partial class IntakeConversationState
             if (providedPlatformOrContactInTurn && isLatest)
                 state.LatestProvidedPlatformOrContact = true;
 
-            // 8. Saved messages / evidence & screenshot attachments
-            if (ContainsAny(normalized, SavedEvidenceMarkers) ||
-                (state.HasPerpetratorPhone && ContainsAny(normalized, "عندي", "معي", "محفوظ", "نعم")))
+            // 8. Saved messages / screen recording / no evidence / screenshot attachments
+            if (ContainsAny(normalized, NoEvidenceMarkers))
             {
-                state.HasSavedMessagesOrEvidence = true;
+                state.HasSavedMessagesOrEvidence = false;
                 if (isLatest)
-                    state.LatestConfirmedSavedEvidence = true;
+                    state.LatestConfirmedNoEvidence = true;
+            }
+            else
+            {
+                if (ContainsAny(normalized, ScreenRecordingMarkers))
+                {
+                    state.HasScreenRecording = true;
+                    state.HasSavedMessagesOrEvidence = true;
+                    if (isLatest)
+                        state.LatestProvidedScreenRecording = true;
+                }
+
+                if (ContainsAny(normalized, SavedEvidenceMarkers) ||
+                    (state.HasPerpetratorPhone && ContainsAny(normalized, "عندي", "معي", "محفوظ", "نعم")))
+                {
+                    state.HasSavedMessagesOrEvidence = true;
+                    if (isLatest)
+                        state.LatestConfirmedSavedEvidence = true;
+                }
             }
 
             var fileName = TryExtractImageFileName(userBody);
@@ -498,44 +678,89 @@ public sealed partial class IntakeConversationState
                 state.LatestTurnIsAlreadyAnswered = turnHasAlreadyAnswered;
             }
 
-            // 10. Short-answer binding to the immediately preceding assistant question
+            // 10. Report consent, confirmation, and withdrawal lifecycle
+            var turnWithdrewConsent = ContainsAny(normalized, WithdrawConsentMarkers);
+            var turnExplicitReportRequest = !turnWithdrewConsent && ContainsAny(normalized, ExplicitReportRequestMarkers);
+            var turnConfirmsConsent = !turnWithdrewConsent && ContainsAny(normalized, ConfirmConsentMarkers);
+            var matchedConsentToken = string.Empty;
+            var hasConsentToken = !turnWithdrewConsent && TryDetectConsentToken(normalized, out matchedConsentToken);
+
+            if (turnWithdrewConsent)
+            {
+                state.ReportWorkflowState = IntakeReportWorkflowState.ConsentWithdrawn;
+                if (isLatest)
+                    state.LatestIntent = IntakeUserIntent.WithdrawConsent;
+            }
+            else if (turnConfirmsConsent &&
+                     (state.ReportWorkflowState is IntakeReportWorkflowState.ConsentGiven or IntakeReportWorkflowState.ConsentOffered or IntakeReportWorkflowState.ReportPrepared ||
+                      turnExplicitReportRequest))
+            {
+                state.ReportWorkflowState = IntakeReportWorkflowState.ReportPrepared;
+                if (isLatest)
+                    state.LatestIntent = IntakeUserIntent.ConfirmReportConsent;
+            }
+            else if (turnExplicitReportRequest)
+            {
+                state.ReportWorkflowState = state.ReportWorkflowState == IntakeReportWorkflowState.ConsentGiven
+                    ? IntakeReportWorkflowState.ReportPrepared
+                    : IntakeReportWorkflowState.ConsentGiven;
+                if (isLatest)
+                    state.LatestIntent = hasConsentToken ? IntakeUserIntent.ReportConsent : IntakeUserIntent.RequestFormalReport;
+            }
+            else if (hasConsentToken)
+            {
+                var hasTypoOrPushback = turnHasAlreadyAnswered ||
+                    (!string.Equals(matchedConsentToken, "موافق", StringComparison.Ordinal) &&
+                     !string.Equals(matchedConsentToken, "موافقة", StringComparison.Ordinal) &&
+                     !string.Equals(matchedConsentToken, "موافقه", StringComparison.Ordinal) &&
+                     !string.Equals(matchedConsentToken, "اوافق", StringComparison.Ordinal));
+
+                if (lastAssistantOfferedFormalReport && !hasTypoOrPushback)
+                {
+                    state.ReportWorkflowState = IntakeReportWorkflowState.ConsentGiven;
+                    if (isLatest)
+                        state.LatestIntent = IntakeUserIntent.ReportConsent;
+                }
+                else if (isLatest)
+                {
+                    state.LatestTurnIsAmbiguousConsent = true;
+                    state.LatestTurnConsentHasTypoOrPushback = hasTypoOrPushback;
+                    state.LatestConsentWordRaw = ExtractRawConsentWord(userBody) ?? matchedConsentToken;
+                    state.LatestIntent = IntakeUserIntent.AmbiguousConsent;
+                }
+            }
+
+            // 11. Short-answer binding to the immediately preceding assistant question
             var polarity = DetectShortAnswerPolarity(normalized);
             if (polarity is not null && lastAssistantTopic != QuestionTopic.None)
             {
                 ApplyShortAnswer(state, lastAssistantTopic, polarity.Value, isLatest);
             }
 
-            // 11. No-more-details / wrap-up detection
-            var turnDeclinesMore = IsNoMoreDetailsTurn(normalized, lastAssistantTopic);
+            // 12. No-more-details / wrap-up detection
+            var turnDeclinesMore = !turnWithdrewConsent && !turnExplicitReportRequest && !turnConfirmsConsent &&
+                IsNoMoreDetailsTurn(normalized, lastAssistantTopic);
             if (turnDeclinesMore)
             {
+                state.DeclinedMoreDetailsCount++;
                 if (isLatest)
+                {
                     state.LatestTurnDeclinesMoreDetails = true;
+                    if (state.LatestIntent == IntakeUserIntent.Unknown)
+                        state.LatestIntent = IntakeUserIntent.NoMoreInformation;
+                }
                 else
+                {
                     state.HasDeclinedMoreDetailsEarlier = true;
+                }
             }
 
-            // 12. Simple acknowledgment ("حاضر", "تمام", "ماشي")
+            // 13. Simple acknowledgment ("حاضر", "تمام", "ماشي")
             if (isLatest && IsSimpleAcknowledgmentTurn(normalized))
             {
                 state.LatestTurnIsSimpleAcknowledgment = true;
-            }
-
-            // 13. Ambiguous consent ("موافق", "حكتلك مواتفق") when no explicit formal report offer preceded it
-            if (isLatest && TryDetectConsentToken(normalized, out var matchedConsentToken))
-            {
-                var hasTypoOrPushback = turnHasAlreadyAnswered ||
-                    !string.Equals(matchedConsentToken, "موافق", StringComparison.Ordinal) &&
-                    !string.Equals(matchedConsentToken, "موافقة", StringComparison.Ordinal) &&
-                    !string.Equals(matchedConsentToken, "موافقه", StringComparison.Ordinal) &&
-                    !string.Equals(matchedConsentToken, "اوافق", StringComparison.Ordinal);
-
-                if (!lastAssistantOfferedFormalReport || hasTypoOrPushback)
-                {
-                    state.LatestTurnIsAmbiguousConsent = true;
-                    state.LatestTurnConsentHasTypoOrPushback = hasTypoOrPushback;
-                    state.LatestConsentWordRaw = ExtractRawConsentWord(userBody) ?? matchedConsentToken;
-                }
+                if (state.LatestIntent == IntakeUserIntent.Unknown)
+                    state.LatestIntent = IntakeUserIntent.SimpleAcknowledgment;
             }
 
             // 14. Non-image incident classifications (for stateful fallback)
@@ -553,7 +778,84 @@ public sealed partial class IntakeConversationState
                 state.IsHarassmentContext = true;
         }
 
+        // Resolve final intent & conversation stage deterministically.
+        ResolveLatestIntent(state);
+        state.Stage = ComputeConversationStage(state);
+
         return state;
+    }
+
+    public bool IsReadyForReportPreparation =>
+        (HasSexualImageThreat || IsGeneralBlackmailContext || IsFraudContext || IsHackingContext || IsImpersonationContext || IsGeneralThreatContext) &&
+        Platforms.Count > 0 &&
+        IsThreatOngoing.HasValue &&
+        HasSavedMessagesOrEvidence.HasValue &&
+        (IsInSafePlace == true || !HasSexualImageThreat);
+
+    /// <summary>
+    /// Produces a compact, PII-safe JSON snapshot of conversation state for the LLM
+    /// so model turns have structured memory, stage, intent, and asked-question tracking.
+    /// </summary>
+    public string BuildStructuredContextJson()
+    {
+        if (!HasExtractedFacts)
+            return string.Empty;
+
+        var askedTopics = new List<string>();
+        if (AskedSafety) askedTopics.Add("Safety");
+        if (AskedDemandType) askedTopics.Add("DemandType");
+        if (AskedPaidMoney) askedTopics.Add("PaidMoney");
+        if (AskedPlatformOrContact) askedTopics.Add("PlatformOrContact");
+        if (AskedOngoingThreat) askedTopics.Add("OngoingThreat");
+        if (AskedSavedEvidence) askedTopics.Add("SavedEvidence");
+        if (AskedScreenRecording) askedTopics.Add("ScreenRecording");
+        if (OfferedFormalReport) askedTopics.Add("FormalReportOffer");
+
+        var crimeType = IsImmediatePhysicalDanger ? "Immediate physical danger"
+            : HasSexualImageThreat && IsAiModifiedImage ? "AI-modified image extortion"
+            : HasSexualImageThreat ? "Intimate image extortion"
+            : IsGeneralBlackmailContext ? "Cyber blackmail"
+            : IsFraudContext ? "Online fraud"
+            : IsHackingContext ? "Account hacking"
+            : IsImpersonationContext ? "Identity impersonation"
+            : IsGeneralThreatContext ? "Online threat"
+            : IsHarassmentContext ? "Online harassment"
+            : "Unspecified";
+
+        var workflowLabel = ReportWorkflowState switch
+        {
+            IntakeReportWorkflowState.ConsentGiven => "CONSENT_GIVEN",
+            IntakeReportWorkflowState.ReportPrepared => "REPORT_PREPARED",
+            IntakeReportWorkflowState.ReportSubmitted => "REPORT_SUBMITTED",
+            IntakeReportWorkflowState.SubmissionFailed => "SUBMISSION_FAILED",
+            IntakeReportWorkflowState.ConsentWithdrawn => "CONSENT_WITHDRAWN",
+            IntakeReportWorkflowState.ConsentOffered => "CONSENT_OFFERED",
+            _ => "NONE"
+        };
+
+        var payload = new
+        {
+            victim_age = ReporterAge,
+            other_party_age = OtherPartyAge,
+            is_minor = IsMinor,
+            crime_type = crimeType,
+            ai_modified_images = IsAiModifiedImage,
+            demanded_amount = DemandedAmount,
+            has_paid_money = HasPaidMoney,
+            platforms = _platforms,
+            threat_ongoing = IsThreatOngoing,
+            victim_safe = IsInSafePlace,
+            evidence_available = HasSavedMessagesOrEvidence,
+            screen_recording_available = HasScreenRecording,
+            screenshot_attached = HasScreenshotAttachment,
+            report_consent = ReportWorkflowState is IntakeReportWorkflowState.ConsentGiven or IntakeReportWorkflowState.ReportPrepared or IntakeReportWorkflowState.ReportSubmitted,
+            report_workflow_state = workflowLabel,
+            conversation_stage = Stage.ToString(),
+            latest_intent = LatestIntent.ToString(),
+            asked_topics = askedTopics
+        };
+
+        return JsonSerializer.Serialize(payload);
     }
 
     /// <summary>
@@ -580,6 +882,8 @@ public sealed partial class IntakeConversationState
 
         if (IsImmediatePhysicalDanger)
             parts.Add("ذُكر خطر جسدي مباشر");
+        else if (HasSexualImageThreat && IsAiModifiedImage)
+            parts.Add("الواقعة: ابتزاز إلكتروني وتهديد بنشر صور معدّلة بالذكاء الاصطناعي");
         else if (HasSexualImageThreat)
             parts.Add("الواقعة: تهديد وابتزاز بنشر صور خاصة");
         else if (IsGeneralBlackmailContext)
@@ -627,10 +931,15 @@ public sealed partial class IntakeConversationState
         if (HasPerpetratorAccount)
             parts.Add("بيانات حساب الطرف الآخر محفوظة لدى المبلّغ");
 
+        if (HasScreenRecording)
+            parts.Add("يوجد تسجيل شاشة للتهديدات");
+
         if (HasScreenshotAttachment)
             parts.Add("أُرفقت لقطة شاشة ضمن المحادثة");
         else if (HasSavedMessagesOrEvidence == true)
             parts.Add("رسائل التهديد محفوظة لدى المبلّغ");
+        else if (HasSavedMessagesOrEvidence == false)
+            parts.Add("لا تتوفر أدلة محفوظة حاليًا");
 
         if (RefusesSupport)
             parts.Add("المبلّغ رفض إخبار الآخرين حاليًا (لا تضغط عليه)");
@@ -638,6 +947,61 @@ public sealed partial class IntakeConversationState
         return parts.Count == 0
             ? string.Empty
             : "ملخص الوقائع المثبتة سابقًا في هذه المحادثة فقط: " + string.Join("؛ ", parts) + ".";
+    }
+
+    private static void ResolveLatestIntent(IntakeConversationState state)
+    {
+        if (state.LatestIntent != IntakeUserIntent.Unknown)
+            return;
+
+        if (state.LatestTurnUpdatedInfo)
+            state.LatestIntent = IntakeUserIntent.UpdateOrCorrectInformation;
+        else if (state.LatestRefusesSupport)
+            state.LatestIntent = IntakeUserIntent.RefuseSupport;
+        else if (state.LatestTurnIsAlreadyAnswered)
+            state.LatestIntent = IntakeUserIntent.AlreadyAnsweredPushback;
+        else if (state.LatestAsksForSteps)
+            state.LatestIntent = IntakeUserIntent.RequestGuidance;
+        else if (state.LatestTurnHasAttachment || state.LatestProvidedScreenRecording || state.LatestConfirmedSavedEvidence)
+            state.LatestIntent = IntakeUserIntent.ProvideEvidence;
+        else if (state.UserTurnCount == 1 && state.HasExtractedFacts)
+            state.LatestIntent = IntakeUserIntent.ReportIncident;
+        else if (state.HasExtractedFacts)
+            state.LatestIntent = IntakeUserIntent.ProvideInformation;
+    }
+
+    private static IntakeConversationStage ComputeConversationStage(IntakeConversationState state)
+    {
+        if (state.UserTurnCount == 0)
+            return IntakeConversationStage.Initial;
+
+        if (state.ReportWorkflowState == IntakeReportWorkflowState.ReportSubmitted)
+            return IntakeConversationStage.ReportSubmission;
+
+        if (state.ReportWorkflowState == IntakeReportWorkflowState.ReportPrepared)
+            return state.LatestTurnDeclinesMoreDetails
+                ? IntakeConversationStage.Completed
+                : IntakeConversationStage.ConsentConfirmation;
+
+        if (state.ReportWorkflowState == IntakeReportWorkflowState.ConsentGiven)
+            return IntakeConversationStage.ConsentConfirmation;
+
+        if (state.LatestTurnDeclinesMoreDetails && state.HasDeclinedMoreDetailsEarlier)
+            return IntakeConversationStage.Completed;
+
+        if (state.IsImmediatePhysicalDanger || (state.HasSexualImageThreat && state.IsInSafePlace is null))
+            return IntakeConversationStage.SafetyAssessment;
+
+        if (!state.HasExtractedFacts)
+            return IntakeConversationStage.CrimeIdentification;
+
+        if (state.IsReadyForReportPreparation)
+            return IntakeConversationStage.ReportPreparation;
+
+        if (state.Platforms.Count > 0 && state.IsThreatOngoing.HasValue && state.HasSavedMessagesOrEvidence is null)
+            return IntakeConversationStage.EvidenceCollection;
+
+        return IntakeConversationStage.InformationCollection;
     }
 
     public static string NormalizeArabic(string? input)
@@ -699,6 +1063,8 @@ public sealed partial class IntakeConversationState
             normalizedAssistant,
             "هل توافق على تقديم بلاغ رسمي",
             "هل ترغب بتقديم بلاغ رسمي",
+            "هل ترغب بتقديم بلاغ للجهات المختصة",
+            "هل ترغب بتقديم بلاغ للجهات المختصه",
             "هل تريد تقديم بلاغ رسمي");
 
     private static bool IsNoMoreDetailsTurn(string normalized, QuestionTopic lastAssistantTopic)
@@ -730,7 +1096,7 @@ public sealed partial class IntakeConversationState
     private static bool TryDetectConsentToken(string normalized, out string matched)
     {
         var trimmed = normalized.Trim(' ', '.', '،', ',', '!', '؟', '?');
-        if (trimmed.Length == 0 || trimmed.Length > 45)
+        if (trimmed.Length == 0 || trimmed.Length > 60)
         {
             matched = string.Empty;
             return false;
@@ -835,6 +1201,9 @@ public sealed partial class IntakeConversationState
         if (string.IsNullOrWhiteSpace(questionClause))
             return QuestionTopic.None;
 
+        if (HasExplicitFormalReportOffer(questionClause))
+            return QuestionTopic.FormalReportOffer;
+
         if (ContainsAny(questionClause, "بمكان امن", "مكان امن", "انت بامان"))
             return QuestionTopic.Safety;
 
@@ -844,10 +1213,13 @@ public sealed partial class IntakeConversationState
         if (ContainsAny(questionClause, "طلب منك لقاء", "طلب منك مالا", "مقابل عدم النشر", "شو بالضبط اللي بطلبه"))
             return QuestionTopic.DemandType;
 
-        if (ContainsAny(questionClause, "لسه مستمر", "ما زال التهديد", "التهديد مستمر", "التهديد قائم", "رجع تواصل"))
+        if (ContainsAny(questionClause, "لسه مستمر", "ما زال التهديد", "التهديد مستمر", "التهديد قائم", "رجع تواصل", "لسه بتواصل معك"))
             return QuestionTopic.OngoingThreat;
 
-        if (ContainsAny(questionClause, "الرسائل ورابط الحساب", "رسائل التهديد", "محفوظين عندك", "محفوظه عندك", "متاحا للاطلاع"))
+        if (ContainsAny(questionClause, "تسجيل الشاشة", "تسجيل الشاشه", "لقطات توضح"))
+            return QuestionTopic.ScreenRecording;
+
+        if (ContainsAny(questionClause, "الرسائل ورابط الحساب", "رسائل التهديد", "محفوظين عندك", "محفوظه عندك", "محفوظة عندك", "متاحا للاطلاع"))
             return QuestionTopic.SavedEvidence;
 
         if (ContainsAny(questionClause, "على اي تطبيق", "على اي منصة", "على اي منصه", "اي وسيلة تواصل", "اي وسيله تواصل"))
@@ -875,9 +1247,11 @@ public sealed partial class IntakeConversationState
             case QuestionTopic.OngoingThreat: state.AskedOngoingThreat = true; break;
             case QuestionTopic.PlatformOrContact: state.AskedPlatformOrContact = true; break;
             case QuestionTopic.SavedEvidence: state.AskedSavedEvidence = true; break;
+            case QuestionTopic.ScreenRecording: state.AskedScreenRecording = true; break;
             case QuestionTopic.Proximity: state.AskedProximity = true; break;
             case QuestionTopic.TrustedPerson: state.AskedTrustedPerson = true; break;
             case QuestionTopic.AdditionalDetails: state.AskedAdditionalDetails = true; break;
+            case QuestionTopic.FormalReportOffer: state.OfferedFormalReport = true; break;
         }
     }
 
@@ -936,11 +1310,34 @@ public sealed partial class IntakeConversationState
                 state.IsThreatOngoing = isYes;
                 if (isLatest && isYes)
                     state.LatestConfirmedOngoingThreat = true;
+                else if (isLatest && !isYes)
+                    state.LatestConfirmedThreatStopped = true;
                 break;
             case QuestionTopic.SavedEvidence:
                 state.HasSavedMessagesOrEvidence = isYes;
                 if (isLatest && isYes)
                     state.LatestConfirmedSavedEvidence = true;
+                else if (isLatest && !isYes)
+                    state.LatestConfirmedNoEvidence = true;
+                break;
+            case QuestionTopic.ScreenRecording:
+                state.HasScreenRecording = isYes;
+                if (isLatest && isYes)
+                    state.LatestProvidedScreenRecording = true;
+                break;
+            case QuestionTopic.FormalReportOffer:
+                if (isYes)
+                {
+                    state.ReportWorkflowState = IntakeReportWorkflowState.ConsentGiven;
+                    if (isLatest)
+                        state.LatestIntent = IntakeUserIntent.ReportConsent;
+                }
+                else
+                {
+                    state.ReportWorkflowState = IntakeReportWorkflowState.ConsentWithdrawn;
+                    if (isLatest)
+                        state.LatestIntent = IntakeUserIntent.DeclineReport;
+                }
                 break;
             case QuestionTopic.TrustedPerson when !isYes:
                 state.RefusesSupport = true;

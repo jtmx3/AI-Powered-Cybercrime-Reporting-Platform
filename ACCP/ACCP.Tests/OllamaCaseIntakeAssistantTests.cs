@@ -211,6 +211,33 @@ public sealed class OllamaCaseIntakeAssistantTests
     }
 
     [Fact]
+    public async Task ReplyAsync_IncludesStructuredConversationStateJsonInSystemPrompt()
+    {
+        string? requestJson = null;
+        using var client = CreateClient(async request =>
+        {
+            requestJson = await request.Content!.ReadAsStringAsync();
+            return JsonResponse(OllamaResponse(
+                """{"message":"هل التهديد لسه مستمر؟","assessment":null}"""));
+        });
+        var assistant = CreateAssistant(client);
+
+        await assistant.ReplyAsync(
+        [
+            new IntakeChatMessage(IntakeChatRole.User, "عمري 15 وتعرضت لابتزاز عبر واتساب")
+        ]);
+
+        Assert.NotNull(requestJson);
+        using var sent = JsonDocument.Parse(requestJson!);
+        var systemPrompt = sent.RootElement.GetProperty("messages")[0].GetProperty("content").GetString();
+        Assert.NotNull(systemPrompt);
+        Assert.Contains("\"victim_age\":15", systemPrompt);
+        Assert.Contains("\"is_minor\":true", systemPrompt);
+        Assert.Contains("\"conversation_stage\":", systemPrompt);
+        Assert.Contains("\"asked_topics\":", systemPrompt);
+    }
+
+    [Fact]
     public async Task ReplyAsync_PreservesMoreThanEightMessagesWithinBoundedConversationMemory()
     {
         string? requestJson = null;

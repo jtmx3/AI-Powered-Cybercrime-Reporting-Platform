@@ -969,6 +969,179 @@ public sealed class SecurityHardeningTests
         Assert.Contains("تأكيد صريح", reply.Message);
     }
 
+    [Fact]
+    public async Task GuardedAssistant_MinorAiImageExtortion_FollowsFullWorkflowFromIntakeToPreparedReportWithoutLooping()
+    {
+        var guarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ => new IntakeAssistantReply("غير مستخدم في المسار الحتمي.")),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var conversation = new List<IntakeChatMessage>
+        {
+            new(
+                IntakeChatRole.Assistant,
+                "أهلاً بك. احكِ لي ماذا حدث وعلى أي تطبيق أو موقع. لا تكتب كلمات المرور أو رموز الدخول، ولن يُرسل بلاغ قبل موافقتك الصريحة.")
+        };
+        var replies = new List<string>();
+
+        async Task<string> SendUserAsync(string text)
+        {
+            conversation.Add(new IntakeChatMessage(IntakeChatRole.User, text));
+            var reply = await guarded.ReplyAsync(conversation);
+            conversation.Add(new IntakeChatMessage(IntakeChatRole.Assistant, reply.Message));
+            replies.Add(reply.Message);
+            return reply.Message;
+        }
+
+        // 1. 15yo minor + AI-modified images + financial extortion.
+        var r1 = await SendUserAsync(
+            "مرحبا اا عمري 15 وفي شب معو صور معدله بالذكاء الاصطناعي صور يانا و بهددني بالنشر اذا ما دفعت فلوس");
+        Assert.Contains("15", r1);
+        Assert.Contains("الذكاء الاصطناعي", r1);
+        Assert.Contains("قاصر", r1);
+        Assert.Contains("هل أنت بمكان آمن هسا؟", r1);
+
+        // 2. Confirms safety -> asks platform.
+        var r2 = await SendUserAsync("نعم انا بمكان امن");
+        Assert.Contains("بمكان آمن", r2);
+        Assert.Contains("تطبيق", r2);
+        Assert.DoesNotContain("هل أنت بمكان آمن", r2);
+
+        // 3. Platform: WhatsApp -> gives minor & evidence guidance, asks ongoing threat.
+        var r3 = await SendUserAsync("واتس اب");
+        Assert.Contains("واتساب", r3);
+        Assert.Contains("قاصر", r3);
+        Assert.Contains("مستمر", r3);
+
+        // 4. Ongoing threat -> asks saved evidence.
+        var r4 = await SendUserAsync("التواصل مستمر");
+        Assert.Contains("مستمر", r4);
+        Assert.Contains("محفوظين عندك؟", r4);
+
+        // 5. Saved evidence -> asks about screen recording / screenshots.
+        var r5 = await SendUserAsync("عندي محفوظين");
+        Assert.Contains("تسجيل الشاشة", r5);
+        Assert.DoesNotContain("محفوظين عندك؟", r5);
+
+        // 6. Screen recording -> transitions to ReportPreparation with summary and formal report offer.
+        var r6 = await SendUserAsync("اخذت تسجيل شاشاه");
+        Assert.Contains("15", r6);
+        Assert.Contains("واتساب", r6);
+        Assert.Contains("تسجيل شاشة", r6);
+        Assert.Contains("هل ترغب بتقديم بلاغ للجهات المختصة؟", r6);
+
+        // 7. Explicit consent -> CONSENT_GIVEN (never asks "do you mean consent?").
+        var r7 = await SendUserAsync("ارفع بلاغ انا موافق");
+        Assert.Contains("وصلتني موافقتك على تقديم البلاغ", r7);
+        Assert.Contains("ولي أمرك أو شخص بالغ موثوق", r7);
+        Assert.DoesNotContain("للتوضيح بس", r7);
+
+        // 8. Confirmation -> REPORT_PREPARED (honest summary, does NOT claim official submission).
+        var r8 = await SendUserAsync("انا ااكد لك رفع البلاغ");
+        Assert.Contains("ملخص البلاغ", r8);
+        Assert.Contains("موافق على تقديم البلاغ", r8);
+        Assert.Contains("البلاغ جاهز للمراجعة، لكن لم يتم إرساله رسمياً بعد", r8);
+
+        // 9. First "لا يوجد" -> supportive wrap-up, no questions.
+        var r9 = await SendUserAsync("لا يوجد");
+        Assert.DoesNotContain("؟", r9);
+        Assert.Contains("الابتزاز مش ذنبك", r9);
+
+        // 10. Second "لا يوجد" -> distinct brief closing, no loop!
+        var r10 = await SendUserAsync("لا يوجد");
+        Assert.DoesNotContain("؟", r10);
+        Assert.NotEqual(r9, r10);
+
+        // Verify zero duplicate replies across all 10 turns and verify structured state JSON.
+        Assert.Equal(10, replies.Distinct(StringComparer.Ordinal).Count());
+        var finalState = IntakeConversationState.Extract(conversation);
+        Assert.Equal(IntakeConversationStage.Completed, finalState.Stage);
+        Assert.Equal(IntakeReportWorkflowState.ReportPrepared, finalState.ReportWorkflowState);
+        Assert.True(finalState.IsAiModifiedImage);
+        Assert.True(finalState.HasScreenRecording);
+        var stateJson = finalState.BuildStructuredContextJson();
+        Assert.Contains("\"victim_age\":15", stateJson);
+        Assert.Contains("\"report_workflow_state\":\"REPORT_PREPARED\"", stateJson);
+    }
+
+    [Fact]
+    public async Task GuardedAssistant_HandlesReportDeclineAndConsentWithdrawalCleanly()
+    {
+        var guarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ => new IntakeAssistantReply("غير مستخدم")),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        // 1) Declining report offer.
+        var declineReply = await guarded.ReplyAsync(
+        [
+            new IntakeChatMessage(IntakeChatRole.User, "عمري 15 وبهددني بصور على واتساب"),
+            new IntakeChatMessage(IntakeChatRole.Assistant, "هل ترغب بتقديم بلاغ للجهات المختصة؟"),
+            new IntakeChatMessage(IntakeChatRole.User, "لا")
+        ]);
+        Assert.Contains("ما رح يتم تقديم أي بلاغ", declineReply.Message);
+        Assert.Null(declineReply.Assessment);
+
+        // 2) Withdrawing consent after previously giving it.
+        var withdrawReply = await guarded.ReplyAsync(
+        [
+            new IntakeChatMessage(IntakeChatRole.User, "عمري 15 وبهددني بصور على واتساب"),
+            new IntakeChatMessage(IntakeChatRole.Assistant, "هل ترغب بتقديم بلاغ للجهات المختصة؟"),
+            new IntakeChatMessage(IntakeChatRole.User, "ارفع بلاغ انا موافق"),
+            new IntakeChatMessage(IntakeChatRole.Assistant, "وصلتني موافقتك على تقديم البلاغ."),
+            new IntakeChatMessage(IntakeChatRole.User, "تراجعت عن البلاغ")
+        ]);
+        Assert.Contains("تم سحب موافقتك", withdrawReply.Message);
+        Assert.Null(withdrawReply.Assessment);
+    }
+
+    [Fact]
+    public async Task GuardedAssistant_HandlesNoEvidenceInfoUpdateContradictionAndImmediateDanger()
+    {
+        var guarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ => new IntakeAssistantReply("غير مستخدم")),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        // 1) No evidence available.
+        var noEvidenceReply = await guarded.ReplyAsync(
+        [
+            new IntakeChatMessage(IntakeChatRole.User, "عمري 15 وبهددني بصور على واتساب والتهديد مستمر وأنا بمكان آمن"),
+            new IntakeChatMessage(IntakeChatRole.Assistant, "هل رسائل التهديد أو رقم/حساب الشخص محفوظين عندك؟"),
+            new IntakeChatMessage(IntakeChatRole.User, "حذفت الرسائل وما عندي أدلة")
+        ]);
+        Assert.Contains("ما تقلق", noEvidenceReply.Message);
+        Assert.DoesNotContain("محفوظين عندك؟", noEvidenceReply.Message);
+
+        // 2) Updating info: threat stopped.
+        var updateReply = await guarded.ReplyAsync(
+        [
+            new IntakeChatMessage(IntakeChatRole.User, "عمري 15 وبهددني بصور على واتساب والتهديد مستمر وأنا بمكان آمن"),
+            new IntakeChatMessage(IntakeChatRole.Assistant, "فهمت إن التهديد مستمر."),
+            new IntakeChatMessage(IntakeChatRole.User, "التهديد توقف")
+        ]);
+        Assert.Contains("توقف", updateReply.Message);
+
+        // 3) Contradicting age without correction marker -> asks clarification only.
+        var contradictionReply = await guarded.ReplyAsync(
+        [
+            new IntakeChatMessage(IntakeChatRole.User, "عمري 15 وبهددني بصور على واتساب"),
+            new IntakeChatMessage(IntakeChatRole.Assistant, "هل أنت بمكان آمن هسا؟"),
+            new IntakeChatMessage(IntakeChatRole.User, "عمري 20 وأنا بمكان آمن")
+        ]);
+        Assert.Contains("15", contradictionReply.Message);
+        Assert.Contains("20", contradictionReply.Message);
+        Assert.Contains("أي رقم هو الصحيح؟", contradictionReply.Message);
+
+        // 4) Immediate physical danger.
+        var dangerReply = await guarded.ReplyAsync(
+        [
+            new IntakeChatMessage(IntakeChatRole.User, "الشخص عند باب البيت ورح يعتدي علي هسا")
+        ]);
+        Assert.Contains("الطوارئ المحلية", dangerReply.Message);
+    }
+
     // --- End-to-End DB Encryption Verification (Raw SQL Ciphertext vs Authorized Decryption) ---
 
     [Fact]

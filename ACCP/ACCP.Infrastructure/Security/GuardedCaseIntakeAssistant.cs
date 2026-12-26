@@ -7,8 +7,8 @@ namespace ACCP.Infrastructure.Security;
 /// <summary>
 /// Security decorator wrapping any ICaseIntakeAssistant implementation.
 /// Enforces AI guardrails (prompt injection blocking, PII masking, isolated stateless context,
-/// per-conversation state extraction, and output policy checks) before and after invoking
-/// the underlying AI model.
+/// per-conversation state extraction, stage/intent routing, and output policy checks) before
+/// and after invoking the underlying AI model.
 /// </summary>
 public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
 {
@@ -47,7 +47,7 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             throw new InvalidOperationException(ex.Message);
         }
 
-        // 2. Extract stateless per-conversation memory from the full persisted history
+        // 2. Extract stateless per-conversation memory, stage, and intent from the full history
         //    so critical early facts survive beyond the bounded recent-message window.
         var state = IntakeConversationState.Extract(conversation);
 
@@ -56,14 +56,35 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
         {
             reply = CreateImmediateDangerReply(state);
         }
+        else if (state.LatestIntent is IntakeUserIntent.WithdrawConsent or IntakeUserIntent.DeclineReport)
+        {
+            reply = CreateConsentWithdrawnOrDeclinedReply(state);
+        }
+        else if (state.LatestIntent == IntakeUserIntent.ConfirmReportConsent)
+        {
+            // Explicit confirmation after consent -> prepare structured summary (REPORT_PREPARED),
+            // never claiming official submission without an actual connected submission service.
+            reply = CreateReportPreparedSummaryReply(state);
+        }
+        else if (state.LatestIntent is IntakeUserIntent.ReportConsent or IntakeUserIntent.RequestFormalReport)
+        {
+            // Explicit consent/request naming a formal report -> CONSENT_GIVEN.
+            reply = CreateReportConsentAcknowledgedReply(state);
+        }
         else if (state.LatestTurnIsAmbiguousConsent)
         {
             // Never interpret an ambiguous "موافق" / "مواتفق" as formal report submission consent.
             reply = CreateAmbiguousConsentClarificationReply(state);
         }
+        else if (!string.IsNullOrEmpty(state.ContradictionNote))
+        {
+            reply = AvoidExactDuplicate(
+                state,
+                $"للتأكد بس عشان ما أعتمد معلومة غلط: {state.ContradictionNote}. أي رقم هو الصحيح؟");
+        }
         else if (state.LatestTurnDeclinesMoreDetails)
         {
-            // Stop intake questions immediately after "مافي" / "ما في أي إضافة".
+            // Stop intake questions immediately after "لا يوجد" / "مافي" / "ما في أي إضافة".
             reply = CreateWrapUpReply(state);
         }
         else if (state.HasSexualImageThreat && state.MentionsMeetingDemand)
@@ -151,6 +172,97 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
         return combined;
     }
 
+    private static IntakeAssistantReply CreateReportConsentAcknowledgedReply(IntakeConversationState state)
+    {
+        var minorGuidance = state.IsMinor && !state.RefusesSupport
+            ? " بما إنك قاصر، من المهم إشراك ولي أمرك أو شخص بالغ موثوق لمساعدتك في استكمال إجراءات البلاغ."
+            : string.Empty;
+
+        var message =
+            "وصلتني موافقتك على تقديم البلاغ. قبل الإرسال، بدي أوضحلك إنه البلاغ رح يتضمن المعلومات اللي ذكرتها فقط، " +
+            $"وما رح نطلب منك إرسال أي صور خاصة أو مشاركتها.{minorGuidance} " +
+            "سأجهز لك ملخص الواقعة للمراجعة قبل تقديمه للجهة المختصة؛ أكّدلي إذا بدك أجهز الملخص النهائي هسا.";
+
+        return AvoidExactDuplicate(state, message);
+    }
+
+    private static IntakeAssistantReply CreateReportPreparedSummaryReply(IntakeConversationState state)
+    {
+        var subject = state.HasSexualImageThreat && state.IsAiModifiedImage
+            ? "ابتزاز إلكتروني وتهديد بنشر صور معدّلة باستخدام الذكاء الاصطناعي"
+            : state.HasSexualImageThreat
+                ? "ابتزاز إلكتروني وتهديد بنشر صور خاصة"
+                : state.IsGeneralBlackmailContext
+                    ? "ابتزاز إلكتروني"
+                    : state.IsFraudContext
+                        ? "احتيال إلكتروني"
+                        : state.IsHackingContext
+                            ? "اختراق حساب إلكتروني"
+                            : "واقعة جريمة إلكترونية";
+
+        var bullets = new List<string>();
+        if (state.ReporterAge.HasValue)
+            bullets.Add(state.IsMinor
+                ? $"- الضحية قاصر يبلغ من العمر {state.ReporterAge.Value} سنة."
+                : $"- عمر المبلّغ: {state.ReporterAge.Value} سنة.");
+        else if (state.IsMinor)
+            bullets.Add("- الضحية قاصر (أقل من 18 سنة).");
+
+        if (state.OtherPartyAge.HasValue)
+            bullets.Add($"- عمر الطرف الآخر المذكور: {state.OtherPartyAge.Value} سنة.");
+
+        if (state.Platforms.Count > 0)
+            bullets.Add($"- المشتبه به يتواصل عبر {string.Join(" و", state.Platforms)}.");
+
+        if (!string.IsNullOrEmpty(state.DemandedAmount))
+            bullets.Add($"- يهدد مقابل الحصول على مبلغ {state.DemandedAmount}.");
+        else if (state.MentionsFinancialDemand)
+            bullets.Add(state.IsAiModifiedImage
+                ? "- يهدد بنشر صور معدّلة مقابل الحصول على أموال."
+                : "- يهدد مقابل الحصول على أموال.");
+
+        if (state.IsThreatOngoing == true)
+            bullets.Add("- التهديدات ما زالت مستمرة.");
+        else if (state.IsThreatOngoing == false)
+            bullets.Add("- التهديدات متوقفة حاليًا بحسب إفادة المبلّغ.");
+
+        var evidenceItems = new List<string>();
+        if (state.HasSavedMessagesOrEvidence == true) evidenceItems.Add("محادثات ورسائل التهديد");
+        if (state.HasPerpetratorPhone) evidenceItems.Add("رقم هاتف الطرف الآخر");
+        if (state.HasScreenRecording) evidenceItems.Add("تسجيل شاشة");
+        if (state.HasScreenshotAttachment) evidenceItems.Add("لقطة شاشة مرفقة");
+
+        if (evidenceItems.Count > 0)
+            bullets.Add($"- الأدلة المتوفرة: {string.Join(" و", evidenceItems)}.");
+        else if (state.HasSavedMessagesOrEvidence == false)
+            bullets.Add("- لا تتوفر أدلة محفوظة حاليًا.");
+
+        var detailsBlock = bullets.Count > 0 ? "\n" + string.Join('\n', bullets) : string.Empty;
+
+        var message =
+            $"فهمت، وموافقتك واضحة.\n\n" +
+            $"ملخص البلاغ:\n" +
+            $"موضوع البلاغ: {subject}.{detailsBlock}\n" +
+            $"حالة الموافقة: موافق على تقديم البلاغ.\n\n" +
+            "البلاغ جاهز للمراجعة، لكن لم يتم إرساله رسمياً بعد. " +
+            "للتوضيح: ما بقدر أدّعي إن البلاغ أُرسل للجهة الرسمية بدون تأكيد استلام فعلي من بوابة التقديم؛ " +
+            "بإمكانك مراجعة هذا الملخص واستكمال التقديم عبر القناة الرسمية المختصة.";
+
+        return AvoidExactDuplicate(state, message);
+    }
+
+    private static IntakeAssistantReply CreateConsentWithdrawnOrDeclinedReply(IntakeConversationState state)
+    {
+        var isWithdrawal = state.LatestIntent == IntakeUserIntent.WithdrawConsent;
+        var opener = isWithdrawal
+            ? "تمام، تم سحب موافقتك وما رح يتم تجهيز أو تقديم أي بلاغ."
+            : "تمام، قرارك محترم وما رح يتم تقديم أي بلاغ بدون موافقتك.";
+
+        return AvoidExactDuplicate(
+            state,
+            $"{opener} أهم إشي تضل بأمان، ما تدفع أي مبلغ ولا ترسل أي صور خاصة، وخلي رسائل التهديد محفوظة عندك لو قررت تبلّغ لاحقًا.");
+    }
+
     private static IntakeAssistantReply CreateAmbiguousConsentClarificationReply(IntakeConversationState state)
     {
         if (state.LatestTurnConsentHasTypoOrPushback)
@@ -170,6 +282,23 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
 
     private static IntakeAssistantReply CreateWrapUpReply(IntakeConversationState state)
     {
+        if (state.ReportWorkflowState is IntakeReportWorkflowState.ReportPrepared or IntakeReportWorkflowState.ConsentGiven)
+        {
+            if (state.HasDeclinedMoreDetailsEarlier)
+            {
+                return AvoidExactDuplicate(
+                    state,
+                    "فهمت. ما في معلومات إضافية مطلوبة منك حالياً. رح تظل الخطوة التالية هي تقديم البلاغ رسمياً، وإذا احتجت مساعدة في استكمال الإجراءات أو توثيق أي تهديد جديد، أنا جاهز أساعدك.");
+            }
+
+            var adultPart = state.IsMinor && !state.RefusesSupport
+                ? " بمساعدة ولي أمرك أو شخص بالغ موثوق"
+                : string.Empty;
+            return AvoidExactDuplicate(
+                state,
+                $"ما في مشكلة. المعلومات الأساسية للبلاغ موجودة، وما في داعي تعيد أي تفاصيل. الخطوة التالية هي استكمال تقديم البلاغ للجهة المختصة{adultPart}. لا تدفع للمبتز ولا ترسل أي صور إضافية، وإذا استمر بالتهديد احتفظ بكل رسالة جديدة. سلامتك أهم من أي شيء، والابتزاز مش ذنبك.");
+        }
+
         if (state.HasDeclinedMoreDetailsEarlier)
         {
             return AvoidExactDuplicate(
@@ -216,15 +345,7 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             return AvoidExactDuplicate(state, BuildAttachmentReply(state));
         }
 
-        // 2. Simple acknowledgment ("حاضر", "تمام", "ماشي") — respond concisely without repeating intake questions.
-        if (state.LatestTurnIsSimpleAcknowledgment)
-        {
-            return AvoidExactDuplicate(
-                state,
-                "تمام. التفاصيل اللي ذكرتها واضحة ضمن هذه المحادثة، وما رح ينرفع أي بلاغ رسمي إلا بعد عرض واضح وموافقة صريحة منك. إذا في إشي تاني حاب تضيفه احكيلي.");
-        }
-
-        // 3. Reporter pushes back ("حكتلك نعم") — acknowledge clearly and recap remembered facts.
+        // 2. Reporter pushes back ("حكتلك نعم") — acknowledge clearly and recap remembered facts.
         if (state.LatestTurnIsAlreadyAnswered)
         {
             var recap = BuildCompactContextRecap(state);
@@ -234,7 +355,46 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             return AvoidExactDuplicate(state, message);
         }
 
-        // 4. Explicit refusal to tell parents / anyone — respect boundary without repeating pressure.
+        // 3. Screen recording provided — if core facts are ready, transition to ReportPreparation!
+        if (state.LatestProvidedScreenRecording)
+        {
+            if (state.IsReadyForReportPreparation && !state.OfferedFormalReport)
+                return AvoidExactDuplicate(state, BuildReportPreparationOfferReply(state));
+
+            return AvoidExactDuplicate(
+                state,
+                "ممتاز إنك أخذت تسجيل شاشة؛ هذا بيساعد في توثيق التهديد. احتفظ فيه بدون تعديل أو حذف، ولا ترسل أي صور خاصة.");
+        }
+
+        // 4. No evidence available — reassure and avoid re-asking saved-evidence question.
+        if (state.LatestConfirmedNoEvidence)
+        {
+            var next = state.IsReadyForReportPreparation && !state.OfferedFormalReport
+                ? " بقدر أساعدك بتجهيز بلاغ بالمعلومات اللي ذكرتها، هل ترغب بتقديم بلاغ للجهات المختصة؟"
+                : string.Empty;
+            return AvoidExactDuplicate(
+                state,
+                $"ما تقلق، حتى لو ما في أدلة محفوظة حاليًا، من هسا احتفظ بأي رسالة أو لقطة شاشة جديدة بدون حذف.{next}");
+        }
+
+        // 5. Information updated/corrected (e.g., threat stopped or platform corrected).
+        if (state.LatestTurnUpdatedInfo || state.LatestConfirmedThreatStopped)
+        {
+            var updateText = state.LatestConfirmedThreatStopped
+                ? "وصلني التحديث إن التهديد توقف حاليًا. مع هيك احتفظ بالرسائل السابقة لو رجع تواصل معك."
+                : $"تمام، حدّثت المعلومات ضمن المحادثة ({BuildCompactContextRecap(state)}).";
+            return AvoidExactDuplicate(state, updateText);
+        }
+
+        // 6. Simple acknowledgment ("حاضر", "تمام", "ماشي") — respond concisely without repeating intake questions.
+        if (state.LatestTurnIsSimpleAcknowledgment)
+        {
+            return AvoidExactDuplicate(
+                state,
+                "تمام. التفاصيل اللي ذكرتها واضحة ضمن هذه المحادثة، وما رح ينرفع أي بلاغ رسمي إلا بعد عرض واضح وموافقة صريحة منك. إذا في إشي تاني حاب تضيفه احكيلي.");
+        }
+
+        // 7. Explicit refusal to tell parents / anyone — respect boundary without repeating pressure.
         if (state.LatestRefusesSupport)
         {
             var agePart = state.IsMinor ? "إنك قاصر وإن الحكي لحدا بخوّفك" : "إنك مش مرتاح تحكي لحدا هسا";
@@ -246,7 +406,7 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
                 $"فاهم {agePart}، وما رح أضغط عليك أبدًا. {demandAdvice} بنمشي خطوة خطوة على راحتك، وما رح ينرفع أي بلاغ بدون موافقتك الصريحة.");
         }
 
-        // 5. Family fear expressed.
+        // 8. Family fear expressed.
         if (state.LatestExpressesFamilyFear)
         {
             if (state.RefusesSupport)
@@ -261,7 +421,7 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
                 "خوفك من ردة فعل الأهل مفهوم، وما في أي ضغط تحكي معهم هسا. إذا حبيت لاحقًا، ممكن يكون في خيار آمن واختياري مثل مرشد/ة مدرسة أو شخص بالغ موثوق. أهم إشي هسا ما تدفع ولا ترسل صور إضافية، وخلي رسائل التهديد محفوظة.");
         }
 
-        // 6. Reporter asks what to do next.
+        // 9. Reporter asks what to do next ("شو أعمل؟" / "مش عارف").
         if (state.LatestAsksForSteps)
         {
             var amountPart = !string.IsNullOrEmpty(state.DemandedAmount)
@@ -272,7 +432,7 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
                 $"الأهم هسا: {amountPart}، ولا ترسل أو تعيد إرسال أي صور خاصة، ولا تواجه الشخص أو تحذف المحادثات. احتفظ برسائل التهديد وبيانات الحساب/الرقم، ولما تكون جاهز بنرتب توثيق الوقائع بموافقتك الصريحة.");
         }
 
-        // 7. Photos revealed for the first time later in an ongoing conversation where core details are already gathered.
+        // 10. Photos revealed for the first time later in an ongoing conversation where core details are already gathered.
         if (state.FirstImageMentionInLatestTurn &&
             state.UserTurnCount > 1 &&
             (state.Platforms.Count > 0 || state.HasSavedMessagesOrEvidence == true || state.HasPaidMoney.HasValue))
@@ -286,19 +446,20 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
                 $"وصلتني المعلومة الجديدة إن التهديد متعلق بنشر صورك، وهذا ابتزاز ومش ذنبك. الأهم هسا {paymentPart}ما تبعث أي صور خاصة لا إله ولا هون، وخلي رسائل التهديد{platformPart} محفوظة عندك.");
         }
 
-        // 8. Opening turn (or safety never asked yet and not yet answered).
+        // 11. Opening turn (or safety never asked yet and not yet answered).
         if (state.UserTurnCount == 1 || (!state.AskedSafety && state.IsInSafePlace is null))
         {
-            if (state.IsMinor || state.ReporterAge.HasValue || !string.IsNullOrEmpty(state.DemandedAmount))
+            if (state.IsMinor || state.ReporterAge.HasValue || !string.IsNullOrEmpty(state.DemandedAmount) || state.IsAiModifiedImage)
             {
                 var intro = BuildOpeningFactAcknowledgment(state);
                 var safetyQuestion = state.IsInSafePlace is null ? " هل أنت بمكان آمن هسا؟" : string.Empty;
+                var minorNote = state.IsMinor ? " بما إنك قاصر، مهم ما تواجه الشخص لحالك." : string.Empty;
                 var paymentAdvice = state.MentionsFinancialDemand
                     ? "لا تدفع أي مبلغ ولا تبعت صور أو معلومات إضافية، وخلي رسائل التهديد محفوظة عندك."
                     : "لا تبعت صور خاصة أو معلومات إضافية، وخلي رسائل التهديد واسم الحساب محفوظين عندك.";
                 return AvoidExactDuplicate(
                     state,
-                    $"{intro} هذا ابتزاز ومش ذنبك أبدًا. {paymentAdvice}{safetyQuestion}");
+                    $"{intro} هذا ابتزاز إلكتروني ومش ذنبك أبدًا.{minorNote} {paymentAdvice}{safetyQuestion}");
             }
 
             return AvoidExactDuplicate(
@@ -306,7 +467,7 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
                 "التهديد بنشر صور خاصة ضغط وابتزاز، ومش ذنبك. المهم هسا عدم إرسال صور أو معلومات إضافية، وخلي الرسائل واسم الحساب محفوظين. هل أنت بمكان آمن هسا؟");
         }
 
-        // 9. Subsequent state-driven turns: acknowledge the latest new detail + ask at most ONE missing question.
+        // 12. Subsequent state-driven turns: acknowledge the latest new detail + ask at most ONE missing question.
         var ack = BuildLatestTurnAcknowledgment(state);
         var nextQuestion = PickNextMissingQuestion(state);
 
@@ -315,6 +476,48 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             : $"{ack} {nextQuestion}";
 
         return AvoidExactDuplicate(state, combined);
+    }
+
+    private static string BuildReportPreparationOfferReply(IntakeConversationState state)
+    {
+        var lines = new List<string>();
+        if (state.ReporterAge.HasValue)
+            lines.Add($"- العمر: {state.ReporterAge.Value} سنة{(state.IsMinor ? " (قاصر)" : string.Empty)}.");
+        else if (state.IsMinor)
+            lines.Add("- المبلّغ: قاصر (أقل من 18 سنة).");
+
+        var crimeLabel = state.IsAiModifiedImage
+            ? "ابتزاز إلكتروني وتهديد بنشر صور معدّلة بالذكاء الاصطناعي"
+            : state.HasSexualImageThreat
+                ? "ابتزاز إلكتروني وتهديد بنشر صور خاصة"
+                : "ابتزاز إلكتروني";
+        lines.Add($"- نوع الجريمة: {crimeLabel}.");
+
+        if (state.Platforms.Count > 0)
+            lines.Add($"- وسيلة التواصل: {string.Join(" و", state.Platforms)}.");
+
+        if (!string.IsNullOrEmpty(state.DemandedAmount))
+            lines.Add($"- طبيعة التهديد: طلب {state.DemandedAmount} مقابل عدم النشر.");
+        else if (state.MentionsFinancialDemand)
+            lines.Add("- طبيعة التهديد: طلب أموال مقابل عدم نشر الصور.");
+
+        if (state.IsThreatOngoing == true)
+            lines.Add("- حالة التهديد: مستمر.");
+
+        var evidence = new List<string>();
+        if (state.HasSavedMessagesOrEvidence == true) evidence.Add("المحادثات وبيانات الحساب");
+        if (state.HasScreenRecording) evidence.Add("تسجيل شاشة");
+        if (state.HasScreenshotAttachment) evidence.Add("لقطة شاشة");
+        if (evidence.Count > 0)
+            lines.Add($"- الأدلة: {string.Join(" و", evidence)}.");
+
+        if (state.IsInSafePlace == true)
+            lines.Add("- السلامة الشخصية: أنت حاليًا بمكان آمن.");
+
+        return
+            "تمام، هيك صار عندنا معلومات مهمة لتوثيق الواقعة. خليني ألخص المعلومات اللي جمعتها منك:\n" +
+            string.Join('\n', lines) +
+            "\n\nبقدر أساعدك بتجهيز بلاغ رسمي يتضمن هذه المعلومات. هل ترغب بتقديم بلاغ للجهات المختصة؟";
     }
 
     private static string BuildAttachmentReply(IntakeConversationState state)
@@ -350,12 +553,13 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
         else if (state.IsMinor)
             facts.Add("إنك قاصر");
 
+        var imagePhrase = state.IsAiModifiedImage ? "صور معدّلة بالذكاء الاصطناعي" : "صور خاصة";
         if (!string.IsNullOrEmpty(state.DemandedAmount))
-            facts.Add($"بهددك بصور خاصة مقابل {state.DemandedAmount}");
+            facts.Add($"بهددك بـ{imagePhrase} مقابل {state.DemandedAmount}");
         else if (state.MentionsFinancialDemand)
-            facts.Add("بهددك بصور خاصة مقابل مبلغ مالي");
+            facts.Add($"بهددك بـ{imagePhrase} مقابل مبلغ مالي");
         else
-            facts.Add("في تهديد بنشر صور خاصة");
+            facts.Add($"في تهديد بنشر {imagePhrase}");
 
         return $"وصلتني التفاصيل: {string.Join("، و", facts)}.";
     }
@@ -388,10 +592,10 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
                 : "بيانات التواصل محفوظة عندك";
 
             var minorOptionalSupport = state.IsMinor && !state.RefusesSupport
-                ? " وإذا حسيت إنك مرتاح لاحقًا تحكي مع شخص بالغ آمن مثل مرشد/ة المدرسة فهذا خيار إلك بدون أي ضغط."
+                ? " وبما إنك قاصر، أنصحك تحكي مع أحد والديك أو شخص بالغ موثوق مثل مرشد/ة المدرسة ليساعدك، وبدون أي ضغط عليك."
                 : string.Empty;
 
-            return $"ممتاز، وضحت عندي إن {detailText}. احتفظ بمحادثات التهديد ولقطات الشاشة (بدون إرسال أي صور خاصة)، وما تتفاوض معه أو تحذف الأدلة.{minorOptionalSupport}";
+            return $"ممتاز، وضحت عندي إن {detailText}. احتفظ بمحادثات التهديد ولقطات أو تسجيل الشاشة (بدون إرسال أي صور خاصة)، وما تتفاوض معه أو تحذف الأدلة.{minorOptionalSupport}";
         }
 
         if (state.LatestConfirmedOngoingThreat)
@@ -422,7 +626,7 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
 
         if (state.LatestConfirmedSavedEvidence)
         {
-            return "ممتاز إن الرسائل محفوظة عندك؛ لا تحذفها واحتفظ بلقطات شاشة لها بدون إرسال أي صور خاصة.";
+            return "ممتاز، احتفاظك بالأدلة بيساعد في توثيق الواقعة؛ لا تحذف المحادثة ولا ترسل أي صور خاصة.";
         }
 
         var recap = BuildCompactContextRecap(state);
@@ -439,9 +643,6 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
         if (!state.MentionsFinancialDemand && !state.MentionsMeetingDemand && !state.AskedDemandType)
             return "هل طلب منك لقاء أو إشي مقابل عدم النشر؟";
 
-        if (state.MentionsFinancialDemand && state.HasPaidMoney is null && !state.AskedPaidMoney)
-            return "هل دفعت أي مبلغ لهلأ؟";
-
         if (state.Platforms.Count == 0 && !state.HasPerpetratorPhone && !state.HasPerpetratorAccount && !state.AskedPlatformOrContact)
             return "على أي تطبيق أو وسيلة تواصل قاعد يبعتلك التهديدات؟";
 
@@ -450,6 +651,13 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
 
         if (state.HasSavedMessagesOrEvidence is null && !state.HasScreenshotAttachment && !state.AskedSavedEvidence)
             return "هل رسائل التهديد أو رقم/حساب الشخص محفوظين عندك؟";
+
+        if (state.HasSavedMessagesOrEvidence == true &&
+            !state.HasScreenRecording &&
+            !state.HasScreenshotAttachment &&
+            !state.AskedScreenRecording &&
+            state.LatestConfirmedSavedEvidence)
+            return "هل تمكنت من تسجيل الشاشة أو أخذ لقطات شاشة توضح التهديدات؟";
 
         return string.Empty;
     }
@@ -489,11 +697,12 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
 
         if (state.HasSexualImageThreat)
         {
+            var img = state.IsAiModifiedImage ? "صور معدّلة بالذكاء الاصطناعي" : "صور خاصة";
             items.Add(!string.IsNullOrEmpty(state.DemandedAmount)
-                ? $"ابتزاز بصور خاصة مقابل {state.DemandedAmount}"
+                ? $"ابتزاز بـ{img} مقابل {state.DemandedAmount}"
                 : state.MentionsFinancialDemand
-                    ? "ابتزاز مالي بصور خاصة"
-                    : "تهديد بنشر صور خاصة");
+                    ? $"ابتزاز مالي بـ{img}"
+                    : $"تهديد بنشر {img}");
         }
         else if (state.IsGeneralBlackmailContext)
         {
@@ -670,6 +879,10 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
         {
             ack = "ممتاز إن الرسائل وبيانات التواصل محفوظة عندك؛ لا تحذفها واحتفظ بلقطات شاشة لها.";
         }
+        else if (state.LatestConfirmedNoEvidence)
+        {
+            ack = "فهمت إنه ما في أدلة محفوظة حاليًا؛ من هسا احتفظ بأي رسالة أو لقطة شاشة جديدة بدون حذف.";
+        }
         else
         {
             ack = "وصلتني المعلومة ضمن المحادثة. استمر بعدم الرضوخ أو إرسال أي شيء إضافي.";
@@ -774,11 +987,23 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             return new IntakeAssistantReply(candidate);
         }
 
-        var recap = BuildCompactContextRecap(state);
-        var varied = string.IsNullOrEmpty(recap)
-            ? "وصلني تحديثك ضمن المحادثة، وما رح أعيد السؤال السابق. إذا عندك تفصيل إضافي حاب تضيفه، ابعته هون."
-            : $"وصلني تحديثك مع التفاصيل السابقة ({recap})، وما رح أعيد السؤال. إذا في أي تفصيل جديد حاب تضيفه، ابعته هون.";
-        return new IntakeAssistantReply(varied);
+        string[] fallbacks =
+        [
+            "وصلني تحديثك ضمن المحادثة، وما رح أعيد السؤال السابق. إذا عندك تفصيل جديد حاب تضيفه، ابعته هون.",
+            "فهمت عليك، وما في داعي تعيد التفاصيل السابقة. أنا موجود هون إذا استجد أي إشي جديد.",
+            "تمام، التفاصيل السابقة واضحة عندي. خبرني إذا بدك ترتب الخطوة الجاية أو تضيف معلومة جديدة."
+        ];
+
+        foreach (var option in fallbacks)
+        {
+            if (!state.PreviousAssistantMessages.Any(
+                    previous => string.Equals(previous, option, StringComparison.Ordinal)))
+            {
+                return new IntakeAssistantReply(option);
+            }
+        }
+
+        return new IntakeAssistantReply($"وصلتني رسالتك (تحديث رقم {state.UserTurnCount}). أنا موجود هون إذا استجد أي تفصيل جديد.");
     }
 
     private static bool IsSimpleGreeting(string message)
