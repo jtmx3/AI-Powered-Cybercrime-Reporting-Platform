@@ -11,8 +11,8 @@ public sealed class OllamaAssistantOptions
     public bool Enabled { get; set; }
     public string Endpoint { get; set; } = "http://127.0.0.1:11434";
     public string Model { get; set; } = "accp-jais:latest";
-    // Leave time for a cold local model load without allowing multi-minute hangs.
-    public int TimeoutSeconds { get; set; } = 120;
+    // Bound each local inference attempt so the bounded retry fits the UI timeout.
+    public int TimeoutSeconds { get; set; } = 60;
 
     public Uri GetValidatedEndpoint()
     {
@@ -57,37 +57,6 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
     {
         PropertyNameCaseInsensitive = true
     };
-    private static readonly JsonElement ResponseSchema = JsonDocument.Parse("""
-        {
-          "type": "object",
-          "properties": {
-            "message": { "type": "string", "maxLength": 500 },
-            "assessment": {
-              "anyOf": [
-                { "type": "null" },
-                {
-                  "type": "object",
-                  "properties": {
-                    "title": { "type": "string", "maxLength": 200 },
-                    "summary": { "type": "string", "maxLength": 1200 },
-                    "incidentType": {
-                      "type": "string",
-                      "enum": ["Blackmail", "Fraud", "AccountHacking", "IdentityTheft", "Threat", "Other"]
-                    },
-                    "riskPercentage": { "type": "number", "minimum": 0, "maximum": 100 },
-                    "riskExplanation": { "type": "string", "maxLength": 500 }
-                  },
-                  "required": ["title", "summary", "incidentType", "riskPercentage", "riskExplanation"],
-                  "additionalProperties": false
-                }
-              ]
-            }
-          },
-          "required": ["message", "assessment"],
-          "additionalProperties": false
-        }
-        """).RootElement.Clone();
-
     private readonly HttpClient _httpClient;
     private readonly OllamaAssistantOptions _options;
     private readonly ILogger<OllamaCaseIntakeAssistant> _logger;
@@ -129,8 +98,8 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
             _options.Model,
             messages,
             Stream: false,
-            Format: ResponseSchema,
-            Think: false,
+            Format: "json",
+            Think: null,
             Options: new OllamaGenerationOptions(Temperature: 0.2, NumPredict: 512));
 
         var result = await SendChatRequestAsync(endpoint, request, cancellationToken);
@@ -138,17 +107,16 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
             string.Equals(result.DoneReason, "length", StringComparison.OrdinalIgnoreCase))
         {
             _logger.LogWarning(
-                "Ollama returned empty or truncated final content. Retrying once with thinking disabled and a larger output budget. Model: {Model}. Thinking length: {ThinkingLength}. Done reason: {DoneReason}.",
+                "Ollama returned empty or truncated final content. Retrying once with a larger output budget. Model: {Model}. Thinking length: {ThinkingLength}. Done reason: {DoneReason}.",
                 _options.Model,
                 result.ThinkingLength,
                 result.DoneReason);
 
-            // Keep thinking disabled: when generation stops at the token limit,
-            // removing this setting can spend the larger retry budget on reasoning
-            // again instead of producing the final message.
+            // Match the simple JSON mode that is supported by the installed Jais
+            // model; do not force a schema or a model-specific thinking setting.
             var fallbackRequest = request with
             {
-                Think = false,
+                Think = null,
                 Options = new OllamaGenerationOptions(
                     Temperature: 0.2,
                     NumPredict: 768)
@@ -428,7 +396,7 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
         5. تنسيق الإخراج الإلزامي:
            - أعد كائن JSON واحداً فقط، دون Markdown أو نص خارجه، بهذه البنية:
              {"message":"نص الرد للمستخدم","assessment":null}
-           - عند اكتمال المعلومات، يمكن أن يكون assessment كائناً بهذه الحقول فقط. اجعل الملخص موجزاً (1200 حرف كحد أقصى) والتفسير موجزاً (500 حرف كحد أقصى):
+           - عند اكتمال المعلومات، يمكن أن يكون assessment كائناً بهذه الحقول فقط. اجعل العنوان أقل من 100 حرف، والملخص أقل من 300 حرف، والتفسير أقل من 180 حرفاً لتجنب إطالة الرد:
              {"message":"رسالة قصيرة","assessment":{"title":"عنوان موجز","summary":"ملخص الوقائع المذكورة فقط","incidentType":"Fraud","riskPercentage":50,"riskExplanation":"سبب تقدير الفرز"}}
            - incidentType يجب أن تكون واحدة فقط من: Blackmail أو Fraud أو AccountHacking أو IdentityTheft أو Threat أو Other.
            - riskPercentage رقم بين 0 و100، ولا تذكر النسبة على أنها احتمال إدانة أو وقوع جريمة.
@@ -453,7 +421,7 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
         string Model,
         IReadOnlyList<OllamaMessage> Messages,
         bool Stream,
-        JsonElement Format,
+        string Format,
         [property: JsonPropertyName("think")]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         bool? Think,

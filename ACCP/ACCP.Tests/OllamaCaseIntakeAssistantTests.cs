@@ -33,11 +33,8 @@ public sealed class OllamaCaseIntakeAssistantTests
         using var sent = JsonDocument.Parse(requestJson!);
         Assert.Equal("accp-jais:latest", sent.RootElement.GetProperty("model").GetString());
         Assert.False(sent.RootElement.GetProperty("stream").GetBoolean());
-        var schema = sent.RootElement.GetProperty("format");
-        Assert.Equal("object", schema.GetProperty("type").GetString());
-        Assert.Equal("string", schema.GetProperty("properties").GetProperty("message").GetProperty("type").GetString());
-        Assert.Equal("null", schema.GetProperty("properties").GetProperty("assessment").GetProperty("anyOf")[0].GetProperty("type").GetString());
-        Assert.False(sent.RootElement.GetProperty("think").GetBoolean());
+        Assert.Equal("json", sent.RootElement.GetProperty("format").GetString());
+        Assert.False(sent.RootElement.TryGetProperty("think", out _));
         Assert.Equal("system", sent.RootElement.GetProperty("messages")[0].GetProperty("role").GetString());
         Assert.Equal(512, sent.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32());
     }
@@ -60,7 +57,7 @@ public sealed class OllamaCaseIntakeAssistantTests
     }
 
     [Fact]
-    public async Task ReplyAsync_RetriesEmptyContentWithThinkingDisabled()
+    public async Task ReplyAsync_RetriesEmptyContentWithLargerOutputBudget()
     {
         var calls = 0;
         string? fallbackRequestJson = null;
@@ -84,7 +81,8 @@ public sealed class OllamaCaseIntakeAssistantTests
         Assert.Equal(2, calls);
         Assert.NotNull(fallbackRequestJson);
         using var fallback = JsonDocument.Parse(fallbackRequestJson!);
-        Assert.False(fallback.RootElement.GetProperty("think").GetBoolean());
+        Assert.Equal("json", fallback.RootElement.GetProperty("format").GetString());
+        Assert.False(fallback.RootElement.TryGetProperty("think", out _));
         Assert.Equal(768, fallback.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32());
     }
 
@@ -112,7 +110,8 @@ public sealed class OllamaCaseIntakeAssistantTests
         Assert.Equal(2, calls);
         Assert.NotNull(fallbackRequestJson);
         using var fallback = JsonDocument.Parse(fallbackRequestJson!);
-        Assert.False(fallback.RootElement.GetProperty("think").GetBoolean());
+        Assert.Equal("json", fallback.RootElement.GetProperty("format").GetString());
+        Assert.False(fallback.RootElement.TryGetProperty("think", out _));
         Assert.Equal(768, fallback.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32());
     }
 
@@ -149,6 +148,49 @@ public sealed class OllamaCaseIntakeAssistantTests
 
         Assert.Equal("أهلاً، احكِ لي ماذا حدث؟", reply.Message);
         Assert.Null(reply.Assessment);
+    }
+
+    [Fact]
+    public async Task ReplyAsync_PreservesRecentUserAndAssistantTurnsInRequest()
+    {
+        string? requestJson = null;
+        using var client = CreateClient(async request =>
+        {
+            requestJson = await request.Content!.ReadAsStringAsync();
+            return JsonResponse(OllamaResponse(
+                """{"message":"متى بدأ ذلك؟","assessment":null}"""));
+        });
+        var assistant = CreateAssistant(client);
+
+        await assistant.ReplyAsync(
+        [
+            new IntakeChatMessage(IntakeChatRole.User, "تم اختراق حسابي"),
+            new IntakeChatMessage(IntakeChatRole.Assistant, "أي حساب تأثر؟"),
+            new IntakeChatMessage(IntakeChatRole.User, "حساب البريد الإلكتروني")
+        ]);
+
+        Assert.NotNull(requestJson);
+        using var sent = JsonDocument.Parse(requestJson!);
+        var messages = sent.RootElement.GetProperty("messages");
+        Assert.Equal(4, messages.GetArrayLength());
+        Assert.Equal("تم اختراق حسابي", messages[1].GetProperty("content").GetString());
+        Assert.Equal("assistant", messages[2].GetProperty("role").GetString());
+        Assert.Equal("أي حساب تأثر؟", messages[2].GetProperty("content").GetString());
+        Assert.Equal("حساب البريد الإلكتروني", messages[3].GetProperty("content").GetString());
+    }
+
+    [Fact]
+    public async Task ReplyAsync_ConvertsHttpTimeoutIntoActionableError()
+    {
+        using var client = CreateClient(_ => Task.FromException<HttpResponseMessage>(
+            new OperationCanceledException("simulated timeout")));
+        var assistant = CreateAssistant(client);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            assistant.ReplyAsync(
+                [new IntakeChatMessage(IntakeChatRole.User, "مرحبا")]));
+
+        Assert.Contains("تأخر رد النموذج المحلي", exception.Message);
     }
 
     [Fact]
