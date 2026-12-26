@@ -1,6 +1,6 @@
 # ACCP Ollama Gateway (free demo bridge)
 
-This small .NET 10 gateway lets the hosted ACCP application call the existing `qwen3.5:4b-q4_K_M` Ollama model on a Windows development PC. It listens only on `127.0.0.1:11435`, forwards only validated `POST /api/chat` requests to Ollama at `127.0.0.1:11434`, requires a strong bearer secret, limits body size/output tokens/request rate, permits one active inference at a time, and does not log prompts or completions. Never expose Ollama port 11434 directly.
+This small .NET 10 gateway lets the hosted ACCP application call the existing `qwen3.5:4b-q4_K_M` Ollama model on a Windows development PC. It listens only on `127.0.0.1:11435`, forwards only validated `POST /api/chat` requests to Ollama at `127.0.0.1:11434`, requires `think: false` so reasoning is not requested, requires a strong bearer secret, limits body size/output tokens/request rate, permits one active inference at a time, and does not log prompts or completions. Never expose Ollama port 11434 directly.
 
 ## Important limitations
 
