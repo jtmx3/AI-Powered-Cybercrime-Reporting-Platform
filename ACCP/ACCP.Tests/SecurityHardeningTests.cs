@@ -1143,6 +1143,52 @@ public sealed class SecurityHardeningTests
         Assert.Contains("الطوارئ المحلية", dangerReply.Message);
     }
 
+    [Theory]
+    [InlineData("بدي أقدم بلاغ")]
+    [InlineData("بدي بلاغ رسمي")]
+    [InlineData("ما عندي إشي ثاني بدي تعمل بلاغ")]
+    [InlineData("بددي تعمل بلااغ")]
+    [InlineData("بددي تعمللي بلااغ")]
+    public async Task GuardedAssistant_ExplicitReportRequestAfterDetails_BuildsDraftCardWithoutAskingToRepeatStory(
+        string reportRequestPhrase)
+    {
+        var guarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ => new IntakeAssistantReply("غير مستخدم")),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var conversation = new List<IntakeChatMessage>
+        {
+            new(IntakeChatRole.User, "عمري 15 وفي شب بهددني بصور خاصة مقابل 800 دينار عبر واتساب وعندي الرسائل محفوظة"),
+            new(IntakeChatRole.Assistant, "وصلتني التفاصيل. هل أنت بمكان آمن هسا؟"),
+            new(IntakeChatRole.User, "نعم بمكان امن"),
+            new(IntakeChatRole.Assistant, "منيح إنك بمكان آمن هسا. هل التهديد لسه مستمر؟"),
+            new(IntakeChatRole.User, "نعم مستمر"),
+            new(IntakeChatRole.Assistant, "فهمت إن التهديد مستمر. هل في أي تفصيل إضافي؟"),
+            new(IntakeChatRole.User, reportRequestPhrase)
+        };
+
+        var reply = await guarded.ReplyAsync(conversation);
+
+        // Must offer the review card directly and NEVER ask the reporter to repeat the story.
+        Assert.Contains("مسودة أولية", reply.Message);
+        Assert.Contains("بطاقة المراجعة", reply.Message);
+        Assert.DoesNotContain("اكتبلي باختصار شو صار", reply.Message);
+        Assert.Null(reply.Assessment);
+
+        // Persisted state must build a complete requested draft containing remembered facts.
+        conversation.Add(new IntakeChatMessage(IntakeChatRole.Assistant, reply.Message));
+        var state = IntakeConversationState.Extract(conversation);
+        Assert.True(state.CanBuildRequestedReportDraft);
+        var draft = state.BuildRequestedReportDraft();
+        Assert.NotNull(draft);
+        Assert.Contains("15", draft!.Summary);
+        Assert.Contains("800 دينار", draft.Summary);
+        Assert.Contains("واتساب", draft.Summary);
+        Assert.Contains("مستمرًا", draft.Summary);
+        Assert.Contains("مكان آمن", draft.Summary);
+    }
+
     // --- End-to-End DB Encryption Verification (Raw SQL Ciphertext vs Authorized Decryption) ---
 
     [Fact]

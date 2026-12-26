@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using ACCP.Application.Chat;
+using ACCP.OllamaGateway;
 using ACCP.Web.Services.Chat;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -406,6 +407,79 @@ public sealed class OllamaCaseIntakeAssistantTests
         Assert.Equal("ما الذي حدث؟", reply.Message);
         Assert.Equal($"Bearer {apiKey}", authorization);
         Assert.Equal("https://accp-demo.trycloudflare.com/api/chat", requestUri);
+    }
+
+    [Fact]
+    public async Task ReplyAsync_UsesBearerTokenForAuthenticatedLocalGateway()
+    {
+        const string apiKey = "local-gateway-key-at-least-thirty-two-chars";
+        string? authorization = null;
+        string? requestUri = null;
+        byte[]? capturedPayload = null;
+        using var client = CreateClient(async request =>
+        {
+            authorization = request.Headers.Authorization?.ToString();
+            requestUri = request.RequestUri?.ToString();
+            capturedPayload = await request.Content!.ReadAsByteArrayAsync();
+            return JsonResponse(OllamaResponse(
+                """{"message":"هل التهديد مستمر؟","assessment":null}"""));
+        });
+        var assistant = CreateAssistant(client, new OllamaAssistantOptions
+        {
+            Endpoint = "http://127.0.0.1:11435",
+            Model = "qwen3.5:4b-q4_K_M",
+            ApiKey = apiKey
+        });
+
+        var reply = await assistant.ReplyAsync(
+            [new IntakeChatMessage(IntakeChatRole.User, "تعرضت لمحاولة احتيال عبر واتساب")]);
+
+        Assert.Equal("هل التهديد مستمر؟", reply.Message);
+        Assert.Equal($"Bearer {apiKey}", authorization);
+        Assert.Equal("http://127.0.0.1:11435/api/chat", requestUri);
+        Assert.NotNull(capturedPayload);
+        Assert.True(OllamaGatewayRequestValidator.IsAllowedChatRequest(capturedPayload!, "qwen3.5:4b-q4_K_M"));
+    }
+
+    [Fact]
+    public async Task ReplyAsync_UsesOnlyFinalContentAndNeverExposesThinkingField()
+    {
+        var rawResponse = JsonSerializer.Serialize(new
+        {
+            message = new
+            {
+                content = """{"message":"فهمت، على أي تطبيق وصلك التهديد؟","assessment":null}""",
+                thinking = "INTERNAL_REASONING_SHOULD_NEVER_REACH_REPORTER"
+            },
+            done_reason = "stop"
+        });
+        using var client = CreateClient(_ => Task.FromResult(JsonResponse(rawResponse)));
+        var assistant = CreateAssistant(client);
+
+        var reply = await assistant.ReplyAsync(
+            [new IntakeChatMessage(IntakeChatRole.User, "تعرضت لابتزاز")]);
+
+        Assert.Equal("فهمت، على أي تطبيق وصلك التهديد؟", reply.Message);
+        Assert.DoesNotContain("INTERNAL_REASONING", reply.Message);
+    }
+
+    [Fact]
+    public async Task ReplyAsync_RejectsLongThinkingWithEmptyOrTruncatedFinalContent()
+    {
+        var thinkingOnly = JsonSerializer.Serialize(new
+        {
+            message = new
+            {
+                content = "",
+                thinking = new string('ت', 500)
+            },
+            done_reason = "length"
+        });
+        using var client = CreateClient(_ => Task.FromResult(JsonResponse(thinkingOnly)));
+        var assistant = CreateAssistant(client);
+
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() => assistant.ReplyAsync(
+            [new IntakeChatMessage(IntakeChatRole.User, "تعرضت لابتزاز")]));
     }
 
     [Fact]

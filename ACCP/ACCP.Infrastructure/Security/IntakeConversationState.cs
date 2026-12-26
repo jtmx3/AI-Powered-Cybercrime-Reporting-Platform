@@ -216,13 +216,21 @@ public sealed partial class IntakeConversationState
     private static readonly string[] ExplicitReportRequestMarkers =
     [
         "ارفع بلاغ", "رفع بلاغ", "رفع البلاغ", "قدم البلاغ", "تقديم البلاغ", "تقديم بلاغ",
-        "بدي اشتكي", "اريد تقديم شكوى", "تقديم شكوى", "ابغى اقدم بلاغ", "بدي اقدم بلاغ",
+        "بدي اشتكي", "اريد تقديم شكوى", "تقديم شكوى", "بدي اقدم شكوى", "ابغى اقدم بلاغ", "بدي اقدم بلاغ",
         "بدي اقدم بلاغ رسمي", "بدي بلاغ رسمي", "بدي بلاغ", "بدي شكوى",
-        "بدي تعمل بلاغ", "بدي تعمللي بلاغ",
+        "بدي تعمل بلاغ", "بدي تعمللي بلاغ", "بدي تعملي بلاغ", "بدي ترفع بلاغ", "بدي نرفع بلاغ",
+        "بدي نعمل بلاغ", "بدي اسوي بلاغ", "بدي تسوي بلاغ", "بدي تسويلي بلاغ",
+        "اعملي بلاغ", "تعملي بلاغ", "افتح بلاغ", "بدي افتح بلاغ",
         "بدي ارفع بلاغ", "بدي اعمل بلاغ", "بدي بلاغ للشرطة", "بلاغ للشرطة",
         "بلاغ للشرطه", "بلاغ للبوليس", "اعمل بلاغ للشرطة", "اعمل بلاغ للشرطه",
         "بدي اروح للشرطة", "بدي اروح للشرطه", "جهز البلاغ", "جهزلي البلاغ"
     ];
+
+    private static readonly string[] CompactedExplicitReportRequestMarkers =
+        ExplicitReportRequestMarkers
+            .Select(CollapseRepeatedLetters)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
 
     private static readonly string[] ConfirmConsentMarkers =
     [
@@ -787,7 +795,7 @@ public sealed partial class IntakeConversationState
                 state.IsFraudContext = true;
             if (ContainsAny(normalized, "انتحال", "ينتحل", "هوية مزيفة", "هويه مزيفه", "حساب مزيف", "impersonat"))
                 state.IsImpersonationContext = true;
-            if (ContainsAny(normalized, "اختراق", "تهكير", "دخل على حساب", "حسابي انسرق", "hacked"))
+            if (ContainsAny(normalized, "اختراق", "تهكير", "دخل على حساب", "حسابي انسرق", "انسرق حسابي", "سرق حسابي", "استولى على حسابي", "غير كلمة السر", "غير باسورد", "hacked"))
                 state.IsHackingContext = true;
             if (ContainsAny(normalized, "هدد", "بهدد", "تهديد", "threat"))
                 state.IsGeneralThreatContext = true;
@@ -816,7 +824,8 @@ public sealed partial class IntakeConversationState
             not IntakeReportWorkflowState.ReportSubmitted &&
         (HasSexualImageThreat || IsGeneralBlackmailContext || IsFraudContext ||
          IsHackingContext || IsImpersonationContext || IsGeneralThreatContext ||
-         IsHarassmentContext);
+         IsHarassmentContext || MentionsFinancialDemand || MentionsPublishingThreat ||
+         HasIntimateImageMention);
 
     public IntakeFormalReportDraft? BuildRequestedReportDraft()
     {
@@ -1156,11 +1165,11 @@ public sealed partial class IntakeConversationState
         if (ContainsAny(normalized, ExplicitReportRequestMarkers))
             return true;
 
-        // Arabic chat commonly elongates letters for emphasis/typos (e.g. «بددي بلااغ»).
+        // Arabic chat commonly elongates letters for emphasis/typos (e.g. «بددي تعمل بلااغ», «بددي تعمللي بلااغ»).
         // Collapse repeated letters only for intent matching; preserve original transcript text.
         var compact = CollapseRepeatedLetters(normalized);
         return !string.Equals(compact, normalized, StringComparison.Ordinal) &&
-               ContainsAny(compact, ExplicitReportRequestMarkers);
+               ContainsAny(compact, CompactedExplicitReportRequestMarkers);
     }
 
     private static string CollapseRepeatedLetters(string value)

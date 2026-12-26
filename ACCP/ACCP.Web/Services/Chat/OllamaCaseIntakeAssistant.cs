@@ -249,7 +249,7 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
                 Content = JsonContent.Create(request)
             };
 
-            if (!endpoint.IsLoopback)
+            if (!endpoint.IsLoopback || OllamaAssistantOptions.IsStrongApiKey(_options.ApiKey))
                 httpRequest.Headers.Authorization =
                     new AuthenticationHeaderValue("Bearer", _options.ApiKey);
 
