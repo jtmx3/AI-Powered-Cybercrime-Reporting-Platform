@@ -77,10 +77,10 @@ public sealed partial class IntakeConversationState
     ];
 
     private static readonly string[] ThreatMarkers =
-        ["هدد", "بهدد", "تهديد", "نشر", "ينشر", "يفضح", "ابتزاز", "blackmail"];
+        ["هدد", "بهدد", "يهدد", "تهديد", "نشر", "ينشر", "يفضح", "ابتزاز", "ابتز", "يبتز", "ببتز", "blackmail"];
 
     private static readonly string[] PublishingThreatMarkers =
-        ["نشر", "ينشر", "انشر", "فضح", "يفضح", "نشرهم", "ينشرهم", "نشر صوري", "نشر صور"];
+        ["نشر", "ينشر", "ينمشر", "انشر", "فضح", "يفضح", "نشرهم", "ينشرهم", "نشر صوري", "نشر صور"];
 
     private static readonly string[] MeetingMarkers =
         ["فندق", "نتلاقى", "نتقابل", "نلتقي", "لقاء", "موعد"];
@@ -217,6 +217,8 @@ public sealed partial class IntakeConversationState
     [
         "ارفع بلاغ", "رفع بلاغ", "رفع البلاغ", "قدم البلاغ", "تقديم البلاغ", "تقديم بلاغ",
         "بدي اشتكي", "اريد تقديم شكوى", "تقديم شكوى", "ابغى اقدم بلاغ", "بدي اقدم بلاغ",
+        "بدي اقدم بلاغ رسمي", "بدي بلاغ رسمي", "بدي بلاغ", "بدي شكوى",
+        "بدي تعمل بلاغ", "بدي تعمللي بلاغ",
         "بدي ارفع بلاغ", "بدي اعمل بلاغ", "بدي بلاغ للشرطة", "بلاغ للشرطة",
         "بلاغ للشرطه", "بلاغ للبوليس", "اعمل بلاغ للشرطة", "اعمل بلاغ للشرطه",
         "بدي اروح للشرطة", "بدي اروح للشرطه", "جهز البلاغ", "جهزلي البلاغ"
@@ -684,7 +686,7 @@ public sealed partial class IntakeConversationState
 
             // 10. Report consent, confirmation, and withdrawal lifecycle
             var turnWithdrewConsent = ContainsAny(normalized, WithdrawConsentMarkers);
-            var turnExplicitReportRequest = !turnWithdrewConsent && ContainsAny(normalized, ExplicitReportRequestMarkers);
+            var turnExplicitReportRequest = !turnWithdrewConsent && IsExplicitReportRequest(normalized);
             var turnConfirmsConsent = !turnWithdrewConsent && ContainsAny(normalized, ConfirmConsentMarkers);
             var matchedConsentToken = string.Empty;
             var hasConsentToken = !turnWithdrewConsent && TryDetectConsentToken(normalized, out matchedConsentToken);
@@ -779,7 +781,7 @@ public sealed partial class IntakeConversationState
             }
 
             // 14. Non-image incident classifications (for stateful fallback)
-            if (ContainsAny(normalized, "ابتزاز", "نشر صوري", "نشر صور", "تهديد بنشر", "صوري", "صور خاصة", "صور خاصه", "blackmail"))
+            if (ContainsAny(normalized, "ابتزاز", "ابتز", "يبتز", "ببتز", "نشر صوري", "نشر صور", "تهديد بنشر", "صوري", "صور خاصة", "صور خاصه", "blackmail"))
                 state.IsGeneralBlackmailContext = true;
             if (ContainsAny(normalized, "احتيال", "نصب", "تحويل", "سرق مالي", "phishing", "scam"))
                 state.IsFraudContext = true;
@@ -1144,7 +1146,38 @@ public sealed partial class IntakeConversationState
             "هل ترغب بتقديم بلاغ رسمي",
             "هل ترغب بتقديم بلاغ للجهات المختصة",
             "هل ترغب بتقديم بلاغ للجهات المختصه",
-            "هل تريد تقديم بلاغ رسمي");
+            "هل تريد تقديم بلاغ رسمي") ||
+        (ContainsAny(normalizedAssistant, "مسودة", "المسودة", "المسوده") &&
+         ContainsAny(normalizedAssistant, "بطاقة المراجعة", "بطاقة المراجعه") &&
+         ContainsAny(normalizedAssistant, "بلاغ"));
+
+    private static bool IsExplicitReportRequest(string normalized)
+    {
+        if (ContainsAny(normalized, ExplicitReportRequestMarkers))
+            return true;
+
+        // Arabic chat commonly elongates letters for emphasis/typos (e.g. «بددي بلااغ»).
+        // Collapse repeated letters only for intent matching; preserve original transcript text.
+        var compact = CollapseRepeatedLetters(normalized);
+        return !string.Equals(compact, normalized, StringComparison.Ordinal) &&
+               ContainsAny(compact, ExplicitReportRequestMarkers);
+    }
+
+    private static string CollapseRepeatedLetters(string value)
+    {
+        if (value.Length < 2)
+            return value;
+
+        var builder = new StringBuilder(value.Length);
+        foreach (var character in value)
+        {
+            if (builder.Length > 0 && char.IsLetter(character) && builder[^1] == character)
+                continue;
+            builder.Append(character);
+        }
+
+        return builder.ToString();
+    }
 
     private static bool IsNoMoreDetailsTurn(string normalized, QuestionTopic lastAssistantTopic)
     {

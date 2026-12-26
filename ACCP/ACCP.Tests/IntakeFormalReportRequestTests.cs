@@ -69,6 +69,39 @@ public sealed class IntakeFormalReportRequestTests
     }
 
     [Fact]
+    public void RealConversationWithColloquialThreatAndTypingErrorsBuildsDraftAndAcceptsReviewConsent()
+    {
+        const string incident =
+            "مرحبا ان اكنت على علاقه مع شب و صار بينا حب و هو معو صور الي صار يبتزني فيهم انه بدو ينمشرهم و انا خايف كثير انو اهلي يعرفو ومتا معي مصاري اعطيه";
+        var history = new List<IntakeChatMessage>
+        {
+            new(IntakeChatRole.User, incident),
+            new(IntakeChatRole.Assistant, "أهلاً، احكيلي شو صار باختصار وعلى أي تطبيق؟"),
+            new(IntakeChatRole.User, "الي صار حكيتو فوق و صار على واتس اب"),
+            new(IntakeChatRole.Assistant, "تمام، وصلتني إنه على واتساب. ما رح تحتاج تعيد القصة."),
+            new(IntakeChatRole.User, "بدي اقدم بلاغ"),
+            new(IntakeChatRole.Assistant, "جهزتلك مسودة بلاغ للمراجعة تحت المحادثة، وما رح تنرسل إلا بعد موافقتك من بطاقة المراجعة."),
+            new(IntakeChatRole.User, "موافق")
+        };
+
+        var state = IntakeConversationState.Extract(history);
+
+        Assert.True(state.HasSexualImageThreat);
+        Assert.True(state.MentionsPublishingThreat);
+        Assert.True(state.HasExplicitReportRequest);
+        Assert.Equal(IntakeUserIntent.ReportConsent, state.LatestIntent);
+        Assert.NotNull(state.BuildRequestedReportDraft());
+
+        var typoRequest = IntakeConversationState.Extract(
+        [
+            new(IntakeChatRole.User, incident),
+            new(IntakeChatRole.User, "بددي تعمل بلااغ")
+        ]);
+        Assert.Equal(IntakeUserIntent.RequestFormalReport, typoRequest.LatestIntent);
+        Assert.NotNull(typoRequest.BuildRequestedReportDraft());
+    }
+
+    [Fact]
     public void AmbiguousChatAgreementDoesNotTurnReportRequestIntoFinalConsent()
     {
         var state = IntakeConversationState.Extract(
