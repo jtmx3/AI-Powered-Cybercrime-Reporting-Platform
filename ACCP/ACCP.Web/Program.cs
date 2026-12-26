@@ -496,6 +496,16 @@ builder.Services.AddHttpClient<OllamaCaseIntakeAssistant>((serviceProvider, clie
     client.BaseAddress = options.GetValidatedEndpoint();
     client.Timeout = TimeSpan.FromSeconds(options.TimeoutSeconds);
 });
+builder.Services.AddHttpClient<OllamaIntakeImageAnalyzer>((serviceProvider, client) =>
+{
+    var options = serviceProvider
+        .GetRequiredService<IOptions<OllamaAssistantOptions>>()
+        .Value;
+    client.BaseAddress = options.GetValidatedEndpoint();
+    client.Timeout = Timeout.InfiniteTimeSpan;
+});
+builder.Services.AddScoped<IIntakeImageAnalyzer>(serviceProvider =>
+    serviceProvider.GetRequiredService<OllamaIntakeImageAnalyzer>());
 builder.Services.AddScoped<ICaseIntakeAssistant>(sp =>
 {
     var ollamaOptions = sp

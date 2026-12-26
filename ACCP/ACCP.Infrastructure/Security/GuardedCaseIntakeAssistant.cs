@@ -55,7 +55,7 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
         }
         else if (IsCoercedSexualImageMeeting(isolatedConversation))
         {
-            reply = CreateCoercedMeetingReply();
+            reply = CreateCoercedMeetingResponse(isolatedConversation);
         }
         else if (isolatedConversation.Count == 1 &&
             isolatedConversation[0].Role == IntakeChatRole.User)
@@ -133,7 +133,7 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
         if (HasSexualImageThreat(conversation))
         {
             if (IsCoercedSexualImageMeeting(conversation))
-                return CreateCoercedMeetingReply();
+                return CreateCoercedMeetingResponse(conversation);
 
             var scenarioTurn = ScenarioTurn(
                 "صور", "صورة", "عاري", "عاريه", "عارية", "حميمة", "حميمه", "ابتزاز");
@@ -250,9 +250,48 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
     private static bool IsCoercedSexualImageMeeting(
         IReadOnlyList<IntakeChatMessage> conversation) =>
         HasSexualImageThreat(conversation) &&
-        ContainsAny(
-            GetReporterContext(conversation),
-            "فندق", "نتلاقى", "نتقابل", "نلتقي", "لقاء", "موعد");
+        ContainsAny(GetReporterContext(conversation), MeetingMarkers);
+
+    private static readonly string[] MeetingMarkers =
+        ["فندق", "نتلاقى", "نتقابل", "نلتقي", "لقاء", "موعد"];
+
+    private static IntakeAssistantReply CreateCoercedMeetingResponse(
+        IReadOnlyList<IntakeChatMessage> conversation)
+    {
+        var userTurns = conversation
+            .Where(message => message.Role == IntakeChatRole.User)
+            .ToArray();
+        var latestMessage = userTurns[^1].Content;
+        var firstMeetingMention = ContainsAny(latestMessage, MeetingMarkers) &&
+            !userTurns[..^1].Any(message => ContainsAny(message.Content, MeetingMarkers));
+
+        if (firstMeetingMention)
+            return CreateCoercedMeetingReply();
+
+        if (ContainsAny(
+            latestMessage,
+            "حكيتلك فوق", "حكتلك فوق", "حكيت لك فوق", "حكت لك فوق",
+            "قلتلك فوق", "قلت لك فوق", "حكيتلك", "حكيت لك", "قلتلك", "قلت لك"))
+        {
+            return new IntakeAssistantReply(
+                "معك حق، وضّحت إن الشخص قريبك وإن حكي الموضوع مع الأهل بخوّفك. بعتذر عن تكرار السؤال؛ ما في داعي لأي لقاء تحت الضغط أو إرسال صور أو معلومات إضافية.");
+        }
+
+        if (ContainsAny(latestMessage, "شو أعمل", "شو اعمل", "ماذا أفعل", "ماذا افعل", "كيف أتصرف", "كيف اتصرف"))
+        {
+            return new IntakeAssistantReply(
+                "الأهم هسا عدم الذهاب لأي لقاء تحت التهديد أو إرسال صور ومعلومات إضافية. خلي الرسائل واسم الحساب محفوظين، واستعن بشخص موثوق يكون قريب. إذا في خطر مباشر، الانتقال لمكان آمن وطلب المساعدة المحلية أولى.");
+        }
+
+        if (ContainsAny(latestMessage, "خايف", "خايفة", "خايفه", "أهلي", "اهلي", "قريبي", "قريبتي"))
+        {
+            return new IntakeAssistantReply(
+                "خوفك من ردة فعل الأهل مفهوم، خصوصًا إنه من العيلة. مش لازم تكون البداية معهم؛ ممكن الاستعانة بشخص موثوق خارج العائلة، مثل صديق أو مرشد جامعي. في حدا موثوق ممكن تتواصل معه اليوم؟");
+        }
+
+        return new IntakeAssistantReply(
+            "سمعتك. ما في داعي لأي لقاء أو تفاوض أو إرسال صور أو معلومات إضافية، وخلي الرسائل محفوظة. في حدا موثوق ممكن تتواصل معه ليكون قريب منك؟");
+    }
 
     private static IntakeAssistantReply CreateCoercedMeetingReply() =>
         new(

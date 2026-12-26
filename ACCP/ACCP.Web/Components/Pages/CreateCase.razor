@@ -512,9 +512,9 @@
                                 <div class="attach-popover" role="menu" aria-label="خيارات الإرفاق" @onclick="CloseAttachMenu">
                                     <button type="button"
                                             role="menuitem"
-                                            class="attach-option @(AtTurnFileLimit ? "is-disabled" : string.Empty)"
-                                            disabled="@AtTurnFileLimit"
-                                            onclick="(function(){var el=document.getElementById('chat-image-input');if(el){el.value='';el.click();}})()">
+                                            class="attach-option @(AtTurnFileLimit || busy || isReadingFiles ? "is-disabled" : string.Empty)"
+                                            disabled="@(AtTurnFileLimit || busy || isReadingFiles)"
+                                            data-chat-file-input="chat-image-input">
                                         <i class="bi bi-image" aria-hidden="true"></i>
                                         <span class="attach-option-text">
                                             <strong>رفع صورة</strong>
@@ -524,9 +524,9 @@
 
                                     <button type="button"
                                             role="menuitem"
-                                            class="attach-option @(AtTurnFileLimit ? "is-disabled" : string.Empty)"
-                                            disabled="@AtTurnFileLimit"
-                                            onclick="(function(){var el=document.getElementById('chat-audio-input');if(el){el.value='';el.click();}})()">
+                                            class="attach-option @(AtTurnFileLimit || busy || isReadingFiles ? "is-disabled" : string.Empty)"
+                                            disabled="@(AtTurnFileLimit || busy || isReadingFiles)"
+                                            data-chat-file-input="chat-audio-input">
                                         <i class="bi bi-file-earmark-music" aria-hidden="true"></i>
                                         <span class="attach-option-text">
                                             <strong>رفع ملف صوتي</strong>
@@ -536,9 +536,9 @@
 
                                     <button type="button"
                                             role="menuitem"
-                                            class="attach-option @(AtTurnFileLimit ? "is-disabled" : string.Empty)"
-                                            disabled="@AtTurnFileLimit"
-                                            onclick="(function(){var el=document.getElementById('chat-pdf-input');if(el){el.value='';el.click();}})()">
+                                            class="attach-option @(AtTurnFileLimit || busy || isReadingFiles ? "is-disabled" : string.Empty)"
+                                            disabled="@(AtTurnFileLimit || busy || isReadingFiles)"
+                                            data-chat-file-input="chat-pdf-input">
                                         <i class="bi bi-file-earmark-pdf" aria-hidden="true"></i>
                                         <span class="attach-option-text">
                                             <strong>رفع ملف PDF</strong>
@@ -705,7 +705,7 @@
             {
                 mediaModule = await JS.InvokeAsync<IJSObjectReference>(
                     "import",
-                    "./js/wathiq-chat-media.js?v=wathiq11");
+                    "./js/wathiq-chat-media.js?v=wathiq12");
                 dotNetRef = DotNetObjectReference.Create(this);
             }
             catch { }

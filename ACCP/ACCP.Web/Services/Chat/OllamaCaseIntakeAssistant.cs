@@ -13,9 +13,11 @@ public sealed class OllamaAssistantOptions
     public bool Enabled { get; set; }
     public string Endpoint { get; set; } = "http://127.0.0.1:11434";
     public string Model { get; set; } = "accp-jais:latest";
+    public string VisionModel { get; set; } = "qwen3.5:4b-q4_K_M";
     public string ApiKey { get; set; } = string.Empty;
     // The assistant applies a shorter hard cap so a slow local model cannot stall intake.
     public int TimeoutSeconds { get; set; } = 8;
+    public int VisionTimeoutSeconds { get; set; } = 28;
 
     public bool HasSecureEndpoint
     {

@@ -13,6 +13,14 @@ public sealed record IntakeAttachmentInfo(
     int? DurationSeconds,
     DateTime CreatedAtUtc);
 
+public sealed record IntakeVisionImage(string ContentType, byte[] Data);
+
+public static class IntakeVisionImageLimits
+{
+    public const int MaximumImages = 2;
+    public const int MaximumTotalBytes = 4 * 1024 * 1024;
+}
+
 public interface IIntakeAttachmentService
 {
     Task<IntakeAttachmentInfo> SaveAsync(
@@ -25,6 +33,11 @@ public interface IIntakeAttachmentService
 
     Task<IReadOnlyList<IntakeAttachmentInfo>> ListByConversationAsync(
         Guid conversationId,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<IntakeVisionImage>> ReadImagesForMessageAsync(
+        Guid conversationId,
+        Guid messageId,
         CancellationToken cancellationToken = default);
 
     Task<int> CopyConversationAttachmentsToCaseEvidenceAsync(

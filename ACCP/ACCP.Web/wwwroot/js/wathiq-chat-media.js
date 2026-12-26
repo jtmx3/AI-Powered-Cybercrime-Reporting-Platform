@@ -103,6 +103,24 @@ export function initChatHelpers(dropZoneSelector, imageInputId, audioInputId, pd
 
     const dropZone = document.querySelector(dropZoneSelector);
     if (dropZone) {
+        const onFilePickerClick = (event) => {
+            const trigger = event.target instanceof Element
+                ? event.target.closest("[data-chat-file-input]")
+                : null;
+            if (!trigger || !dropZone.contains(trigger)) return;
+
+            event.preventDefault();
+            event.stopPropagation();
+            if (trigger.disabled) return;
+
+            const input = document.getElementById(trigger.dataset.chatFileInput);
+            if (!input || input.disabled) return;
+            input.value = "";
+            input.click();
+        };
+        dropZone.addEventListener("click", onFilePickerClick);
+        state.cleanups.push(() => dropZone.removeEventListener("click", onFilePickerClick));
+
         let dragDepth = 0;
 
         const onDragEnter = (e) => {

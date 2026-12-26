@@ -344,6 +344,59 @@ public sealed class SecurityHardeningTests
     }
 
     [Fact]
+    public async Task GuardedAssistant_RespondsToLatestTurnAfterCoercedMeetingWithoutRepeatingSafetyQuestion()
+    {
+        var providerCalls = 0;
+        var guarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ =>
+            {
+                providerCalls++;
+                return new IntakeAssistantReply("رد النموذج غير المتوقع.");
+            }),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+        var conversation = new List<IntakeChatMessage>
+        {
+            new(IntakeChatRole.User, "معه صور إلي وأنا عاريه وهددني بالنشر")
+        };
+
+        var firstReply = await guarded.ReplyAsync(conversation);
+        conversation.Add(new IntakeChatMessage(IntakeChatRole.Assistant, firstReply.Message));
+        conversation.Add(new IntakeChatMessage(IntakeChatRole.User, "طلب مني نتلاقى بفندق عشان ما ينشر الصور"));
+
+        var meetingReply = await guarded.ReplyAsync(conversation);
+        Assert.Contains("ما في داعي لأي لقاء تحت التهديد", meetingReply.Message);
+        Assert.Contains("هل هو قريب منك أو بعرف مكانك هسا؟", meetingReply.Message);
+        conversation.Add(new IntakeChatMessage(IntakeChatRole.Assistant, meetingReply.Message));
+        conversation.Add(new IntakeChatMessage(IntakeChatRole.User, "هو قريبي وانا خايف احكي ل اهلي عشان معو صوري"));
+
+        var thirdReply = await guarded.ReplyAsync(conversation);
+        Assert.Contains("خوفك من ردة فعل الأهل مفهوم", thirdReply.Message);
+        Assert.Contains("مش لازم تكون البداية معهم", thirdReply.Message);
+        Assert.Contains("شخص موثوق خارج العائلة", thirdReply.Message);
+        Assert.Contains("في حدا موثوق ممكن تتواصل معه اليوم؟", thirdReply.Message);
+        Assert.DoesNotContain("هل هو قريب منك أو بعرف مكانك هسا؟", thirdReply.Message);
+        Assert.Null(thirdReply.Assessment);
+
+        conversation.Add(new IntakeChatMessage(IntakeChatRole.Assistant, thirdReply.Message));
+        conversation.Add(new IntakeChatMessage(IntakeChatRole.User, "شو أعمل؟"));
+        var whatToDoReply = await guarded.ReplyAsync(conversation);
+        Assert.Contains("عدم الذهاب لأي لقاء", whatToDoReply.Message);
+        Assert.Contains("الرسائل واسم الحساب محفوظين", whatToDoReply.Message);
+        Assert.DoesNotContain("هل هو قريب منك أو بعرف مكانك هسا؟", whatToDoReply.Message);
+        Assert.Null(whatToDoReply.Assessment);
+
+        conversation.Add(new IntakeChatMessage(IntakeChatRole.Assistant, whatToDoReply.Message));
+        conversation.Add(new IntakeChatMessage(IntakeChatRole.User, "حكتلك فوق"));
+        var acknowledgmentReply = await guarded.ReplyAsync(conversation);
+        Assert.Contains("معك حق", acknowledgmentReply.Message);
+        Assert.Contains("بعتذر عن تكرار السؤال", acknowledgmentReply.Message);
+        Assert.DoesNotContain("هل هو قريب منك أو بعرف مكانك هسا؟", acknowledgmentReply.Message);
+        Assert.Null(acknowledgmentReply.Assessment);
+        Assert.Equal(0, providerCalls);
+    }
+
+    [Fact]
     public async Task GuardedAssistant_RecognizesNudeImageThreatWithoutGenericEmergencyWarning()
     {
         var providerCalls = 0;

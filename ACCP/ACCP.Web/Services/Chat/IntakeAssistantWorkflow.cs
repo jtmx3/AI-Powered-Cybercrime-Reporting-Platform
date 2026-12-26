@@ -15,15 +15,24 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
     private readonly IServiceScopeFactory _scopes;
     private readonly CaseAuthorizationService _authorization;
     private readonly ICaseIntakeAssistant _assistant;
+    private readonly IIntakeAttachmentService _attachments;
+    private readonly IIntakeImageAnalyzer _imageAnalyzer;
+    private readonly ILogger<IntakeAssistantWorkflow> _logger;
 
     public IntakeAssistantWorkflow(
         IServiceScopeFactory scopes,
         CaseAuthorizationService authorization,
-        ICaseIntakeAssistant assistant)
+        ICaseIntakeAssistant assistant,
+        IIntakeAttachmentService attachments,
+        IIntakeImageAnalyzer imageAnalyzer,
+        ILogger<IntakeAssistantWorkflow> logger)
     {
         _scopes = scopes;
         _authorization = authorization;
         _assistant = assistant;
+        _attachments = attachments;
+        _imageAnalyzer = imageAnalyzer;
+        _logger = logger;
     }
 
     public async Task<IntakeAssistantTurn> ReplyAsync(
@@ -58,7 +67,7 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
 
                 if (cached is not null)
                     return new ReplySnapshot(
-                        reporterId, 0, [], [], cached);
+                        reporterId, reporterMessage.Id, 0, [], [], cached);
 
                 RequireOpen(conversation);
                 RequireLatestReporter(messages, reporterMessage);
@@ -83,6 +92,7 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
 
                 return new ReplySnapshot(
                     reporterId,
+                    reporterMessage.Id,
                     reporterMessage.SequenceNumber,
                     conversation.RowVersion.ToArray(),
                     history,
@@ -93,9 +103,15 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
         if (snapshot.Cached is not null)
             return snapshot.Cached;
 
+        var historyWithImageContext = await AddCurrentMessageImageContextAsync(
+            conversationId,
+            snapshot.ReporterMessageId,
+            snapshot.History,
+            cancellationToken);
+
         // استدعاء المساعد خارج معاملة قاعدة البيانات.
         var reply = await _assistant.ReplyAsync(
-            snapshot.History,
+            historyWithImageContext,
             cancellationToken);
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -204,6 +220,51 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
                         : ToAssessment(assessment));
             },
             cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<IntakeChatMessage>> AddCurrentMessageImageContextAsync(
+        Guid conversationId,
+        Guid reporterMessageId,
+        IReadOnlyList<IntakeChatMessage> history,
+        CancellationToken cancellationToken)
+    {
+        string? analysis = null;
+
+        try
+        {
+            var images = await _attachments.ReadImagesForMessageAsync(
+                conversationId,
+                reporterMessageId,
+                cancellationToken);
+
+            if (images.Count == 0)
+                return history;
+
+            analysis = await _imageAnalyzer.AnalyzeAsync(images, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(
+                "Image context is unavailable for the current intake message. Error type: {ErrorType}.",
+                exception.GetType().Name);
+        }
+
+        var current = history[^1];
+        var context = string.IsNullOrWhiteSpace(analysis)
+            ? "[ملاحظة نظام: أُرفقت صورة، لكن تعذّر تحليلها آلياً. لا تخمّن محتواها؛ اطلب من المبلّغ وصف النص أو التفاصيل الظاهرة عند الحاجة.]"
+            : "[تحليل آلي غير مؤكد للصورة — قد يخطئ النموذج؛ تعامل معه كقرينة أولية فقط ولا تعتبره حقيقة مؤكدة أو تستنتج منه هوية أو ذنباً.\n" + analysis.Trim() + "\n]";
+
+        var updated = history.ToArray();
+        updated[^1] = current with { Content = current.Content + "\n\n" + context };
+        return updated;
     }
 
     public Task<IntakeAssessmentInfo?> GetCurrentAssessmentAsync(
@@ -478,6 +539,7 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
 
     private sealed record ReplySnapshot(
         Guid ReporterId,
+        Guid ReporterMessageId,
         long BasedOnSequenceNumber,
         byte[] RowVersion,
         IReadOnlyList<IntakeChatMessage> History,
