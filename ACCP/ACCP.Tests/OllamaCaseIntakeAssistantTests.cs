@@ -36,11 +36,11 @@ public sealed class OllamaCaseIntakeAssistantTests
         Assert.Equal("json", sent.RootElement.GetProperty("format").GetString());
         Assert.False(sent.RootElement.GetProperty("think").GetBoolean());
         Assert.Equal("system", sent.RootElement.GetProperty("messages")[0].GetProperty("role").GetString());
-        Assert.Equal(512, sent.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32());
+        Assert.Equal(192, sent.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32());
     }
 
     [Fact]
-    public async Task ReplyAsync_RejectsEmptyMessageContent()
+    public async Task ReplyAsync_RejectsEmptyContentWithoutSecondModelCall()
     {
         var calls = 0;
         using var client = CreateClient(_ =>
@@ -53,87 +53,42 @@ public sealed class OllamaCaseIntakeAssistantTests
         await Assert.ThrowsAnyAsync<InvalidOperationException>(() => assistant.ReplyAsync(
             [new IntakeChatMessage(IntakeChatRole.User, "مرحبا")]));
 
-        Assert.Equal(2, calls);
+        Assert.Equal(1, calls);
     }
 
     [Fact]
-    public async Task ReplyAsync_RetriesEmptyContentWithLargerOutputBudget()
-    {
-        var calls = 0;
-        string? fallbackRequestJson = null;
-        using var client = CreateClient(async request =>
-        {
-            calls++;
-            var requestJson = await request.Content!.ReadAsStringAsync();
-            if (calls == 1)
-                return JsonResponse(OllamaResponse(""));
-
-            fallbackRequestJson = requestJson;
-            return JsonResponse(OllamaResponse(
-                """{"message":"أهلاً، احكِ لي ماذا حدث؟","assessment":null}"""));
-        });
-        var assistant = CreateAssistant(client);
-
-        var reply = await assistant.ReplyAsync(
-            [new IntakeChatMessage(IntakeChatRole.User, "مرحبا")]);
-
-        Assert.Equal("أهلاً، احكِ لي ماذا حدث؟", reply.Message);
-        Assert.Equal(2, calls);
-        Assert.NotNull(fallbackRequestJson);
-        using var fallback = JsonDocument.Parse(fallbackRequestJson!);
-        Assert.Equal("json", fallback.RootElement.GetProperty("format").GetString());
-        Assert.False(fallback.RootElement.GetProperty("think").GetBoolean());
-        Assert.Equal(768, fallback.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32());
-    }
-
-    [Fact]
-    public async Task ReplyAsync_RetriesOnceWhenOllamaStopsAtTokenLimit()
-    {
-        var calls = 0;
-        string? fallbackRequestJson = null;
-        using var client = CreateClient(async request =>
-        {
-            calls++;
-            if (calls == 1)
-                return JsonResponse(OllamaResponse("{\"message\":\"تهديد وطلب مال", "length"));
-
-            fallbackRequestJson = await request.Content!.ReadAsStringAsync();
-            return JsonResponse(OllamaResponse(
-                """{"message":"هل ما زال التهديد مستمراً؟","assessment":null}"""));
-        });
-        var assistant = CreateAssistant(client);
-
-        var reply = await assistant.ReplyAsync(
-            [new IntakeChatMessage(IntakeChatRole.User, "هددني وطلب مالاً")]);
-
-        Assert.Equal("هل ما زال التهديد مستمراً؟", reply.Message);
-        Assert.Equal(2, calls);
-        Assert.NotNull(fallbackRequestJson);
-        using var fallback = JsonDocument.Parse(fallbackRequestJson!);
-        Assert.Equal("json", fallback.RootElement.GetProperty("format").GetString());
-        Assert.False(fallback.RootElement.GetProperty("think").GetBoolean());
-        Assert.Equal(768, fallback.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32());
-    }
-
-    [Fact]
-    public async Task ReplyAsync_RetriesWhenOllamaContentHasUnexpectedJsonType()
+    public async Task ReplyAsync_RejectsTruncatedOutputWithoutRetryingSlowly()
     {
         var calls = 0;
         using var client = CreateClient(_ =>
         {
             calls++;
-            var body = calls == 1
-                ? """{"message":{"content":42}}"""
-                : OllamaResponse("""{"message":"تم الاستماع إليك.","assessment":null}""");
+            return Task.FromResult(JsonResponse(OllamaResponse("{\"message\":\"تهديد وطلب مال", "length")));
+        });
+        var assistant = CreateAssistant(client);
+
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() => assistant.ReplyAsync(
+            [new IntakeChatMessage(IntakeChatRole.User, "هددني وطلب مالاً")]));
+
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task ReplyAsync_RejectsUnexpectedContentTypeWithoutSecondModelCall()
+    {
+        var calls = 0;
+        using var client = CreateClient(_ =>
+        {
+            calls++;
+            var body = """{"message":{"content":42}}""";
             return Task.FromResult(JsonResponse(body));
         });
         var assistant = CreateAssistant(client);
 
-        var reply = await assistant.ReplyAsync(
-            [new IntakeChatMessage(IntakeChatRole.User, "مرحبا")]);
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() => assistant.ReplyAsync(
+            [new IntakeChatMessage(IntakeChatRole.User, "مرحبا")]));
 
-        Assert.Equal("تم الاستماع إليك.", reply.Message);
-        Assert.Equal(2, calls);
+        Assert.Equal(1, calls);
     }
 
     [Fact]
@@ -177,6 +132,39 @@ public sealed class OllamaCaseIntakeAssistantTests
         Assert.Equal("assistant", messages[2].GetProperty("role").GetString());
         Assert.Equal("أي حساب تأثر؟", messages[2].GetProperty("content").GetString());
         Assert.Equal("حساب البريد الإلكتروني", messages[3].GetProperty("content").GetString());
+    }
+
+    [Fact]
+    public async Task ReplyAsync_SendsOnlyRecentHistoryWithinCharacterBudget()
+    {
+        string? requestJson = null;
+        using var client = CreateClient(async request =>
+        {
+            requestJson = await request.Content!.ReadAsStringAsync();
+            return JsonResponse(OllamaResponse(
+                """{"message":"هل وصلتك رسالة أخرى؟","assessment":null}"""));
+        });
+        var assistant = CreateAssistant(client);
+        var conversation = Enumerable.Range(0, 8)
+            .Select(index => new IntakeChatMessage(
+                index % 2 == 0 ? IntakeChatRole.User : IntakeChatRole.Assistant,
+                $"entry-{index}: {new string('x', 1_000)}"))
+            .Append(new IntakeChatMessage(
+                IntakeChatRole.User,
+                "current reporter message"))
+            .ToArray();
+
+        await assistant.ReplyAsync(conversation);
+
+        Assert.NotNull(requestJson);
+        using var sent = JsonDocument.Parse(requestJson!);
+        var messages = sent.RootElement.GetProperty("messages");
+        Assert.Equal(7, messages.GetArrayLength());
+        Assert.Contains("entry-3", messages[1].GetProperty("content").GetString());
+        Assert.DoesNotContain("entry-2", requestJson);
+        Assert.Equal(
+            "current reporter message",
+            messages[6].GetProperty("content").GetString());
     }
 
     [Fact]
@@ -238,35 +226,7 @@ public sealed class OllamaCaseIntakeAssistantTests
     }
 
     [Fact]
-    public async Task ReplyAsync_RetriesMalformedJsonOnceAndReturnsParsedReply()
-    {
-        var calls = 0;
-        string? fallbackRequestJson = null;
-        using var client = CreateClient(async request =>
-        {
-            calls++;
-            if (calls == 1)
-                return JsonResponse(OllamaResponse("{"));
-
-            fallbackRequestJson = await request.Content!.ReadAsStringAsync();
-            return JsonResponse(OllamaResponse(
-                """{"message":"ما الذي حدث؟","assessment":null}"""));
-        });
-        var assistant = CreateAssistant(client);
-
-        var reply = await assistant.ReplyAsync(
-            [new IntakeChatMessage(IntakeChatRole.User, "مرحبا")]);
-
-        Assert.Equal("ما الذي حدث؟", reply.Message);
-        Assert.Equal(2, calls);
-        Assert.NotNull(fallbackRequestJson);
-        using var fallback = JsonDocument.Parse(fallbackRequestJson!);
-        Assert.False(fallback.RootElement.GetProperty("think").GetBoolean());
-        Assert.Equal(768, fallback.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32());
-    }
-
-    [Fact]
-    public async Task ReplyAsync_StopsAfterOneRetryWhenModelKeepsReturningMalformedJson()
+    public async Task ReplyAsync_RejectsMalformedJsonWithoutSecondModelCall()
     {
         var calls = 0;
         using var client = CreateClient(_ =>
@@ -279,7 +239,7 @@ public sealed class OllamaCaseIntakeAssistantTests
         await Assert.ThrowsAnyAsync<InvalidOperationException>(() => assistant.ReplyAsync(
             [new IntakeChatMessage(IntakeChatRole.User, "مرحبا")]));
 
-        Assert.Equal(2, calls);
+        Assert.Equal(1, calls);
     }
 
     [Fact]

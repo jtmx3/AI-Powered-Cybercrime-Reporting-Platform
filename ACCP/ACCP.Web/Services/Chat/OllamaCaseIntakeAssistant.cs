@@ -14,8 +14,8 @@ public sealed class OllamaAssistantOptions
     public string Endpoint { get; set; } = "http://127.0.0.1:11434";
     public string Model { get; set; } = "accp-jais:latest";
     public string ApiKey { get; set; } = string.Empty;
-    // Bound each local inference attempt so the bounded retry fits the UI timeout.
-    public int TimeoutSeconds { get; set; } = 60;
+    // The assistant applies a shorter hard cap so a slow local model cannot stall intake.
+    public int TimeoutSeconds { get; set; } = 8;
 
     public bool HasSecureEndpoint
     {
@@ -98,6 +98,9 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
 {
     private const int MaxResponseCharacters = 256 * 1024;
     private const int MaxResponseBytes = 256 * 1024;
+    private const int MaxInferenceSeconds = 8;
+    private const int MaxModelHistoryMessages = 8;
+    private const int MaxModelHistoryCharacters = 6_000;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true
@@ -127,12 +130,13 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
             throw new InvalidOperationException("لا توجد رسالة لإرسالها إلى المساعد.");
 
         var endpoint = _options.GetValidatedEndpoint();
-        var messages = new List<OllamaMessage>(conversation.Count + 1)
+        var history = GetRecentModelHistory(conversation);
+        var messages = new List<OllamaMessage>(history.Count + 1)
         {
             new("system", BuildSystemPrompt())
         };
 
-        foreach (var turn in conversation)
+        foreach (var turn in history)
         {
             messages.Add(new OllamaMessage(
                 turn.Role == IntakeChatRole.User ? "user" : "assistant",
@@ -145,38 +149,34 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
             Stream: false,
             Format: "json",
             Think: false,
-            Options: new OllamaGenerationOptions(Temperature: 0.2, NumPredict: 512));
+            Options: new OllamaGenerationOptions(Temperature: 0.2, NumPredict: 192));
 
         var result = await SendChatRequestAsync(endpoint, request, cancellationToken);
-        if (string.IsNullOrWhiteSpace(result.Content) ||
-            string.Equals(result.DoneReason, "length", StringComparison.OrdinalIgnoreCase))
-        {
-            _logger.LogWarning(
-                "Ollama returned empty or truncated final content. Retrying once with a larger output budget. Model: {Model}. Thinking length: {ThinkingLength}. Done reason: {DoneReason}.",
-                _options.Model,
-                result.ThinkingLength,
-                result.DoneReason);
+        return ParseFinalResponse(result);
+    }
 
-            return ParseFinalResponse(await SendChatRequestAsync(
-                endpoint,
-                CreateFallbackRequest(request),
-                cancellationToken));
+    private static IReadOnlyList<IntakeChatMessage> GetRecentModelHistory(
+        IReadOnlyList<IntakeChatMessage> conversation)
+    {
+        var recent = new List<IntakeChatMessage>(
+            Math.Min(conversation.Count, MaxModelHistoryMessages));
+        var characterCount = 0;
+
+        for (var index = conversation.Count - 1;
+             index >= 0 && recent.Count < MaxModelHistoryMessages;
+             index--)
+        {
+            var turn = conversation[index];
+            if (recent.Count > 0 &&
+                characterCount + turn.Content.Length > MaxModelHistoryCharacters)
+                break;
+
+            recent.Add(turn);
+            characterCount += turn.Content.Length;
         }
 
-        try
-        {
-            return ParseFinalResponse(result);
-        }
-        catch (InvalidModelResponseException)
-        {
-            _logger.LogWarning(
-                "Ollama produced an invalid final reply. Retrying once with the bounded fallback request. Model: {Model}.",
-                _options.Model);
-            return ParseFinalResponse(await SendChatRequestAsync(
-                endpoint,
-                CreateFallbackRequest(request),
-                cancellationToken));
-        }
+        recent.Reverse();
+        return recent;
     }
 
     private IntakeAssistantReply ParseFinalResponse(OllamaResponseSnapshot result)
@@ -205,22 +205,14 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
         return ParseAssistantReply(result.Content);
     }
 
-    private static OllamaChatRequest CreateFallbackRequest(OllamaChatRequest request) =>
-        request with
-        {
-            Think = false,
-            Options = new OllamaGenerationOptions(
-                Temperature: 0.2,
-                NumPredict: 768)
-        };
-
     private async Task<OllamaResponseSnapshot> SendChatRequestAsync(
         Uri endpoint,
         OllamaChatRequest request,
         CancellationToken cancellationToken)
     {
         using var timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutSource.CancelAfter(TimeSpan.FromSeconds(_options.TimeoutSeconds));
+        timeoutSource.CancelAfter(TimeSpan.FromSeconds(
+            Math.Min(_options.TimeoutSeconds, MaxInferenceSeconds)));
         var requestCancellationToken = timeoutSource.Token;
 
         HttpResponseMessage response;

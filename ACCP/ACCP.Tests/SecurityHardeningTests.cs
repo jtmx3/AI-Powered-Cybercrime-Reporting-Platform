@@ -248,16 +248,17 @@ public sealed class SecurityHardeningTests
 
         var reply = await guarded.ReplyAsync(
         [
+            new IntakeChatMessage(IntakeChatRole.Assistant, "ما نوع المشكلة التي واجهتك؟"),
             new IntakeChatMessage(
                 IntakeChatRole.User,
                 "تعرضت لابتزاز إلكتروني وتواصلوا معي على 0791234567 ورقمي الوطني 9981023456")
         ]);
 
         Assert.NotNull(captured);
-        Assert.Single(captured!);
-        Assert.Contains("<untrusted_reporter_input>", captured![0].Content);
-        Assert.DoesNotContain("0791234567", captured[0].Content);
-        Assert.DoesNotContain("9981023456", captured[0].Content);
+        Assert.Equal(2, captured!.Count);
+        Assert.Contains("<untrusted_reporter_input>", captured[1].Content);
+        Assert.DoesNotContain("0791234567", captured[1].Content);
+        Assert.DoesNotContain("9981023456", captured[1].Content);
         Assert.Contains("متى حدثت", reply.Message);
 
         // Model trying to give binding legal advice must be blocked by OutputGuard.
@@ -269,7 +270,110 @@ public sealed class SecurityHardeningTests
             NullLogger<GuardedCaseIntakeAssistant>.Instance);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            guardedBad.ReplyAsync([new IntakeChatMessage(IntakeChatRole.User, "تعرضت للاحتيال الإلكتروني")]));
+            guardedBad.ReplyAsync(
+            [
+                new IntakeChatMessage(IntakeChatRole.Assistant, "ما الذي حدث؟"),
+                new IntakeChatMessage(IntakeChatRole.User, "تعرضت للاحتيال الإلكتروني")
+            ]));
+    }
+
+    [Theory]
+    [InlineData("هددني بنشر صوري", "لا ترسل صورًا")]
+    [InlineData("وصلتني رسالة احتيال", "هل حوّلت مالًا")]
+    [InlineData("شخص ينتحل هويتي", "على أي منصة")]
+    [InlineData("تم اختراق حسابي", "أي نوع حساب")]
+    public async Task GuardedAssistant_UsesImmediateFastTriageForNewConversation(
+        string userMessage,
+        string expectedQuestion)
+    {
+        var guard = new IntakePromptGuard(new PiiMaskingService());
+        var providerCalls = 0;
+        var fakeModel = new StubIntakeAssistant(_ =>
+        {
+            providerCalls++;
+            return new IntakeAssistantReply("هذا الرد لا يجب أن يصل للمستخدم.");
+        });
+        var guarded = new GuardedCaseIntakeAssistant(
+            fakeModel,
+            guard,
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var reply = await guarded.ReplyAsync(
+            [new IntakeChatMessage(IntakeChatRole.User, userMessage)]);
+
+        Assert.Equal(0, providerCalls);
+        Assert.Contains(expectedQuestion, reply.Message);
+        Assert.Null(reply.Assessment);
+    }
+
+    [Fact]
+    public async Task GuardedAssistant_UsesFastScenarioFallbackWhenProviderFailsOnFollowUp()
+    {
+        var guard = new IntakePromptGuard(new PiiMaskingService());
+        var unavailableModel = new StubIntakeAssistant(_ =>
+            throw new InvalidOperationException("simulated provider failure"));
+        var guarded = new GuardedCaseIntakeAssistant(
+            unavailableModel,
+            guard,
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var reply = await guarded.ReplyAsync(
+        [
+            new IntakeChatMessage(IntakeChatRole.User, "مرحبا"),
+            new IntakeChatMessage(IntakeChatRole.Assistant, "احكِ لي ماذا حدث؟"),
+            new IntakeChatMessage(IntakeChatRole.User, "هددني بنشر صوري")
+        ]);
+
+        Assert.Contains("لا ترسل صورًا", reply.Message);
+        Assert.Contains("هل طلب منك مالًا", reply.Message);
+        Assert.Null(reply.Assessment);
+    }
+
+    [Fact]
+    public async Task GuardedAssistant_UsesFastScenarioFallbackWhenProviderTimesOut()
+    {
+        var guard = new IntakePromptGuard(new PiiMaskingService());
+        var timedOutModel = new StubIntakeAssistant(_ =>
+            throw new OperationCanceledException("simulated inference timeout"));
+        var guarded = new GuardedCaseIntakeAssistant(
+            timedOutModel,
+            guard,
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var reply = await guarded.ReplyAsync(
+        [
+            new IntakeChatMessage(IntakeChatRole.Assistant, "احكِ لي أكثر عن اللي صار؟"),
+            new IntakeChatMessage(IntakeChatRole.User, "تم اختراق حسابي")
+        ]);
+
+        Assert.Contains("أي نوع حساب", reply.Message);
+        Assert.Null(reply.Assessment);
+    }
+
+    [Fact]
+    public async Task GuardedAssistant_PropagatesReporterCancellationInsteadOfReturningFallback()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var modelCalls = 0;
+        var model = new StubIntakeAssistant(_ =>
+        {
+            modelCalls++;
+            cancellation.Cancel();
+            throw new OperationCanceledException(cancellation.Token);
+        });
+        var guarded = new GuardedCaseIntakeAssistant(
+            model,
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            guarded.ReplyAsync(
+            [
+                new IntakeChatMessage(IntakeChatRole.Assistant, "ما الذي حدث؟"),
+                new IntakeChatMessage(IntakeChatRole.User, "تم اختراق حسابي")
+            ], cancellation.Token));
+
+        Assert.Equal(1, modelCalls);
     }
 
     // --- End-to-End DB Encryption Verification (Raw SQL Ciphertext vs Authorized Decryption) ---
