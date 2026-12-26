@@ -46,10 +46,18 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             throw new InvalidOperationException(ex.Message);
         }
 
-        // The first intake turn is a deterministic, one-question triage so reporters
-        // never wait for a cold local model just to begin describing an incident.
+        // High-risk, coercive meeting requests get an immediate safety response;
+        // the first intake turn is also deterministic so it never waits for a cold model.
         IntakeAssistantReply reply;
-        if (isolatedConversation.Count == 1 &&
+        if (IsImmediatePhysicalDanger(isolatedConversation))
+        {
+            reply = CreateFastIntakeReply(isolatedConversation);
+        }
+        else if (IsCoercedSexualImageMeeting(isolatedConversation))
+        {
+            reply = CreateCoercedMeetingReply();
+        }
+        else if (isolatedConversation.Count == 1 &&
             isolatedConversation[0].Role == IntakeChatRole.User)
         {
             reply = CreateFastIntakeReply(isolatedConversation);
@@ -118,9 +126,27 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
                 : reporterTurns.Length - firstScenarioMessage;
         }
 
-        if (ContainsAny(context, "قتل", "سلاح", "رح يعتدي", "خطر مباشر", "يلاحقني"))
+        if (ContainsAny(context, "قتل", "سلاح", "رح يعتدي", "اعتداء مباشر", "خطر مباشر", "يلاحقني"))
             return new IntakeAssistantReply(
-                "أنا آسف إنك عم تمرّ بهالشي. إذا في خطر مباشر، تواصل فورًا مع الطوارئ المحلية أو شخص موثوق قريب منك. هل أنت بمكان آمن الآن؟");
+                "أنا معك. إذا في خطر مباشر هسا، الأولوية تكون لمكان آمن وشخص موثوق قريب منك أو الطوارئ المحلية. هل الخطر قريب منك الآن؟");
+
+        if (HasSexualImageThreat(conversation))
+        {
+            if (IsCoercedSexualImageMeeting(conversation))
+                return CreateCoercedMeetingReply();
+
+            var scenarioTurn = ScenarioTurn(
+                "صور", "صورة", "عاري", "عاريه", "عارية", "حميمة", "حميمه", "ابتزاز");
+            var question = scenarioTurn switch
+            {
+                <= 1 => "هل طلب منك لقاء أو إشي مقابل عدم النشر؟",
+                2 => "هل هو بعرف مكانك أو بقدر يوصل لك هسا؟",
+                3 => "هل التهديد لسه مستمر أو رجع تواصل معك؟",
+                _ => "هل الرسائل ورابط الحساب لسه محفوظين عندك؟"
+            };
+            return new IntakeAssistantReply(
+                $"التهديد بنشر صور خاصة ضغط وابتزاز، ومش ذنبك. المهم هسا عدم إرسال صور أو معلومات إضافية، وخلي الرسائل واسم الحساب محفوظين. {question}");
+        }
 
         if (ContainsAny(context, "ابتزاز", "نشر صوري", "نشر صور", "تهديد بنشر", "صوري", "صور خاصة", "blackmail"))
         {
@@ -133,7 +159,7 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
                 _ => "هل الرسائل أو الحساب الذي استخدمه ما زال متاحًا للاطلاع؟"
             };
             return new IntakeAssistantReply(
-                $"آسف إنك عم تمرّ بهالشي. لا ترسل صورًا أو كلمات مرور أو رموز تحقق إضافية. {question}");
+                $"التهديد بالنشر مش مقبول، ومش مطلوب منك تبعث أي شيء إضافي. {question}");
         }
 
         if (ContainsAny(context, "احتيال", "نصب", "تحويل", "سرق مالي", "phishing", "scam"))
@@ -147,7 +173,7 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
                 _ => "هل ما زال الشخص قادرًا على الوصول إلى حسابك أو التواصل معك؟"
             };
             return new IntakeAssistantReply(
-                $"فهمت عليك. لا ترسل كلمات مرور أو رموز تحقق أو بيانات بطاقة. {question}");
+                $"تمام، وصلتني. لا تشارك كلمات مرور أو رموز تحقق أو بيانات بطاقة. {question}");
         }
 
         if (ContainsAny(context, "انتحال", "ينتحل", "هوية مزيفة", "حساب مزيف", "impersonat"))
@@ -182,7 +208,7 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
                     ? "هل التهديد مستمر حتى الآن؟"
                     : "على أي وسيلة أو منصة وصلك التهديد؟";
             return new IntakeAssistantReply(
-                $"آسف على اللي صار. إذا في خطر مباشر تواصل مع الطوارئ المحلية أو شخص موثوق. {question}");
+                $"التهديد مقلق، خلينا نركز على سلامتك أولًا. {question}");
         }
 
         if (ContainsAny(context, "شتم", "سب", "إهانة", "تحرش", "مضايقة", "تنمر", "harass"))
@@ -193,13 +219,52 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
                 : scenarioTurn == 2
                     ? "على أي منصة حدث ذلك؟"
                     : "متى بدأ تقريبًا؟";
-            return new IntakeAssistantReply($"آسف على اللي واجهته. {question}");
+            return new IntakeAssistantReply($"اللي صار مزعج، وأنا معك. {question}");
         }
 
         return new IntakeAssistantReply(turn <= 1
-            ? "أهلًا بك. احكِ لي باختصار ماذا حدث وعلى أي تطبيق أو موقع؟"
-            : "أنا معك. ما أهم تفصيل آخر تحب إضافته عن اللي صار؟");
+            ? "أهلًا، احكيلي شو صار باختصار وعلى أي تطبيق؟"
+            : "تمام، شو أهم تفصيل لسه ما حكيناه عن اللي صار؟");
     }
+
+    private static bool IsImmediatePhysicalDanger(
+        IReadOnlyList<IntakeChatMessage> conversation) =>
+        ContainsAny(
+            GetReporterContext(conversation),
+            "قتل", "سلاح", "رح يعتدي", "اعتداء مباشر", "خطر مباشر", "يلاحقني");
+
+    private static bool HasSexualImageThreat(
+        IReadOnlyList<IntakeChatMessage> conversation)
+    {
+        var context = GetReporterContext(conversation);
+        var mentionsIntimateImages = ContainsAny(
+            context,
+            "صور", "صورة", "عاري", "عاريه", "عارية", "حميمة", "حميمه", "مقطع خاص");
+        var mentionsThreat = ContainsAny(
+            context,
+            "هدد", "تهديد", "نشر", "ينشر", "يفضح", "ابتزاز", "blackmail");
+
+        return mentionsIntimateImages && mentionsThreat;
+    }
+
+    private static bool IsCoercedSexualImageMeeting(
+        IReadOnlyList<IntakeChatMessage> conversation) =>
+        HasSexualImageThreat(conversation) &&
+        ContainsAny(
+            GetReporterContext(conversation),
+            "فندق", "نتلاقى", "نتقابل", "نلتقي", "لقاء", "موعد");
+
+    private static IntakeAssistantReply CreateCoercedMeetingReply() =>
+        new(
+            "طلب اللقاء مقابل عدم نشر الصور ضغط وابتزاز، ومش ذنبك. سلامتك أهم هسا؛ ما في داعي لأي لقاء تحت التهديد، وخلي شخص موثوق قريب منك يعرف باللي صار. هل هو قريب منك أو بعرف مكانك هسا؟");
+
+    private static string GetReporterContext(
+        IReadOnlyList<IntakeChatMessage> conversation) =>
+        string.Join(
+            '\n',
+            conversation
+                .Where(message => message.Role == IntakeChatRole.User)
+                .Select(message => message.Content));
 
     private static bool ContainsAny(string value, params string[] phrases) =>
         phrases.Any(phrase => value.Contains(phrase, StringComparison.OrdinalIgnoreCase));

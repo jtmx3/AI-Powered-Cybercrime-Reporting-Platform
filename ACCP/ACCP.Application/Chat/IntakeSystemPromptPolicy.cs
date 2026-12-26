@@ -7,7 +7,7 @@ namespace ACCP.Application.Chat;
 /// </summary>
 public static class IntakeSystemPromptPolicy
 {
-    public const string PolicyVersion = "wathiq-intake-policy-v1";
+    public const string PolicyVersion = "wathiq-intake-policy-v2";
 
     public const string SystemPrompt = """
         أنت مساعد استقبال وتوثيق وقائع في منصة «وَثيق» (WATHIQ) لتوثيق الجرائم السيبرانية.

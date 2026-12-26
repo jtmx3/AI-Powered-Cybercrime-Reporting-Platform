@@ -36,6 +36,10 @@ public sealed class OllamaCaseIntakeAssistantTests
         Assert.Equal("json", sent.RootElement.GetProperty("format").GetString());
         Assert.False(sent.RootElement.GetProperty("think").GetBoolean());
         Assert.Equal("system", sent.RootElement.GetProperty("messages")[0].GetProperty("role").GetString());
+        var systemPrompt = sent.RootElement.GetProperty("messages")[0].GetProperty("content").GetString();
+        Assert.Contains("اللهجة الأردنية البيضاء تحديداً", systemPrompt);
+        Assert.Contains("لا تبدأ كل مرة باعتذار", systemPrompt);
+        Assert.Contains("الضغط للقاء مقابل عدم النشر", systemPrompt);
         Assert.Equal(192, sent.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32());
     }
 

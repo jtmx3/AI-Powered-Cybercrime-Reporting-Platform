@@ -278,7 +278,7 @@ public sealed class SecurityHardeningTests
     }
 
     [Theory]
-    [InlineData("هددني بنشر صوري", "لا ترسل صورًا")]
+    [InlineData("هددني بنشر صوري", "هل طلب منك لقاء أو إشي مقابل عدم النشر؟")]
     [InlineData("وصلتني رسالة احتيال", "هل حوّلت مالًا")]
     [InlineData("شخص ينتحل هويتي", "على أي منصة")]
     [InlineData("تم اختراق حسابي", "أي نوع حساب")]
@@ -307,6 +307,71 @@ public sealed class SecurityHardeningTests
     }
 
     [Fact]
+    public async Task GuardedAssistant_UsesSpecificJordanianSafetyReplyForCoercedHotelMeeting()
+    {
+        var providerCalls = 0;
+        var fakeModel = new StubIntakeAssistant(_ =>
+        {
+            providerCalls++;
+            return new IntakeAssistantReply("على أي منصة وصلك التهديد؟");
+        });
+        var guarded = new GuardedCaseIntakeAssistant(
+            fakeModel,
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var reply = await guarded.ReplyAsync(
+        [
+            new IntakeChatMessage(
+                IntakeChatRole.User,
+                "اليوم الصبح في شب معه صور إلي وأنا عاريه وهددني بالنشر"),
+            new IntakeChatMessage(
+                IntakeChatRole.Assistant,
+                "هل طلب منك لقاء أو إشي مقابل عدم النشر؟"),
+            new IntakeChatMessage(
+                IntakeChatRole.User,
+                "طلب مني نتلاقى بفندق عشان ما ينشر الصور")
+        ]);
+
+        Assert.Equal(0, providerCalls);
+        Assert.Contains("ضغط وابتزاز", reply.Message);
+        Assert.Contains("مش ذنبك", reply.Message);
+        Assert.Contains("ما في داعي لأي لقاء تحت التهديد", reply.Message);
+        Assert.Contains("شخص موثوق", reply.Message);
+        Assert.Contains("هل هو قريب منك أو بعرف مكانك هسا؟", reply.Message);
+        Assert.DoesNotContain("على أي منصة", reply.Message);
+        Assert.Null(reply.Assessment);
+    }
+
+    [Fact]
+    public async Task GuardedAssistant_RecognizesNudeImageThreatWithoutGenericEmergencyWarning()
+    {
+        var providerCalls = 0;
+        var guarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ =>
+            {
+                providerCalls++;
+                return new IntakeAssistantReply("رد عام غير متعلق بالسياق.");
+            }),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var reply = await guarded.ReplyAsync(
+        [
+            new IntakeChatMessage(
+                IntakeChatRole.User,
+                "اليوم الصبح في شب بعتلي إنه معه صور إلي وأنا عاريه وهددني بالنشر")
+        ]);
+
+        Assert.Equal(0, providerCalls);
+        Assert.Contains("التهديد بنشر صور خاصة", reply.Message);
+        Assert.Contains("مش ذنبك", reply.Message);
+        Assert.Contains("هل طلب منك لقاء أو إشي مقابل عدم النشر؟", reply.Message);
+        Assert.DoesNotContain("الطوارئ", reply.Message);
+        Assert.Null(reply.Assessment);
+    }
+
+    [Fact]
     public async Task GuardedAssistant_UsesFastScenarioFallbackWhenProviderFailsOnFollowUp()
     {
         var guard = new IntakePromptGuard(new PiiMaskingService());
@@ -324,8 +389,8 @@ public sealed class SecurityHardeningTests
             new IntakeChatMessage(IntakeChatRole.User, "هددني بنشر صوري")
         ]);
 
-        Assert.Contains("لا ترسل صورًا", reply.Message);
-        Assert.Contains("هل طلب منك مالًا", reply.Message);
+        Assert.Contains("التهديد بنشر صور خاصة", reply.Message);
+        Assert.Contains("هل طلب منك لقاء أو إشي مقابل عدم النشر؟", reply.Message);
         Assert.Null(reply.Assessment);
     }
 
