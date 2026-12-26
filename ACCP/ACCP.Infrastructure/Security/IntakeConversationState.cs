@@ -21,6 +21,7 @@ public enum IntakeConversationStage
 public enum IntakeReportWorkflowState
 {
     None,
+    ReportRequested,
     ConsentOffered,
     ConsentGiven,
     ReportPrepared,
@@ -216,7 +217,9 @@ public sealed partial class IntakeConversationState
     [
         "ارفع بلاغ", "رفع بلاغ", "رفع البلاغ", "قدم البلاغ", "تقديم البلاغ", "تقديم بلاغ",
         "بدي اشتكي", "اريد تقديم شكوى", "تقديم شكوى", "ابغى اقدم بلاغ", "بدي اقدم بلاغ",
-        "بدي ارفع بلاغ", "جهز البلاغ", "جهزلي البلاغ"
+        "بدي ارفع بلاغ", "بدي اعمل بلاغ", "بدي بلاغ للشرطة", "بلاغ للشرطة",
+        "بلاغ للشرطه", "بلاغ للبوليس", "اعمل بلاغ للشرطة", "اعمل بلاغ للشرطه",
+        "بدي اروح للشرطة", "بدي اروح للشرطه", "جهز البلاغ", "جهزلي البلاغ"
     ];
 
     private static readonly string[] ConfirmConsentMarkers =
@@ -257,6 +260,7 @@ public sealed partial class IntakeConversationState
     public IntakeConversationStage Stage { get; private set; } = IntakeConversationStage.Initial;
     public IntakeReportWorkflowState ReportWorkflowState { get; private set; } = IntakeReportWorkflowState.None;
     public IntakeUserIntent LatestIntent { get; private set; } = IntakeUserIntent.Unknown;
+    public bool HasExplicitReportRequest { get; private set; }
 
     public int? ReporterAge { get; private set; }
     public int? OtherPartyAge { get; private set; }
@@ -684,16 +688,28 @@ public sealed partial class IntakeConversationState
             var turnConfirmsConsent = !turnWithdrewConsent && ContainsAny(normalized, ConfirmConsentMarkers);
             var matchedConsentToken = string.Empty;
             var hasConsentToken = !turnWithdrewConsent && TryDetectConsentToken(normalized, out matchedConsentToken);
+            var trimmedConsentReply = normalized.Trim(' ', '.', '،', ',', '!', '؟', '?');
+            var reportDecisionPending = state.HasExplicitReportRequest ||
+                state.ReportWorkflowState is IntakeReportWorkflowState.ReportRequested or
+                    IntakeReportWorkflowState.ConsentOffered or
+                    IntakeReportWorkflowState.ConsentGiven or
+                    IntakeReportWorkflowState.ReportPrepared;
+            var turnsDownRequestedReport = reportDecisionPending &&
+                (ContainsAny(normalized, "ما بدي بلاغ", "مش بدي بلاغ", "لا تقدم بلاغ", "الغاء البلاغ") ||
+                 trimmedConsentReply is "لا" or "لأ" or "كلا" or "لا شكرا");
 
-            if (turnWithdrewConsent)
+            if (turnWithdrewConsent || turnsDownRequestedReport)
             {
+                state.HasExplicitReportRequest = false;
                 state.ReportWorkflowState = IntakeReportWorkflowState.ConsentWithdrawn;
                 if (isLatest)
-                    state.LatestIntent = IntakeUserIntent.WithdrawConsent;
+                    state.LatestIntent = turnWithdrewConsent
+                        ? IntakeUserIntent.WithdrawConsent
+                        : IntakeUserIntent.DeclineReport;
             }
             else if (turnConfirmsConsent &&
                      (state.ReportWorkflowState is IntakeReportWorkflowState.ConsentGiven or IntakeReportWorkflowState.ConsentOffered or IntakeReportWorkflowState.ReportPrepared ||
-                      turnExplicitReportRequest))
+                      turnExplicitReportRequest || state.HasExplicitReportRequest))
             {
                 state.ReportWorkflowState = IntakeReportWorkflowState.ReportPrepared;
                 if (isLatest)
@@ -701,11 +717,10 @@ public sealed partial class IntakeConversationState
             }
             else if (turnExplicitReportRequest)
             {
-                state.ReportWorkflowState = state.ReportWorkflowState == IntakeReportWorkflowState.ConsentGiven
-                    ? IntakeReportWorkflowState.ReportPrepared
-                    : IntakeReportWorkflowState.ConsentGiven;
+                state.HasExplicitReportRequest = true;
+                state.ReportWorkflowState = IntakeReportWorkflowState.ReportRequested;
                 if (isLatest)
-                    state.LatestIntent = hasConsentToken ? IntakeUserIntent.ReportConsent : IntakeUserIntent.RequestFormalReport;
+                    state.LatestIntent = IntakeUserIntent.RequestFormalReport;
             }
             else if (hasConsentToken)
             {
@@ -792,6 +807,66 @@ public sealed partial class IntakeConversationState
         HasSavedMessagesOrEvidence.HasValue &&
         (IsInSafePlace == true || !HasSexualImageThreat);
 
+    public bool CanBuildRequestedReportDraft =>
+        (HasExplicitReportRequest ||
+         ReportWorkflowState is IntakeReportWorkflowState.ConsentGiven or IntakeReportWorkflowState.ReportPrepared) &&
+        ReportWorkflowState is not IntakeReportWorkflowState.ConsentWithdrawn and
+            not IntakeReportWorkflowState.ReportSubmitted &&
+        (HasSexualImageThreat || IsGeneralBlackmailContext || IsFraudContext ||
+         IsHackingContext || IsImpersonationContext || IsGeneralThreatContext ||
+         IsHarassmentContext);
+
+    public IntakeFormalReportDraft? BuildRequestedReportDraft()
+    {
+        if (!CanBuildRequestedReportDraft)
+            return null;
+
+        var incidentType = IsImmediatePhysicalDanger ? "تهديد وخطر جسدي مباشر"
+            : HasSexualImageThreat && IsAiModifiedImage ? "ابتزاز إلكتروني بصور معدّلة بالذكاء الاصطناعي"
+            : HasSexualImageThreat ? "ابتزاز إلكتروني وتهديد بصور خاصة"
+            : IsGeneralBlackmailContext ? "ابتزاز إلكتروني"
+            : IsFraudContext ? "احتيال إلكتروني"
+            : IsHackingContext ? "اختراق حساب إلكتروني"
+            : IsImpersonationContext ? "انتحال هوية إلكتروني"
+            : IsHarassmentContext ? "تحرش أو مضايقة إلكترونية"
+            : "تهديد إلكتروني";
+
+        var title = incidentType.Length > 110 ? incidentType[..110] : incidentType;
+        var facts = new List<string> { $"نوع الواقعة: {incidentType}." };
+        if (ReporterAge.HasValue)
+            facts.Add(IsMinor
+                ? $"ذكر المبلّغ أن عمره {ReporterAge.Value} سنة وأنه قاصر."
+                : $"ذكر المبلّغ أن عمره {ReporterAge.Value} سنة.");
+        else if (IsMinor)
+            facts.Add("ذكر المبلّغ أنه قاصر.");
+        if (OtherPartyAge.HasValue)
+            facts.Add($"العمر المذكور للطرف الآخر: {OtherPartyAge.Value} سنة.");
+        if (IsAiModifiedImage)
+            facts.Add("أفاد المبلّغ بأن الصور معدّلة باستخدام الذكاء الاصطناعي.");
+        if (MentionsFinancialDemand)
+            facts.Add(string.IsNullOrWhiteSpace(DemandedAmount)
+                ? "ذُكر طلب أموال مقابل عدم نشر الصور أو استمرار التهديد."
+                : $"ذُكر طلب مبلغ {DemandedAmount} مقابل عدم نشر الصور أو استمرار التهديد.");
+        if (MentionsMeetingDemand)
+            facts.Add("ذُكر طلب لقاء تحت التهديد.");
+        if (IsThreatOngoing == true)
+            facts.Add("أفاد المبلّغ بأن التهديد أو التواصل ما زال مستمرًا.");
+        else if (IsThreatOngoing == false)
+            facts.Add("أفاد المبلّغ بأن التهديد توقف حاليًا.");
+        if (_platforms.Count > 0)
+            facts.Add($"وسيلة التواصل المذكورة: {string.Join(" و", _platforms)}.");
+        if (HasPerpetratorPhone || HasPerpetratorAccount)
+            facts.Add("أفاد المبلّغ بتوفر بيانات تواصل أو حساب للطرف الآخر؛ لم تُدرج بيانات التعريف في هذا الملخص.");
+        if (HasSavedMessagesOrEvidence == true || HasScreenshotAttachment || HasScreenRecording)
+            facts.Add("أفاد المبلّغ باحتفاظه برسائل أو مرفقات ذات صلة؛ لم تُضمّن الصور الخاصة في الملخص.");
+        if (IsInSafePlace == true)
+            facts.Add("أكد المبلّغ أنه في مكان آمن وقت المحادثة.");
+
+        var summary = "مسودة أولية أُعدّت من المعلومات التي ذكرها المبلّغ في هذه المحادثة، وتحتاج مراجعته وتصحيحه قبل التقديم.\n" +
+                      string.Join("\n", facts);
+        return new IntakeFormalReportDraft(title, summary, incidentType);
+    }
+
     /// <summary>
     /// Produces a compact, PII-safe JSON snapshot of conversation state for the LLM
     /// so model turns have structured memory, stage, intent, and asked-question tracking.
@@ -824,6 +899,7 @@ public sealed partial class IntakeConversationState
 
         var workflowLabel = ReportWorkflowState switch
         {
+            IntakeReportWorkflowState.ReportRequested => "REPORT_REQUESTED_REVIEW_PENDING",
             IntakeReportWorkflowState.ConsentGiven => "CONSENT_GIVEN",
             IntakeReportWorkflowState.ReportPrepared => "REPORT_PREPARED",
             IntakeReportWorkflowState.ReportSubmitted => "REPORT_SUBMITTED",
@@ -977,6 +1053,9 @@ public sealed partial class IntakeConversationState
 
         if (state.ReportWorkflowState == IntakeReportWorkflowState.ReportSubmitted)
             return IntakeConversationStage.ReportSubmission;
+
+        if (state.ReportWorkflowState == IntakeReportWorkflowState.ReportRequested)
+            return IntakeConversationStage.ReportPreparation;
 
         if (state.ReportWorkflowState == IntakeReportWorkflowState.ReportPrepared)
             return state.LatestTurnDeclinesMoreDetails

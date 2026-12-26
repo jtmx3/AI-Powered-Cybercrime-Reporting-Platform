@@ -267,12 +267,12 @@
                     </section>
                 }
 
-                @if (reviewing && assessment?.ShouldOfferFormalReport == true)
+                @if (reviewing && CanOfferFormalReport)
                 {
                     <section class="chat-panel chat-panel--review" aria-labelledby="review-title">
                         <h2 id="review-title">راجع البلاغ قبل تقديمه</h2>
-                        <h3>@assessment.Title</h3>
-                        <p class="mb-2">@assessment.Summary</p>
+                        <h3>@(requestedDraft?.Title ?? assessment!.Title)</h3>
+                        <p class="mb-2">@(requestedDraft?.Summary ?? assessment!.Summary)</p>
 
                         @if (TotalSavedAttachmentCount > 0)
                         {
@@ -283,8 +283,10 @@
                         }
 
                         <p class="muted small mb-3">
-                            سيُشارك هذا الملخص مع الموظفين المختصين.
-                            هذه الخطوة لا تمنح موافقة على كشف هويتك أو مشاركة المرفقات.
+                            بعد موافقتك سيُسجّل البلاغ في طابور الموظفين. الموظف المختص الذي يستلمه فقط
+                            يستطيع فتح سجل هذه المحادثة. تُحجب أرقام الهواتف والبريد والمعرّفات الحساسة آليًا؛
+                            وأي اسم أو تفصيل تعريفي كتبته في نص المحادثة قد يظهر له.
+                            لا تكشف هذه الموافقة حقول هوية حسابك، وتبقى المرفقات مقيدة ولا تُعرض تلقائيًا.
                         </p>
 
                         <div class="form-check mb-3">
@@ -294,7 +296,7 @@
                                    @bind="consent"
                                    disabled="@busy" />
                             <label for="formal-consent" class="form-check-label">
-                                راجعت الملخص وأوافق على تقديمه كبلاغ رسمي.
+                                راجعت المسودة وأوافق على تسجيل البلاغ ومشاركة سجل هذه المحادثة مع الموظف المختص الذي سيستلمه.
                             </label>
                         </div>
 
@@ -316,16 +318,18 @@
                 }
                 else
                 {
-                    @if (assessment?.ShouldOfferFormalReport == true && !offerDeclined)
+                    @if (CanOfferFormalReport && !offerDeclined)
                     {
                         <section class="chat-panel chat-panel--offer" aria-labelledby="offer-title">
-                            <h2 id="offer-title">هل تريد تقديم بلاغ رسمي؟</h2>
+                            <h2 id="offer-title">مسودة البلاغ جاهزة للمراجعة</h2>
                             <p class="mb-0">
-                                درجة الخطورة المقدّرة أعلى من 80%. إذا وافقت، تراجع الملخص أولًا قبل إرساله.
+                                @(requestedDraft is not null
+                                    ? "أعددناها بناءً على طلبك والمعلومات المذكورة في المحادثة؛ لا يوجد تقييم خطورة رقمي مصطنع."
+                                    : "تقييم المساعد مؤهل لمسار البلاغ. راجع الملخص وسجل المحادثة قبل الإرسال.")
                             </p>
                             <div class="panel-actions">
                                 <button type="button" class="btn btn-success" @onclick="ReviewReport" disabled="@busy">
-                                    نعم، مراجعة البلاغ
+                                    مراجعة المسودة
                                 </button>
                                 <button type="button" class="btn btn-outline-secondary" @onclick="DeclineOffer" disabled="@busy">
                                     لا، متابعة المحادثة
@@ -663,6 +667,7 @@
     private string evidenceUploadSummary = string.Empty;
     private CaseRiskAssessment? assessment;
     private Guid? assessmentId;
+    private IntakeFormalReportDraft? requestedDraft;
     private bool busy;
     private bool pendingReply;
     private bool reviewing;
@@ -685,6 +690,7 @@
 
     private bool AtTurnFileLimit => stagedAttachments.Count >= MaximumTurnFiles;
     private int TotalSavedAttachmentCount => savedMediaByMessageId.Values.Sum(x => x.Count);
+    private bool CanOfferFormalReport => requestedDraft is not null || assessment?.ShouldOfferFormalReport == true;
 
     private bool CanSendCurrentTurn =>
         !string.IsNullOrWhiteSpace(draft) ||
@@ -769,6 +775,7 @@
         savedCaseId = null;
         assessment = null;
         assessmentId = null;
+        requestedDraft = null;
         busy = false;
         pendingReply = false;
         pendingSaved = false;
@@ -1119,6 +1126,7 @@
 
         var savedAttachments = await AttachmentService.ListByConversationAsync(id, token);
         var currentAssessment = await AssistantWorkflow.GetCurrentAssessmentAsync(id, token);
+        var currentDraft = await FormalReportService.GetRequestedDraftAsync(id, token);
         var latestInfo = await ConversationService.GetAsync(id, token);
         if (!IsCurrent(version)) return;
         if (latestInfo is null) throw new UnauthorizedAccessException("Conversation unavailable.");
@@ -1159,6 +1167,7 @@
         pendingMessageIndex = pendingReply ? messages.Count - 1 : -1;
         assessment = null;
         assessmentId = null;
+        requestedDraft = null;
 
         if (!blocked && !savedCaseId.HasValue && last?.Role == IntakeMessageRole.Assistant &&
             currentAssessment is not null && currentAssessment.AssistantMessageId == last.Id &&
@@ -1168,6 +1177,9 @@
             assessment = currentAssessment.Assessment;
             assessmentId = currentAssessment.Id;
         }
+
+        if (!blocked && !savedCaseId.HasValue && info.Status == IntakeConversationStatus.AwaitingReportDecision)
+            requestedDraft = currentDraft;
 
         reviewing = false;
         consent = false;
@@ -1230,6 +1242,7 @@
 
         assessment = null;
         assessmentId = null;
+        requestedDraft = null;
         offerDeclined = false;
         consent = false;
 
@@ -1482,8 +1495,9 @@
 
     private void ReviewReport()
     {
-        if (busy || pendingReply || assessment?.ShouldOfferFormalReport != true ||
-            assessmentId is null || activeConversationId is null || savedCaseId.HasValue || blocked || disposed)
+        if (busy || pendingReply || !CanOfferFormalReport ||
+            (requestedDraft is null && assessmentId is null) || activeConversationId is null ||
+            savedCaseId.HasValue || blocked || disposed)
             return;
 
         reviewing = true;
@@ -1510,9 +1524,9 @@
     private async Task SubmitReport()
     {
         if (busy || loading || disposed || blocked || pendingReply || savedCaseId.HasValue ||
-            !reviewing || !consent || assessment?.ShouldOfferFormalReport != true ||
+            !reviewing || !consent || !CanOfferFormalReport ||
             activeConversationId is not { } conversationId ||
-            assessmentId is not { } approvedAssessmentId || approvedAssessmentId == Guid.Empty)
+            (assessmentId is null && requestedDraft is null))
             return;
 
         var version = generation;
@@ -1523,6 +1537,7 @@
 
         try
         {
+            var approvedAssessmentId = requestedDraft is null ? assessmentId : null;
             var result = await FormalReportService.SubmitAsync(conversationId, approvedAssessmentId, consent: true, cancellationToken: token);
             if (!IsCurrent(version)) return;
 
@@ -1538,6 +1553,7 @@
             pendingOperationId = Guid.Empty;
             assessment = null;
             assessmentId = null;
+            requestedDraft = null;
 
             var copiedCount = await AttachmentService.CopyConversationAttachmentsToCaseEvidenceAsync(
                 conversationId,

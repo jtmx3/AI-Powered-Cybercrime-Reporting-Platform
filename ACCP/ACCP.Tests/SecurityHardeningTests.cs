@@ -1031,9 +1031,10 @@ public sealed class SecurityHardeningTests
         Assert.Contains("تسجيل شاشة", r6);
         Assert.Contains("هل ترغب بتقديم بلاغ للجهات المختصة؟", r6);
 
-        // 7. Explicit consent -> CONSENT_GIVEN (never asks "do you mean consent?").
+        // 7. A report request prepares a draft; it does not submit or replace the review checkbox.
         var r7 = await SendUserAsync("ارفع بلاغ انا موافق");
-        Assert.Contains("وصلتني موافقتك على تقديم البلاغ", r7);
+        Assert.Contains("مسودة", r7);
+        Assert.Contains("ما رح ينرسل للموظفين", r7);
         Assert.Contains("ولي أمرك أو شخص بالغ موثوق", r7);
         Assert.DoesNotContain("للتوضيح بس", r7);
 

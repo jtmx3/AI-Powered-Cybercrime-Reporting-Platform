@@ -3,6 +3,7 @@ using ACCP.Application.Chat;
 using ACCP.Domain.Entities;
 using ACCP.Infrastructure.Data;
 using ACCP.Infrastructure.Identity;
+using ACCP.Infrastructure.Security;
 using ACCP.Web.Security;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -205,8 +206,12 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
 
                 conversation.UpdatedAtUtc = now;
 
+                var intakeState = IntakeConversationState.Extract(
+                    historyWithImageContext);
+
                 conversation.Status =
-                    assessment?.ShouldOfferFormalReport == true
+                    assessment?.ShouldOfferFormalReport == true ||
+                    intakeState.CanBuildRequestedReportDraft
                         ? IntakeConversationStatus.AwaitingReportDecision
                         : IntakeConversationStatus.Assistant;
 

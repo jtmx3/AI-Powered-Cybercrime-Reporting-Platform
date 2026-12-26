@@ -12,10 +12,10 @@
 
 <section class="card shadow-sm mb-4"
          dir="rtl"
-         aria-label="سجل المساعد قبل تقديم البلاغ">
+         aria-label="سجل المحادثة المرتبط بالبلاغ">
 
     <div class="card-header d-flex justify-content-between align-items-center gap-2">
-        <span>محادثة المساعد والتقييم المعتمد</span>
+        <span>سجل المحادثة المرتبط بالبلاغ</span>
 
         <button type="button"
                 class="btn btn-sm btn-outline-secondary"
@@ -47,37 +47,40 @@
         else
         {
             <div class="alert alert-info">
-                هذا سجل المحادثة حتى رد المساعد الذي وافق عليه
-                المشتكي لتقديم البلاغ.
+                هذا سجل المحادثة الذي شاركه المشتكي عند تقديم البلاغ؛
+                أُخفيت منه أرقام الهواتف والبريد والمعرّفات الحساسة آليًا.
                 تابع التواصل معه من قسم رسائل القضية الموجود
                 في هذه الصفحة.
             </div>
 
-            <div class="border rounded p-3 mb-3 bg-light">
-                <h2 class="h6">
-                    التقييم المعتمد عند تقديم البلاغ
-                </h2>
+            @if (history.Assessment is not null)
+            {
+                <div class="border rounded p-3 mb-3 bg-light">
+                    <h2 class="h6">
+                        التقييم المعتمد عند تقديم البلاغ
+                    </h2>
 
-                <p class="mb-2">
-                    <strong>
-                        درجة الخطورة المقدّرة:
-                        @history.Assessment.RiskPercentage.ToString("0.##")%
-                    </strong>
-                </p>
+                    <p class="mb-2">
+                        <strong>
+                            درجة الخطورة المقدّرة:
+                            @history.Assessment.RiskPercentage.ToString("0.##")%
+                        </strong>
+                    </p>
 
-                <p style="white-space: pre-wrap; overflow-wrap: anywhere;">@history.Assessment.RiskExplanation</p>
+                    <p style="white-space: pre-wrap; overflow-wrap: anywhere;">@history.Assessment.RiskExplanation</p>
 
-                <h3 class="h6">
-                    @history.Assessment.Title
-                </h3>
+                    <h3 class="h6">
+                        @history.Assessment.Title
+                    </h3>
 
-                <p style="white-space: pre-wrap; overflow-wrap: anywhere;">@history.Assessment.Summary</p>
+                    <p style="white-space: pre-wrap; overflow-wrap: anywhere;">@history.Assessment.Summary</p>
 
-                <small class="text-muted">
-                    وقت الموافقة بالتوقيت العالمي UTC:
-                    @history.ConsentAtUtc.ToString("yyyy-MM-dd HH:mm")
-                </small>
-            </div>
+                    <small class="text-muted">
+                        وقت الموافقة بالتوقيت العالمي UTC:
+                        @history.ConsentAtUtc.ToString("yyyy-MM-dd HH:mm")
+                    </small>
+                </div>
+            }
 
             <div class="intake-transcript"
                  tabindex="0"

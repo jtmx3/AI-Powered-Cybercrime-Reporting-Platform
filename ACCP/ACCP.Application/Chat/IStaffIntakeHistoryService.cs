@@ -15,7 +15,7 @@ public interface IStaffIntakeHistoryService
 public sealed record StaffIntakeHistory(
     Guid ConversationId,
     DateTime ConsentAtUtc,
-    CaseRiskAssessment Assessment,
+    CaseRiskAssessment? Assessment,
     IReadOnlyList<StaffIntakeMessage> Messages);
 
 public sealed record StaffIntakeMessage(

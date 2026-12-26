@@ -66,9 +66,13 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             // never claiming official submission without an actual connected submission service.
             reply = CreateReportPreparedSummaryReply(state);
         }
-        else if (state.LatestIntent is IntakeUserIntent.ReportConsent or IntakeUserIntent.RequestFormalReport)
+        else if (state.LatestIntent == IntakeUserIntent.RequestFormalReport)
         {
-            // Explicit consent/request naming a formal report -> CONSENT_GIVEN.
+            reply = CreateRequestedReportDraftReply(state);
+        }
+        else if (state.LatestIntent == IntakeUserIntent.ReportConsent)
+        {
+            // موافقة المستخدم على عرض المسودة ليست موافقة على إرسال البلاغ.
             reply = CreateReportConsentAcknowledgedReply(state);
         }
         else if (state.LatestTurnIsAmbiguousConsent)
@@ -174,15 +178,22 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
 
     private static IntakeAssistantReply CreateReportConsentAcknowledgedReply(IntakeConversationState state)
     {
-        var minorGuidance = state.IsMinor && !state.RefusesSupport
-            ? " بما إنك قاصر، من المهم إشراك ولي أمرك أو شخص بالغ موثوق لمساعدتك في استكمال إجراءات البلاغ."
+        var draft = state.BuildRequestedReportDraft();
+        var message = draft is null
+            ? "وصلتني إجابتك. ما رح أعتبرها موافقة على إرسال بلاغ؛ إذا بدك بلاغ رسمي، اكتبلي طلبك بوضوح، وبعدها راجع المسودة ووافق من بطاقة التقديم."
+            : "تمام، بجهزلك مسودة أولية للمراجعة. ما رح تنرسل للموظفين أو تُسجّل كبلاغ إلا بعد ما تراجعها وتوافق صراحة من بطاقة المراجعة تحت المحادثة.";
+        return AvoidExactDuplicate(state, message);
+    }
+
+    private static IntakeAssistantReply CreateRequestedReportDraftReply(IntakeConversationState state)
+    {
+        var draft = state.BuildRequestedReportDraft();
+        var minorSupport = state.IsMinor && !state.RefusesSupport
+            ? " وإذا كنت قاصر، ممكن تستعين بولي أمرك أو شخص بالغ موثوق إذا كان ذلك آمنًا ومريحًا لك."
             : string.Empty;
-
-        var message =
-            "وصلتني موافقتك على تقديم البلاغ. قبل الإرسال، بدي أوضحلك إنه البلاغ رح يتضمن المعلومات اللي ذكرتها فقط، " +
-            $"وما رح نطلب منك إرسال أي صور خاصة أو مشاركتها.{minorGuidance} " +
-            "سأجهز لك ملخص الواقعة للمراجعة قبل تقديمه للجهة المختصة؛ أكّدلي إذا بدك أجهز الملخص النهائي هسا.";
-
+        var message = draft is null
+            ? "أكيد، بقدر أساعدك ببلاغ للشرطة. ما بدي أخمّن تفاصيل الواقعة؛ اكتبلي باختصار شو صار، وبعدها بجهزلك مسودة تراجعها. ما رح ينرسل أي بلاغ قبل موافقتك الصريحة من بطاقة المراجعة."
+            : "أكيد. جهزتلك مسودة أولية من المعلومات اللي ذكرتها؛ بتلاقيها تحت المحادثة عشان تراجعها وتصححها. طلبك بحد ذاته ما قدّم البلاغ: ما رح ينرسل للموظفين إلا بعد موافقتك الصريحة من بطاقة المراجعة." + minorSupport;
         return AvoidExactDuplicate(state, message);
     }
 

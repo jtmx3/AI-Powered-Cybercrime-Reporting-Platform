@@ -9,6 +9,7 @@ using ACCP.Domain.Entities;
 using ACCP.Domain.Enums;
 using ACCP.Infrastructure.Data;
 using ACCP.Infrastructure.Identity;
+using ACCP.Infrastructure.Security;
 using ACCP.Web.Security;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -23,17 +24,20 @@ public sealed class StaffIntakeHistoryService : IStaffIntakeHistoryService
     private readonly CaseAuthorizationService _authorization;
     private readonly IHttpContextAccessor _httpContextAccessor;
     private readonly IWebHostEnvironment _environment;
+    private readonly IPiiMaskingService _piiMasking;
 
     public StaffIntakeHistoryService(
         IServiceScopeFactory scopes,
         CaseAuthorizationService authorization,
         IHttpContextAccessor httpContextAccessor,
-        IWebHostEnvironment environment)
+        IWebHostEnvironment environment,
+        IPiiMaskingService? piiMasking = null)
     {
         _scopes = scopes;
         _authorization = authorization;
         _httpContextAccessor = httpContextAccessor;
         _environment = environment;
+        _piiMasking = piiMasking ?? new ACCP.Infrastructure.Security.PiiMaskingService();
     }
 
     public async Task<StaffIntakeHistory?> GetForCaseAsync(
@@ -160,62 +164,50 @@ public sealed class StaffIntakeHistoryService : IStaffIntakeHistoryService
                 }
 
                 if (conversation.ReporterId != cyberCase.ReporterId ||
-                    conversation.FormalReportConsentAtUtc
-                        is not { } consentAt ||
-                    conversation.FormalReportAssessmentId
-                        is not { } assessmentId)
+                    conversation.FormalReportConsentAtUtc is not { } consentAt)
                 {
                     throw InvalidHistory();
                 }
 
-                var stored = await db.IntakeRiskAssessments
-                    .AsNoTracking()
-                    .SingleOrDefaultAsync(
-                        x => x.Id == assessmentId &&
-                             x.ConversationId == conversation.Id,
-                        cancellationToken);
-
-                if (stored is null)
-                    throw InvalidHistory();
-
-                var assessment = new CaseRiskAssessment(
-                    stored.Title,
-                    stored.Summary,
-                    stored.IncidentType,
-                    stored.RiskPercentage,
-                    stored.RiskExplanation);
-
-                if (!assessment.ShouldOfferFormalReport)
-                    throw InvalidHistory();
-
-                var approvedMessage =
-                    await db.IntakeConversationMessages
-                        .AsNoTracking()
-                        .SingleOrDefaultAsync(
-                            x => x.ConversationId == conversation.Id &&
-                                 x.Id == stored.AssistantMessageId,
+                CaseRiskAssessment? assessment = null;
+                IntakeRiskAssessment? stored = null;
+                IntakeConversationMessage? approvedMessage = null;
+                if (conversation.FormalReportAssessmentId is { } assessmentId)
+                {
+                    stored = await db.IntakeRiskAssessments.AsNoTracking()
+                        .SingleOrDefaultAsync(x => x.Id == assessmentId &&
+                                                   x.ConversationId == conversation.Id,
                             cancellationToken);
+                    if (stored is null)
+                        throw InvalidHistory();
 
-                if (approvedMessage is null ||
-                    approvedMessage.Role != IntakeMessageRole.Assistant ||
-                    approvedMessage.AuthorUserId is not null ||
-                    approvedMessage.SequenceNumber <=
-                        stored.BasedOnSequenceNumber)
-                {
-                    throw InvalidHistory();
+                    assessment = new CaseRiskAssessment(
+                        _piiMasking.MaskSensitiveText(stored.Title),
+                        _piiMasking.MaskSensitiveText(stored.Summary),
+                        _piiMasking.MaskSensitiveText(stored.IncidentType),
+                        stored.RiskPercentage,
+                        _piiMasking.MaskSensitiveText(stored.RiskExplanation));
+                    if (!assessment.ShouldOfferFormalReport)
+                        throw InvalidHistory();
+
+                    approvedMessage = await db.IntakeConversationMessages.AsNoTracking()
+                        .SingleOrDefaultAsync(x => x.ConversationId == conversation.Id &&
+                                                   x.Id == stored.AssistantMessageId,
+                            cancellationToken);
+                    if (approvedMessage is null ||
+                        approvedMessage.Role != IntakeMessageRole.Assistant ||
+                        approvedMessage.AuthorUserId is not null ||
+                        approvedMessage.SequenceNumber <= stored.BasedOnSequenceNumber)
+                        throw InvalidHistory();
                 }
 
-                // عرض السجل حتى رد المساعد المعتمد لتقديم البلاغ.
-                var messages =
-                    await db.IntakeConversationMessages
-                        .AsNoTracking()
-                        .Where(x =>
-                            x.ConversationId == conversation.Id &&
-                            x.SequenceNumber <=
-                                approvedMessage.SequenceNumber)
-                        .OrderBy(x => x.SequenceNumber)
-                        .Take(401)
-                        .ToListAsync(cancellationToken);
+                // لا نوسّع الصلاحية: يسبق قراءة المحادثة تحقق CaseAccessPolicy أعلاه.
+                // في المسارين نعرض فقط المحادثة المرتبطة بالبلاغ الذي استلمه هذا الموظف.
+                var messages = await db.IntakeConversationMessages.AsNoTracking()
+                    .Where(x => x.ConversationId == conversation.Id)
+                    .OrderBy(x => x.SequenceNumber)
+                    .Take(401)
+                    .ToListAsync(cancellationToken);
 
                 if (messages.Count == 0 ||
                     messages.Count > 400 ||
@@ -232,17 +224,32 @@ public sealed class StaffIntakeHistoryService : IStaffIntakeHistoryService
                     throw InvalidHistory();
                 }
 
-                var basis = messages.SingleOrDefault(
-                    x => x.SequenceNumber ==
-                         stored.BasedOnSequenceNumber);
-
-                if (basis is null ||
-                    basis.Role != IntakeMessageRole.Reporter ||
-                    basis.OperationId == Guid.Empty ||
-                    basis.OperationId != approvedMessage.OperationId ||
-                    messages[^1].Id != approvedMessage.Id)
+                if (stored is not null && approvedMessage is not null)
                 {
-                    throw InvalidHistory();
+                    var basis = messages.SingleOrDefault(
+                        x => x.SequenceNumber == stored.BasedOnSequenceNumber);
+                    if (basis is null || basis.Role != IntakeMessageRole.Reporter ||
+                        basis.OperationId == Guid.Empty ||
+                        basis.OperationId != approvedMessage.OperationId ||
+                        messages[^1].Id != approvedMessage.Id)
+                        throw InvalidHistory();
+                }
+                else
+                {
+                    var history = messages.Select(x => new IntakeChatMessage(
+                        x.Role == IntakeMessageRole.Reporter ? IntakeChatRole.User : IntakeChatRole.Assistant,
+                        x.Content)).ToArray();
+                    if (IntakeConversationState.Extract(history).BuildRequestedReportDraft() is null)
+                        throw InvalidHistory();
+
+                    var latestReporter = messages.LastOrDefault(
+                        x => x.Role == IntakeMessageRole.Reporter);
+                    if (latestReporter is null || messages[^1].Role != IntakeMessageRole.Assistant ||
+                        messages[^1].AuthorUserId is not null ||
+                        messages[^1].SequenceNumber <= latestReporter.SequenceNumber ||
+                        messages[^1].OperationId == Guid.Empty ||
+                        messages[^1].OperationId != latestReporter.OperationId)
+                        throw InvalidHistory();
                 }
 
                 var confirmed =
@@ -264,7 +271,7 @@ public sealed class StaffIntakeHistoryService : IStaffIntakeHistoryService
                         x.Role == IntakeMessageRole.Reporter
                             ? IntakeChatRole.User
                             : IntakeChatRole.Assistant,
-                        x.Content,
+                        _piiMasking.MaskSensitiveText(x.Content),
                         x.CreatedAtUtc))
                     .ToArray());
 

@@ -8,6 +8,7 @@ using ACCP.Domain.Entities;
 using ACCP.Domain.Enums;
 using ACCP.Infrastructure.Data;
 using ACCP.Infrastructure.Identity;
+using ACCP.Infrastructure.Security;
 using ACCP.Web.Security;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -28,9 +29,64 @@ public sealed class IntakeFormalReportService : IIntakeFormalReportService
         _authorization = authorization;
     }
 
+    public async Task<IntakeFormalReportDraft?> GetRequestedDraftAsync(
+        Guid conversationId,
+        CancellationToken cancellationToken = default)
+    {
+        if (conversationId == Guid.Empty)
+            throw new ArgumentException("معرّف المحادثة غير صالح.");
+
+        await using var scope = _scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
+
+        return await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync(
+                IsolationLevel.Serializable, cancellationToken);
+            db.ChangeTracker.Clear();
+
+            var reporter = await RequireReporterAsync(db, cancellationToken);
+            var conversation = await db.IntakeConversations.SingleOrDefaultAsync(
+                x => x.Id == conversationId && x.ReporterId == reporter.Id,
+                cancellationToken);
+            if (conversation is null)
+                throw NoAccess();
+
+            if (conversation.Status != IntakeConversationStatus.AwaitingReportDecision ||
+                conversation.CyberCaseId is not null ||
+                conversation.FormalReportConsentAtUtc is not null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return null;
+            }
+
+            var stored = await db.IntakeConversationMessages.AsNoTracking()
+                .Where(x => x.ConversationId == conversationId)
+                .OrderBy(x => x.SequenceNumber)
+                .Take(401)
+                .ToListAsync(cancellationToken);
+
+            if (stored.Count is 0 or > 400 || stored.Any(x =>
+                    x.SequenceNumber <= 0 ||
+                    x.Role is not (IntakeMessageRole.Reporter or IntakeMessageRole.Assistant) ||
+                    (x.Role == IntakeMessageRole.Reporter && x.AuthorUserId != reporter.Id) ||
+                    (x.Role == IntakeMessageRole.Assistant && x.AuthorUserId is not null)))
+            {
+                throw new InvalidOperationException("تعذر التحقق من سجل المحادثة.");
+            }
+
+            var history = stored.Select(x => new IntakeChatMessage(
+                x.Role == IntakeMessageRole.Reporter ? IntakeChatRole.User : IntakeChatRole.Assistant,
+                x.Content)).ToArray();
+            var draft = IntakeConversationState.Extract(history).BuildRequestedReportDraft();
+            await transaction.CommitAsync(cancellationToken);
+            return draft;
+        });
+    }
+
     public async Task<IntakeFormalReportInfo> SubmitAsync(
         Guid conversationId,
-        Guid assessmentId,
+        Guid? assessmentId,
         bool consent,
         CancellationToken cancellationToken = default)
     {
@@ -120,7 +176,7 @@ public sealed class IntakeFormalReportService : IIntakeFormalReportService
         AccpDbContext db,
         IntakeConversation conversation,
         ApplicationUser reporter,
-        Guid assessmentId,
+        Guid? assessmentId,
         Guid caseId,
         string caseNumber,
         CancellationToken ct)
@@ -164,66 +220,69 @@ public sealed class IntakeFormalReportService : IIntakeFormalReportService
                 "المحادثة غير جاهزة لتقديم بلاغ جديد.");
         }
 
-        var assessment = await db.IntakeRiskAssessments
-            .AsNoTracking()
-            .SingleOrDefaultAsync(
-                x => x.Id == assessmentId &&
-                     x.ConversationId == conversation.Id,
-                ct);
+        CaseRiskAssessment? validated = null;
+        IntakeFormalReportDraft? requestedDraft = null;
+        IntakeRiskAssessment? assessment = null;
 
-        if (assessment is null)
+        if (assessmentId is { } selectedAssessmentId)
         {
-            throw new InvalidOperationException(
-                "التقييم المطلوب غير متاح لهذه المحادثة.");
-        }
+            assessment = await db.IntakeRiskAssessments.AsNoTracking()
+                .SingleOrDefaultAsync(x => x.Id == selectedAssessmentId &&
+                                           x.ConversationId == conversation.Id, ct);
+            if (assessment is null)
+                throw new InvalidOperationException("التقييم المطلوب غير متاح لهذه المحادثة.");
 
-        // التحقق مجددًا من القيم المحفوظة قبل إنشاء البلاغ.
-        var validated = new CaseRiskAssessment(
-            assessment.Title,
-            assessment.Summary,
-            assessment.IncidentType,
-            assessment.RiskPercentage,
-            assessment.RiskExplanation);
+            validated = new CaseRiskAssessment(
+                assessment.Title, assessment.Summary, assessment.IncidentType,
+                assessment.RiskPercentage, assessment.RiskExplanation);
+            if (!validated.ShouldOfferFormalReport)
+                throw new InvalidOperationException("تقييم الخطورة لم يعد مؤهلاً لمسار البلاغ.");
 
-        if (!validated.ShouldOfferFormalReport)
-        {
-            throw new InvalidOperationException(
-                "تقديم البلاغ يتطلب درجة خطورة أعلى من 80%.");
-        }
-
-        var lastMessage = await db.IntakeConversationMessages
-            .AsNoTracking()
-            .Where(x =>
-                x.ConversationId == conversation.Id)
-            .OrderByDescending(x => x.SequenceNumber)
-            .FirstOrDefaultAsync(ct);
-
-        var lastReporterMessage =
-            await db.IntakeConversationMessages
-                .AsNoTracking()
-                .Where(x =>
-                    x.ConversationId == conversation.Id &&
-                    x.Role == IntakeMessageRole.Reporter)
+            var lastMessage = await db.IntakeConversationMessages.AsNoTracking()
+                .Where(x => x.ConversationId == conversation.Id)
+                .OrderByDescending(x => x.SequenceNumber)
+                .FirstOrDefaultAsync(ct);
+            var lastReporterMessage = await db.IntakeConversationMessages.AsNoTracking()
+                .Where(x => x.ConversationId == conversation.Id && x.Role == IntakeMessageRole.Reporter)
                 .OrderByDescending(x => x.SequenceNumber)
                 .FirstOrDefaultAsync(ct);
 
-        if (lastMessage is null ||
-            lastReporterMessage is null ||
-            lastMessage.Id != assessment.AssistantMessageId ||
-            lastMessage.Role != IntakeMessageRole.Assistant ||
-            lastMessage.AuthorUserId is not null ||
-            lastReporterMessage.AuthorUserId != reporter.Id ||
-            lastReporterMessage.SequenceNumber !=
-                assessment.BasedOnSequenceNumber ||
-            lastMessage.SequenceNumber <=
-                lastReporterMessage.SequenceNumber ||
-            lastMessage.OperationId == Guid.Empty ||
-            lastMessage.OperationId !=
-                lastReporterMessage.OperationId)
+            if (lastMessage is null || lastReporterMessage is null ||
+                lastMessage.Id != assessment.AssistantMessageId ||
+                lastMessage.Role != IntakeMessageRole.Assistant || lastMessage.AuthorUserId is not null ||
+                lastReporterMessage.AuthorUserId != reporter.Id ||
+                lastReporterMessage.SequenceNumber != assessment.BasedOnSequenceNumber ||
+                lastMessage.SequenceNumber <= lastReporterMessage.SequenceNumber ||
+                lastMessage.OperationId == Guid.Empty || lastMessage.OperationId != lastReporterMessage.OperationId)
+                throw new InvalidOperationException("تغيرت المحادثة أو التقييم. حدّث المحادثة وراجع التقييم الأخير قبل التقديم.");
+        }
+        else
         {
-            throw new InvalidOperationException(
-                "تغيرت المحادثة أو التقييم. " +
-                "حدّث المحادثة وراجع التقييم الأخير قبل التقديم.");
+            var stored = await db.IntakeConversationMessages.AsNoTracking()
+                .Where(x => x.ConversationId == conversation.Id)
+                .OrderBy(x => x.SequenceNumber)
+                .Take(401)
+                .ToListAsync(ct);
+            if (stored.Count is 0 or > 400 || stored.Any(x =>
+                    x.SequenceNumber <= 0 ||
+                    x.Role is not (IntakeMessageRole.Reporter or IntakeMessageRole.Assistant) ||
+                    (x.Role == IntakeMessageRole.Reporter && x.AuthorUserId != reporter.Id) ||
+                    (x.Role == IntakeMessageRole.Assistant && x.AuthorUserId is not null)))
+                throw new InvalidOperationException("تعذر التحقق من سجل المحادثة.");
+
+            var history = stored.Select(x => new IntakeChatMessage(
+                x.Role == IntakeMessageRole.Reporter ? IntakeChatRole.User : IntakeChatRole.Assistant,
+                x.Content)).ToArray();
+            requestedDraft = IntakeConversationState.Extract(history).BuildRequestedReportDraft();
+            if (requestedDraft is null)
+                throw new InvalidOperationException("لم تعد مسودة البلاغ متاحة. حدّث المحادثة وراجعها من جديد.");
+
+            var lastMessage = stored[^1];
+            var lastReporterMessage = stored.LastOrDefault(x => x.Role == IntakeMessageRole.Reporter);
+            if (lastReporterMessage is null || lastMessage.Role != IntakeMessageRole.Assistant ||
+                lastMessage.AuthorUserId is not null || lastMessage.SequenceNumber <= lastReporterMessage.SequenceNumber ||
+                lastMessage.OperationId == Guid.Empty || lastMessage.OperationId != lastReporterMessage.OperationId)
+                throw new InvalidOperationException("تغيرت المحادثة. حدّثها وراجع مسودة البلاغ الأخيرة قبل التقديم.");
         }
 
         var now = DateTime.UtcNow;
@@ -233,13 +292,12 @@ public sealed class IntakeFormalReportService : IIntakeFormalReportService
             Id = caseId,
             CaseNumber = caseNumber,
             ReporterId = reporter.Id,
-            Title = validated.Title,
-            Description = validated.Summary,
-            IncidentType = validated.IncidentType,
+            Title = validated?.Title ?? requestedDraft!.Title,
+            Description = validated?.Summary ?? requestedDraft!.Summary,
+            IncidentType = validated?.IncidentType ?? requestedDraft!.IncidentType,
 
-            // فئة العرض الحالية للبلاغات المؤهلة بدرجة أعلى من 80.
-            // الدرجة الدقيقة تبقى محفوظة في التقييم المرتبط.
-            SeverityLevel = SeverityLevel.High,
+            // لا ننشئ درجة خطورة رقمية للبلاغات التي طلبها المستخدم مباشرة.
+            SeverityLevel = validated is null ? SeverityLevel.Medium : SeverityLevel.High,
 
             Status = CaseStatus.New,
             Path = CasePath.FormalReport,
@@ -251,7 +309,7 @@ public sealed class IntakeFormalReportService : IIntakeFormalReportService
 
         conversation.CyberCase = report;
         conversation.CyberCaseId = report.Id;
-        conversation.FormalReportAssessmentId = assessment.Id;
+        conversation.FormalReportAssessmentId = assessment?.Id;
         conversation.FormalReportConsentAtUtc = now;
         conversation.Status =
             IntakeConversationStatus.AwaitingOfficer;
@@ -266,8 +324,9 @@ public sealed class IntakeFormalReportService : IIntakeFormalReportService
             CyberCaseId = report.Id,
             EntityType = nameof(CyberCase),
             EntityId = report.Id,
-            Description =
-                $"تم إنشاء البلاغ {report.CaseNumber} بموافقة المشتكي اعتمادًا على التقييم {assessment.Id:D}.",
+            Description = assessment is null
+                ? $"تم إنشاء البلاغ {report.CaseNumber} بعد مراجعة المشتكي للمسودة وموافقته الصريحة."
+                : $"تم إنشاء البلاغ {report.CaseNumber} بموافقة المشتكي اعتمادًا على التقييم {assessment.Id:D}.",
             CorrelationId = conversation.Id.ToString("D"),
             IsSuccessful = true,
             CreatedAtUtc = now
@@ -354,7 +413,7 @@ public sealed class IntakeFormalReportService : IIntakeFormalReportService
             conversation.Id,
             report.Id,
             report.CaseNumber,
-            conversation.FormalReportAssessmentId!.Value,
+            conversation.FormalReportAssessmentId,
             conversation.FormalReportConsentAtUtc!.Value,
             alreadySubmitted);
     }
