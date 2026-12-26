@@ -101,7 +101,7 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
     private const int MaxResponseCharacters = 256 * 1024;
     private const int MaxResponseBytes = 256 * 1024;
     private const int MaxInferenceSeconds = 8;
-    private const int MaxModelHistoryMessages = 8;
+    private const int MaxModelHistoryMessages = 24;
     private const int MaxModelHistoryCharacters = 6_000;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {

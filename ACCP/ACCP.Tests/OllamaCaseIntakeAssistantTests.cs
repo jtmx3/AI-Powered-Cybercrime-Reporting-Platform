@@ -172,6 +172,33 @@ public sealed class OllamaCaseIntakeAssistantTests
     }
 
     [Fact]
+    public async Task ReplyAsync_PreservesMoreThanEightMessagesWithinBoundedConversationMemory()
+    {
+        string? requestJson = null;
+        using var client = CreateClient(async request =>
+        {
+            requestJson = await request.Content!.ReadAsStringAsync();
+            return JsonResponse(OllamaResponse(
+                """{"message":"وصلتني التفاصيل السابقة.","assessment":null}"""));
+        });
+        var assistant = CreateAssistant(client);
+        var conversation = Enumerable.Range(0, 18)
+            .Select(index => new IntakeChatMessage(
+                index % 2 == 0 ? IntakeChatRole.User : IntakeChatRole.Assistant,
+                $"turn-{index}"))
+            .ToArray();
+
+        await assistant.ReplyAsync(conversation);
+
+        Assert.NotNull(requestJson);
+        using var sent = JsonDocument.Parse(requestJson!);
+        var messages = sent.RootElement.GetProperty("messages");
+        Assert.Equal(19, messages.GetArrayLength());
+        Assert.Equal("turn-0", messages[1].GetProperty("content").GetString());
+        Assert.Equal("turn-17", messages[18].GetProperty("content").GetString());
+    }
+
+    [Fact]
     public async Task ReplyAsync_ConvertsHttpTimeoutIntoActionableError()
     {
         using var client = CreateClient(_ => Task.FromException<HttpResponseMessage>(
