@@ -24,8 +24,23 @@ public sealed record IntakeSensitiveMediaAssessment(
 public static class IntakeSensitiveMediaConstants
 {
     public const string WithheldSystemMarker = "[ملاحظة نظام: مرفق حساس لم يُحلّل ولم يُحفظ]";
+    public const string UnavailableSystemMarker = "[ملاحظة نظام: فحص وتحليل الصور غير متاح حاليًا؛ رُفضت الصورة بأمان دون حفظها أو تحليلها]";
+    public const string DecodeFailedSystemMarker = "[ملاحظة نظام: تعذر قراءة أو فحص الصورة المرفقة؛ رُفضت بأمان دون حفظها أو تحليلها]";
     public const string NonDescriptiveUiStatus = "مرفق حساس لم يُحلّل";
     public const string VisionRefusalSentinel = "[SENSITIVE_VISION_REFUSAL]";
+
+    public const string ClassifierUnavailableReasonCode = "onnx_classifier_unavailable";
+    public const string ClassifierErrorReasonCode = "onnx_classifier_error";
+    public const string UiGateErrorReasonCode = "ui_gate_error";
+    public const string EmptyPayloadReasonCode = "empty_image_payload";
+
+    public static bool IsClassifierUnavailableReason(string? reasonCode) =>
+        string.Equals(reasonCode, ClassifierUnavailableReasonCode, StringComparison.Ordinal);
+
+    public static bool IsDecodeOrGateErrorReason(string? reasonCode) =>
+        string.Equals(reasonCode, ClassifierErrorReasonCode, StringComparison.Ordinal) ||
+        string.Equals(reasonCode, UiGateErrorReasonCode, StringComparison.Ordinal) ||
+        string.Equals(reasonCode, EmptyPayloadReasonCode, StringComparison.Ordinal);
 }
 
 public sealed class SensitiveMediaWithheldException : InvalidOperationException
@@ -46,6 +61,12 @@ public sealed class SensitiveMediaWithheldException : InvalidOperationException
 /// </summary>
 public interface IIntakeSensitiveMediaGate
 {
+    /// <summary>
+    /// Indicates whether the local neural image-screening model is loaded and ready.
+    /// When false, image uploads fail closed while text intake continues normally.
+    /// </summary>
+    bool IsImageScreeningAvailable => true;
+
     Task<IntakeSensitiveMediaAssessment> EvaluateAsync(
         ReadOnlyMemory<byte> imageBytes,
         IntakeSensitiveMediaContext context,

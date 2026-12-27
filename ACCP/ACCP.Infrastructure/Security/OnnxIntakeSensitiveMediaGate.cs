@@ -12,7 +12,9 @@ public sealed class OnnxSensitiveMediaOptions
 {
     public const string SectionName = "AI:SensitiveMedia";
 
-    public string ModelPath { get; set; } = ResolveDefaultModelPath();
+    public string ModelPath { get; set; } = string.Empty;
+
+    public string? ContentRootPath { get; set; }
 
     /// <summary>
     /// Probability threshold at or above which an image is classified as Sensitive.
@@ -32,14 +34,51 @@ public sealed class OnnxSensitiveMediaOptions
 
     public int IntraOpNumThreads { get; set; } = 2;
 
-    public static string ResolveDefaultModelPath()
+    public static string ResolveDefaultModelPath() =>
+        ResolveEffectiveModelPath(configuredPath: null, contentRootPath: null);
+
+    public static string ResolveEffectiveModelPath(string? configuredPath, string? contentRootPath)
     {
+        var baseDir = !string.IsNullOrWhiteSpace(contentRootPath)
+            ? contentRootPath.Trim()
+            : AppContext.BaseDirectory;
+
+        // 1. Explicit configuration (AI:SensitiveMedia:ModelPath / AI__SensitiveMedia__ModelPath)
+        if (!string.IsNullOrWhiteSpace(configuredPath))
+        {
+            var trimmed = configuredPath.Trim();
+            return Path.IsPathRooted(trimmed)
+                ? trimmed
+                : Path.GetFullPath(Path.Combine(baseDir, trimmed));
+        }
+
+        // 2. Explicit environment variable (ACCP_SENSITIVE_MEDIA_ONNX_MODEL_PATH)
         var env = Environment.GetEnvironmentVariable("ACCP_SENSITIVE_MEDIA_ONNX_MODEL_PATH");
         if (!string.IsNullOrWhiteSpace(env))
-            return env.Trim();
+        {
+            var trimmedEnv = env.Trim();
+            return Path.IsPathRooted(trimmedEnv)
+                ? trimmedEnv
+                : Path.GetFullPath(Path.Combine(baseDir, trimmedEnv));
+        }
 
+        // 3. Hosted App_Data path (outside wwwroot and outside Git, standard on IIS / MonsterASP)
+        var appDataCandidate = Path.GetFullPath(
+            Path.Combine(baseDir, "App_Data", "Models", "falconsai-nsfw-onnx", "model_quantized.onnx"));
+        if (File.Exists(appDataCandidate))
+            return appDataCandidate;
+
+        // 4. Local developer workstation fallback
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        return Path.Combine(home, "accp-local-models", "falconsai-nsfw-onnx", "model_quantized.onnx");
+        if (!string.IsNullOrWhiteSpace(home))
+        {
+            var localCandidate = Path.Combine(home, "accp-local-models", "falconsai-nsfw-onnx", "model_quantized.onnx");
+            if (File.Exists(localCandidate))
+                return localCandidate;
+            return localCandidate;
+        }
+
+        return appDataCandidate;
     }
 }
 
@@ -80,9 +119,10 @@ public sealed class FalconsaiOnnxNsfwClassifier : ILocalNsfwImageClassifier, IDi
         ILogger<FalconsaiOnnxNsfwClassifier> logger)
     {
         var cfg = options?.Value ?? new OnnxSensitiveMediaOptions();
-        if (string.IsNullOrWhiteSpace(cfg.ModelPath) || !File.Exists(cfg.ModelPath))
+        var effectiveModelPath = OnnxSensitiveMediaOptions.ResolveEffectiveModelPath(cfg.ModelPath, cfg.ContentRootPath);
+        if (string.IsNullOrWhiteSpace(effectiveModelPath) || !File.Exists(effectiveModelPath))
         {
-            logger.LogWarning("Local ONNX sensitive-media model file was not found; classifier will fail closed.");
+            logger.LogWarning("Local ONNX sensitive-media model file was not found; image uploads will fail closed while text chat stays available.");
             return;
         }
 
@@ -93,7 +133,7 @@ public sealed class FalconsaiOnnxNsfwClassifier : ILocalNsfwImageClassifier, IDi
             sessionOptions.InterOpNumThreads = 1;
             sessionOptions.GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL;
 
-            _session = new InferenceSession(cfg.ModelPath, sessionOptions);
+            _session = new InferenceSession(effectiveModelPath, sessionOptions);
             var firstInput = _session.InputMetadata.Keys.FirstOrDefault();
             if (!string.IsNullOrWhiteSpace(firstInput))
                 _inputName = firstInput;
@@ -202,6 +242,8 @@ public sealed class OnnxIntakeSensitiveMediaGate : IIntakeSensitiveMediaGate
         _logger = logger;
     }
 
+    public bool IsImageScreeningAvailable => _classifier.IsAvailable;
+
     public async Task<IntakeSensitiveMediaAssessment> EvaluateAsync(
         ReadOnlyMemory<byte> imageBytes,
         IntakeSensitiveMediaContext context,
@@ -213,7 +255,7 @@ public sealed class OnnxIntakeSensitiveMediaGate : IIntakeSensitiveMediaGate
         {
             return new IntakeSensitiveMediaAssessment(
                 SensitiveMediaDecision.Uncertain,
-                "empty_image_payload");
+                IntakeSensitiveMediaConstants.EmptyPayloadReasonCode);
         }
 
         // 1. Fail-closed if the local ONNX neural classifier is unavailable
@@ -222,7 +264,7 @@ public sealed class OnnxIntakeSensitiveMediaGate : IIntakeSensitiveMediaGate
             _logger.LogWarning("Local ONNX sensitive-media classifier is unavailable; withholding upload fail-closed.");
             return new IntakeSensitiveMediaAssessment(
                 SensitiveMediaDecision.Uncertain,
-                "onnx_classifier_unavailable");
+                IntakeSensitiveMediaConstants.ClassifierUnavailableReasonCode);
         }
 
         // 2. Check explicit non-pixel self-disclosure hints first (e.g. user explicitly named/captioned
@@ -248,7 +290,7 @@ public sealed class OnnxIntakeSensitiveMediaGate : IIntakeSensitiveMediaGate
                 ex.GetType().Name);
             return new IntakeSensitiveMediaAssessment(
                 SensitiveMediaDecision.Uncertain,
-                "onnx_classifier_error");
+                IntakeSensitiveMediaConstants.ClassifierErrorReasonCode);
         }
 
         var uncertainThreshold = (context.IsMinorConversation || context.HasIntimateOrAiPhotoContext)
@@ -269,21 +311,24 @@ public sealed class OnnxIntakeSensitiveMediaGate : IIntakeSensitiveMediaGate
                 "onnx_nsfw_uncertain");
         }
 
-        // 4. Backup heuristic layer ONLY as a precautionary hold for non-explicit sensitive placeholders
-        //    or skin-dominant unverified media in minor/intimate extortion conversations.
-        if (backupResult.Decision == SensitiveMediaDecision.Sensitive)
+        // 4. Backup heuristic layer ONLY as a precautionary hold in minor or intimate/AI-photo
+        //    conversations (do NOT let the naive PNG skin-pixel heuristic override a healthy neural
+        //    classifier on ordinary safe uploads such as warm-wallpaper chats, wood/sand scenes, or pets).
+        if (context.IsMinorConversation || context.HasIntimateOrAiPhotoContext)
         {
-            return new IntakeSensitiveMediaAssessment(
-                SensitiveMediaDecision.Sensitive,
-                "backup_precautionary_" + backupResult.ReasonCode);
-        }
+            if (backupResult.Decision == SensitiveMediaDecision.Sensitive)
+            {
+                return new IntakeSensitiveMediaAssessment(
+                    SensitiveMediaDecision.Sensitive,
+                    "backup_precautionary_" + backupResult.ReasonCode);
+            }
 
-        if ((context.IsMinorConversation || context.HasIntimateOrAiPhotoContext) &&
-            backupResult.Decision == SensitiveMediaDecision.Uncertain)
-        {
-            return new IntakeSensitiveMediaAssessment(
-                SensitiveMediaDecision.Uncertain,
-                "backup_precautionary_" + backupResult.ReasonCode);
+            if (backupResult.Decision == SensitiveMediaDecision.Uncertain)
+            {
+                return new IntakeSensitiveMediaAssessment(
+                    SensitiveMediaDecision.Uncertain,
+                    "backup_precautionary_" + backupResult.ReasonCode);
+            }
         }
 
         return new IntakeSensitiveMediaAssessment(

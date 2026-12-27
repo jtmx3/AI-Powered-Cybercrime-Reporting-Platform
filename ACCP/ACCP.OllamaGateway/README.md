@@ -69,3 +69,16 @@ Invoke-RestMethod 'http://127.0.0.1:11435/healthz'
 ```
 
 The health endpoint does not prove that Ollama can answer a generation request; test the chatbot from the hosted site while all four components (website, PC, Ollama, and tunnel) are online. Never paste the gateway token into diagnostic logs or support messages.
+
+## Local ONNX sensitive-media classifier on MonsterASP
+
+Image uploads in `/cases/new` are screened locally in-process before saving, previewing, or sending to the multimodal vision model using `Falconsai/nsfw_image_detection` (`model_quantized.onnx`, ~83 MB, Apache-2.0) via `Microsoft.ML.OnnxRuntime` (MIT) and `SkiaSharp` (MIT). Never commit `.onnx` weights to Git and never send images to an external moderation API.
+
+- **Default hosted search order:**
+  1. `AI__SensitiveMedia__ModelPath` (maps to `AI:SensitiveMedia:ModelPath`; relative paths resolve from the app's content root)
+  2. `ACCP_SENSITIVE_MEDIA_ONNX_MODEL_PATH`
+  3. `<ContentRoot>/App_Data/Models/falconsai-nsfw-onnx/model_quantized.onnx` (outside `wwwroot`, not publicly downloadable)
+  4. `<UserProfile>/accp-local-models/falconsai-nsfw-onnx/model_quantized.onnx` (local developer PC)
+- **Memory & plan caveat on MonsterASP:** Loading the ONNX ViT-Base session adds ~118 MB RAM on top of ASP.NET Core, Blazor Server, and EF Core. On the MonsterASP **Free plan (256 MB RAM cap)**, this exceeds or approaches the worker-process recycling threshold; a **512 MB+ RAM plan** (with Workstation GC if needed) and real post-deploy verification on the actual host are required before enabling hosted image screening.
+- **Fail-closed behavior if the ONNX file is missing or cannot load:** All image uploads are safely refused (no storage, no thumbnail, no Gateway/LLM call), the UI clearly informs the reporter that image analysis is unavailable, and **text-only intake chat continues normally**.
+- **Scope limitation:** The classifier estimates sexual/nudity probability only. It does **not** verify whether an image is AI-generated/deepfaked/authentic and does **not** determine the age or identity of any person.

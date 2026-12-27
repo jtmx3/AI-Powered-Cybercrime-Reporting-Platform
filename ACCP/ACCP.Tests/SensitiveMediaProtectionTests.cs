@@ -347,9 +347,131 @@ public sealed class SensitiveMediaProtectionTests
             var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
             Assert.Equal(0, await db.IntakeMessageAttachments.CountAsync());
         }
-        Assert.Contains("ما رح نحلّل أو نعرض أو نحفظ الصورة", turn.Message.Content);
+        Assert.Contains("تعذر قراءة أو فحص الصورة", turn.Message.Content);
         Assert.DoesNotContain("corrupt_or_error_case_991", turn.Message.Content);
         Assert.DoesNotContain(captureLogger.Messages, m => m.Contains("corrupt_or_error_case_991", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task OnnxGate_WarmToneSafePngInOrdinaryContext_IsNotFalsePositivedByBackupPixelHeuristic()
+    {
+        // Warm sand/terracotta PNG (skin-cluster RGB) where ONNX neural classifier scores 0.001 (safe).
+        var warmPng = BuildSolidRgbPng(64, 64, 218, 168, 126);
+        var backup = new LocalIntakeSensitiveMediaGate();
+        var opts = Options.Create(new OnnxSensitiveMediaOptions());
+        var logger = NullLogger<OnnxIntakeSensitiveMediaGate>.Instance;
+        var gate = new OnnxIntakeSensitiveMediaGate(new MockNsfwClassifier(0.999f, 0.001f), backup, opts, logger);
+
+        // Ordinary conversation: ONNX is healthy and returned 0.001 -> must NOT false-positive!
+        var ordinaryDecision = await gate.EvaluateAsync(
+            warmPng,
+            new IntakeSensitiveMediaContext("wa_sand_wallpaper.png", "image/png", "هي لقطة محادثة"));
+        Assert.Equal(SensitiveMediaDecision.SafeForTextAnalysis, ordinaryDecision.Decision);
+        Assert.Equal("onnx_verified_safe", ordinaryDecision.ReasonCode);
+
+        // Minor/intimate context: backup precautionary hold STILL applies!
+        var minorDecision = await gate.EvaluateAsync(
+            warmPng,
+            new IntakeSensitiveMediaContext("photo.png", "image/png", "هاي الصورة", IsMinorConversation: true, HasIntimateOrAiPhotoContext: true));
+        Assert.True(minorDecision.ShouldWithhold);
+
+        // Explicit self-disclosure filename: STILL withheld as Sensitive!
+        var explicitDecision = await gate.EvaluateAsync(
+            warmPng,
+            new IntakeSensitiveMediaContext("test_abstract_sensitive_placeholder.png", "image/png"));
+        Assert.Equal(SensitiveMediaDecision.Sensitive, explicitDecision.Decision);
+        Assert.Equal("explicit_sensitive_media_indicator", explicitDecision.ReasonCode);
+    }
+
+    [Fact]
+    public async Task OnnxGate_WhenClassifierUnavailable_ReportsUnavailablePurgesImageAndAllowsTextChat()
+    {
+        var analyzer = new CountingImageAnalyzer("must never run");
+        var allowSaveGate = new StubSensitiveMediaGate(SensitiveMediaDecision.SafeForTextAnalysis, "initial_ok");
+        var unavailableGate = new OnnxIntakeSensitiveMediaGate(
+            new UnavailableNsfwClassifier(),
+            new LocalIntakeSensitiveMediaGate(),
+            Options.Create(new OnnxSensitiveMediaOptions()),
+            NullLogger<OnnxIntakeSensitiveMediaGate>.Instance);
+
+        Assert.False(unavailableGate.IsImageScreeningAvailable);
+
+        await using var env = await TestIntakeHarness.CreateAsync(
+            allowSaveGate,
+            analyzer,
+            workflowGate: unavailableGate);
+
+        var convId = Guid.NewGuid();
+        await env.Conversations.CreateAsync(convId);
+
+        // Turn 1: image upload when ONNX model file is missing -> fail-closed, purged, clear unavailable notice
+        var op1 = Guid.NewGuid();
+        var msg1 = await env.Conversations.AppendReporterMessageAsync(convId, op1, "رفعت لقطة شاشة لتهديد واتساب");
+        await env.Attachments.SaveAsync(convId, msg1.Id, "safe_chat_1.png", BuildSolidRgbPng(32, 32, 236, 229, 221));
+
+        var turn1 = await env.Workflow.ReplyAsync(convId, op1);
+
+        Assert.Equal(0, analyzer.CallCount);
+        await using (var scope = env.Provider.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
+            Assert.Equal(0, await db.IntakeMessageAttachments.CountAsync());
+        }
+        Assert.Contains("تحليل الصور غير متاح", turn1.Message.Content);
+        Assert.DoesNotContain("مرفق حساس", turn1.Message.Content);
+
+        // Turn 2: text-only conversation continues normally!
+        var op2 = Guid.NewGuid();
+        await env.Conversations.AppendReporterMessageAsync(convId, op2, "الشخص ببتزني على واتساب وطلب مني 300 دينار");
+        var turn2 = await env.Workflow.ReplyAsync(convId, op2);
+
+        Assert.False(string.IsNullOrWhiteSpace(turn2.Message.Content));
+        Assert.DoesNotContain("تحليل الصور غير متاح", turn2.Message.Content);
+    }
+
+    [Fact]
+    public async Task SensitiveMediaWithheldReply_DisclosesClassifierScopeLimitationsWithoutClaimingAuthenticityOrAge()
+    {
+        var guarded = new GuardedCaseIntakeAssistant(
+            new StubAssistant(),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var reply = await guarded.ReplyAsync([
+            new IntakeChatMessage(
+                IntakeChatRole.User,
+                $"الشخص هددني بصورة معدلة بالذكاء ({IntakeSensitiveMediaConstants.NonDescriptiveUiStatus})")
+        ]);
+
+        Assert.Contains("ما رح نحلّل أو نعرض أو نحفظ الصورة", reply.Message);
+        Assert.Contains("لا يثبت", reply.Message);
+        Assert.Contains("عمر", reply.Message);
+    }
+
+    [Fact]
+    public void OnnxSensitiveMediaOptions_ResolvesAppDataModelPathRelativeToContentRoot()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "accp-model-resolve-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var appDataModelDir = Path.Combine(tempRoot, "App_Data", "Models", "falconsai-nsfw-onnx");
+            Directory.CreateDirectory(appDataModelDir);
+            var appDataModelFile = Path.Combine(appDataModelDir, "model_quantized.onnx");
+            File.WriteAllBytes(appDataModelFile, [1, 2, 3]);
+
+            var resolved = OnnxSensitiveMediaOptions.ResolveEffectiveModelPath(configuredPath: null, contentRootPath: tempRoot);
+            Assert.Equal(appDataModelFile, resolved);
+
+            var relResolved = OnnxSensitiveMediaOptions.ResolveEffectiveModelPath(
+                configuredPath: Path.Combine("App_Data", "Models", "falconsai-nsfw-onnx", "model_quantized.onnx"),
+                contentRootPath: tempRoot);
+            Assert.Equal(appDataModelFile, relResolved);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
     }
 
     [Fact]

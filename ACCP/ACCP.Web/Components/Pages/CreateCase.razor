@@ -509,9 +509,17 @@
                             </div>
                         }
 
+                        @if (!SensitiveMediaGate.IsImageScreeningAvailable)
+                        {
+                            <div class="alert alert-warning py-2 px-3 mb-2 small" role="status" data-testid="image-screening-unavailable-notice">
+                                <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+                                <strong>تحليل الصور غير متاح حاليًا:</strong> فاحص الصور المحلي غير جاهز على هذا الخادم، لذلك ستُرفض الصور بأمان دون حفظها أو تحليلها. يمكنك متابعة المحادثة النصية ووصف التفاصيل بشكل طبيعي.
+                            </div>
+                        }
+
                         <p class="muted small mb-2" data-testid="upload-safety-notice">
                             <i class="bi bi-shield-exclamation" aria-hidden="true"></i>
-                            أرفق لقطات نص التهديد أو إيصالات التحويل فقط؛ تجنّب رفع الصور الخاصة أو الحميمة أو المعدّلة.
+                            أرفق لقطات نص التهديد أو إيصالات التحويل فقط؛ تجنّب رفع الصور الخاصة أو الحميمة أو المعدّلة. الفحص الآلي المحلي يقدّر احتمال المحتوى الجنسي/الحميمي فقط؛ لا يثبت إن كانت الصورة مفبركة أو معدّلة بالذكاء الاصطناعي ولا يحدّد عمر أو هوية الأشخاص فيها.
                         </p>
 
                         <form class="composer-dock" @onsubmit="SendMessage" @onsubmit:preventDefault>
@@ -956,8 +964,19 @@
                     if (gateResult.ShouldWithhold)
                     {
                         CryptographicOperations.ZeroMemory(rawBytes);
-                        stagedSensitiveWithheldCount++;
-                        mediaNotice = "بعرف إنك ممكن تكون رفعتها كدليل. حفاظًا على خصوصيتك، لن نعرض أو نحفظ أو نحلّل هذه الصورة هون؛ عند الإرسال سيُوثَّق فقط وجود «مرفق حساس لم يُحلّل» بدون الصورة.";
+                        if (IntakeSensitiveMediaConstants.IsClassifierUnavailableReason(gateResult.ReasonCode))
+                        {
+                            mediaNotice = "تحليل الصور غير متاح حاليًا لأن فاحص الصور المحلي غير جاهز على الخادم؛ تم رفض الصورة بأمان دون حفظها أو تحليلها. يمكنك متابعة المحادثة النصية ووصف التفاصيل بشكل طبيعي.";
+                        }
+                        else if (IntakeSensitiveMediaConstants.IsDecodeOrGateErrorReason(gateResult.ReasonCode))
+                        {
+                            mediaNotice = "تعذّر قراءة أو فحص الصورة المرفقة، فتم رفضها بأمان دون حفظها أو تحليلها. يمكنك وصف محتوى التهديد نصيًا أو المحاولة بلقطة شاشة صالحة.";
+                        }
+                        else
+                        {
+                            stagedSensitiveWithheldCount++;
+                            mediaNotice = "بعرف إنك ممكن تكون رفعتها كدليل. حفاظًا على خصوصيتك، لن نعرض أو نحفظ أو نحلّل هذه الصورة هون؛ عند الإرسال سيُوثَّق فقط وجود «مرفق حساس لم يُحلّل» بدون الصورة. ملاحظة: الفحص الآلي يقدّر احتمال المحتوى الحميمي فقط ولا يثبت التزييف أو عمر أو هوية أي شخص.";
+                        }
                         continue;
                     }
                 }
@@ -1368,7 +1387,7 @@
                     catch { }
                 }
             }
-            catch (SensitiveMediaWithheldException)
+            catch (SensitiveMediaWithheldException ex)
             {
                 CryptographicOperations.ZeroMemory(item.RawBytes);
                 bundle.Attachments.Remove(item);
@@ -1377,7 +1396,11 @@
                     try { await mediaModule.InvokeVoidAsync("revokeClip", item.ClipId); }
                     catch { }
                 }
-                mediaNotice = "حفاظًا على خصوصيتك، لم يُحفظ المرفق الحساس ولم يُحلّل.";
+                mediaNotice = IntakeSensitiveMediaConstants.IsClassifierUnavailableReason(ex.ReasonCode)
+                    ? "تحليل الصور غير متاح حاليًا لأن فاحص الصور المحلي غير جاهز؛ تم رفض الصورة بأمان دون حفظها أو تحليلها."
+                    : IntakeSensitiveMediaConstants.IsDecodeOrGateErrorReason(ex.ReasonCode)
+                        ? "تعذّر قراءة أو فحص الصورة المرفقة، فتم رفضها بأمان دون حفظها أو تحليلها."
+                        : "حفاظًا على خصوصيتك، لم يُحفظ المرفق الحساس ولم يُحلّل.";
             }
             catch (Exception ex)
             {

@@ -257,6 +257,7 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
 
         string? analysis = null;
         bool sensitiveWithheld = false;
+        string? withheldReasonCode = null;
 
         try
         {
@@ -284,6 +285,7 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
                 if (assessment.ShouldWithhold)
                 {
                     sensitiveWithheld = true;
+                    withheldReasonCode = assessment.ReasonCode;
                     _logger.LogInformation(
                         "Sensitive intake media withheld before vision analysis. Decision: {Decision}, ReasonCode: {ReasonCode}.",
                         assessment.Decision,
@@ -303,6 +305,7 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
                 if (string.Equals(analysis, IntakeSensitiveMediaConstants.VisionRefusalSentinel, StringComparison.Ordinal))
                 {
                     sensitiveWithheld = true;
+                    withheldReasonCode = "vision_refusal";
                     analysis = null;
                     ZeroImageBuffers(images);
                     await SafePurgeMessageImagesAsync(conversationId, reporterMessageId, cancellationToken);
@@ -318,9 +321,10 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
         {
             throw;
         }
-        catch (SensitiveMediaWithheldException)
+        catch (SensitiveMediaWithheldException ex)
         {
             sensitiveWithheld = true;
+            withheldReasonCode = ex.ReasonCode;
             await SafePurgeMessageImagesAsync(conversationId, reporterMessageId, cancellationToken);
         }
         catch (Exception exception)
@@ -331,10 +335,14 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
         }
 
         var context = sensitiveWithheld
-            ? IntakeSensitiveMediaConstants.WithheldSystemMarker
+            ? IntakeSensitiveMediaConstants.IsClassifierUnavailableReason(withheldReasonCode)
+                ? IntakeSensitiveMediaConstants.UnavailableSystemMarker
+                : IntakeSensitiveMediaConstants.IsDecodeOrGateErrorReason(withheldReasonCode)
+                    ? IntakeSensitiveMediaConstants.DecodeFailedSystemMarker
+                    : IntakeSensitiveMediaConstants.WithheldSystemMarker
             : string.IsNullOrWhiteSpace(analysis)
                 ? "[ملاحظة نظام: أُرفقت صورة، لكن تعذّر تحليلها آلياً. لا تخمّن محتواها؛ اطلب من المبلّغ وصف النص أو التفاصيل الظاهرة عند الحاجة.]"
-                : "[تحليل آلي غير مؤكد للصورة — قد يخطئ النموذج؛ تعامل معه كقرينة أولية فقط ولا تعتبره حقيقة مؤكدة أو تستنتج منه هوية أو ذنباً.\n" + analysis.Trim() + "\n]";
+                : "[تحليل آلي غير مؤكد للصورة — قد يخطئ النموذج؛ تعامل معه كقرينة أولية فقط ولا تعتبره حقيقة مؤكدة ولا تستنتج منه عمرًا أو هوية أو أصالة/تزييف الصورة أو ذنباً.\n" + analysis.Trim() + "\n]";
 
         var updated = history.ToArray();
         updated[^1] = current with { Content = current.Content + "\n\n" + context };

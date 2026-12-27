@@ -370,6 +370,8 @@ public sealed partial class IntakeConversationState
     public string? LatestAttachmentAnalysisSummary { get; private set; }
     public bool HasSensitiveMediaWithheld { get; private set; }
     public bool LatestTurnSensitiveMediaWithheld { get; private set; }
+    public bool LatestTurnImageScreeningUnavailable { get; private set; }
+    public bool LatestTurnImageDecodeFailed { get; private set; }
 
     public bool RefusesSupport { get; private set; }
     public bool LatestRefusesSupport { get; private set; }
@@ -517,6 +519,14 @@ public sealed partial class IntakeConversationState
                 state.HasSensitiveMediaWithheld = true;
                 if (isLatest)
                     state.LatestTurnSensitiveMediaWithheld = true;
+            }
+            if (isLatest && unwrapped.Contains(IntakeSensitiveMediaConstants.UnavailableSystemMarker, StringComparison.Ordinal))
+            {
+                state.LatestTurnImageScreeningUnavailable = true;
+            }
+            if (isLatest && unwrapped.Contains(IntakeSensitiveMediaConstants.DecodeFailedSystemMarker, StringComparison.Ordinal))
+            {
+                state.LatestTurnImageDecodeFailed = true;
             }
             var (userBody, attachmentAnalysis, analysisFailed) = SplitWorkflowImageContext(unwrapped);
             var normalized = NormalizeArabic(userBody);
@@ -1434,6 +1444,18 @@ public sealed partial class IntakeConversationState
         if (withheldIndex >= 0)
         {
             return (text[..withheldIndex].Trim(), null, false);
+        }
+
+        var unavailableIndex = text.IndexOf(IntakeSensitiveMediaConstants.UnavailableSystemMarker, StringComparison.Ordinal);
+        if (unavailableIndex >= 0)
+        {
+            return (text[..unavailableIndex].Trim(), null, false);
+        }
+
+        var decodeFailedIndex = text.IndexOf(IntakeSensitiveMediaConstants.DecodeFailedSystemMarker, StringComparison.Ordinal);
+        if (decodeFailedIndex >= 0)
+        {
+            return (text[..decodeFailedIndex].Trim(), null, false);
         }
 
         var failedIndex = text.IndexOf(ImageAnalysisFailedMarker, StringComparison.Ordinal);

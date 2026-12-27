@@ -25,6 +25,8 @@ SecurityFileBackups/
 
 # Sensitive runtime data & cryptographic keys (NEVER commit to Git)
 **/App_Data/Evidence/
+**/App_Data/Models/
+*.onnx
 **/App_Data/DataProtectionKeys/
 **/App_Data/DataProtectionKeys/*.xml
 **/DataProtectionKeys/

@@ -536,8 +536,13 @@ builder.Services.AddScoped<
     ACCP.Application.Chat.IIntakeFormalReportService,
     ACCP.Web.Services.Chat.IntakeFormalReportService>();
 
-builder.Services.Configure<ACCP.Infrastructure.Security.OnnxSensitiveMediaOptions>(
-    builder.Configuration.GetSection(ACCP.Infrastructure.Security.OnnxSensitiveMediaOptions.SectionName));
+builder.Services.Configure<ACCP.Infrastructure.Security.OnnxSensitiveMediaOptions>(options =>
+{
+    builder.Configuration
+        .GetSection(ACCP.Infrastructure.Security.OnnxSensitiveMediaOptions.SectionName)
+        .Bind(options);
+    options.ContentRootPath = builder.Environment.ContentRootPath;
+});
 builder.Services.AddSingleton<ACCP.Infrastructure.Security.LocalIntakeSensitiveMediaGate>();
 builder.Services.AddSingleton<
     ACCP.Infrastructure.Security.ILocalNsfwImageClassifier,
@@ -565,10 +570,14 @@ var staffHistoryRegistered = app.Services
     .IsService(
         typeof(ACCP.Application.Chat.IStaffIntakeHistoryService));
 
+var sensitiveMediaGate = app.Services
+    .GetRequiredService<ACCP.Application.Chat.IIntakeSensitiveMediaGate>();
+
 app.Logger.LogInformation(
-    "ACCP startup PID {ProcessId}: StaffIntakeHistoryService registered = {Registered}",
+    "ACCP startup PID {ProcessId}: StaffIntakeHistoryService registered = {Registered}; LocalSensitiveMediaClassifier available = {MediaClassifierAvailable}",
     Environment.ProcessId,
-    staffHistoryRegistered);
+    staffHistoryRegistered,
+    sensitiveMediaGate.IsImageScreeningAvailable);
 
 using (var migrationScope = app.Services.CreateScope())
 {

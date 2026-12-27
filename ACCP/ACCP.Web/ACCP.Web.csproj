@@ -28,6 +28,8 @@
     <None Remove="App_Data\DataProtectionKeys\**" />
     <Content Remove="App_Data\Evidence\**" />
     <None Remove="App_Data\Evidence\**" />
+    <Content Remove="App_Data\Models\**" />
+    <None Remove="App_Data\Models\**" />
   </ItemGroup>
 
 </Project>

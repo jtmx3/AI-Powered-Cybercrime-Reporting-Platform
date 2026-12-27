@@ -62,6 +62,14 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
         {
             reply = CreateImmediateDangerReply(state);
         }
+        else if (state.LatestTurnImageScreeningUnavailable)
+        {
+            reply = CreateImageScreeningUnavailableReply(state);
+        }
+        else if (state.LatestTurnImageDecodeFailed)
+        {
+            reply = CreateImageDecodeFailedReply(state);
+        }
         else if (state.LatestTurnSensitiveMediaWithheld)
         {
             reply = CreateSensitiveMediaWithheldReply(state);
@@ -360,8 +368,21 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             $"تمام، اكتفيت بالتفاصيل اللي ذكرتها وما رح أسألك أسئلة إضافية. خلي {platformPart} محفوظة عندك{moneyPart}، وأنا موجود هون إذا استجد أي إشي.");
     }
 
+    private static IntakeAssistantReply CreateImageScreeningUnavailableReply(IntakeConversationState state) =>
+        AvoidExactDuplicate(
+            state,
+            "تحليل الصور غير متاح حاليًا لأن فاحص الصور المحلي غير جاهز على الخادم؛ تم رفض الصورة بأمان دون حفظها أو تحليلها. تقدر تكمل المحادثة النصية وتوصفلي نص التهديد أو تفاصيل الواقعة بشكل طبيعي.");
+
+    private static IntakeAssistantReply CreateImageDecodeFailedReply(IntakeConversationState state) =>
+        AvoidExactDuplicate(
+            state,
+            "تعذر قراءة أو فحص الصورة المرفقة، فتم رفضها بأمان دون حفظها أو تحليلها. تقدر توصفلي نص التهديد أو تفاصيل الواقعة كتابةً هون، أو تجرب لقطة شاشة صالحة لنص التهديد فقط.");
+
     private static IntakeAssistantReply CreateSensitiveMediaWithheldReply(IntakeConversationState state)
     {
+        const string scopeNote =
+            " ملاحظة: الفحص الآلي المحلي يقدّر احتمال المحتوى الحميمي فقط؛ لا يثبت إن كانت الصورة مفبركة أو معدّلة بالذكاء الاصطناعي ولا يحدّد عمر أو هوية الأشخاص فيها.";
+
         if (state.IsMinor)
         {
             var supportNote = state.RefusesSupport
@@ -369,12 +390,12 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
                 : " وإذا أمكن الاستعانة بولي أمرك أو شخص بالغ موثوق فهذا خيار آمن لك.";
             return AvoidExactDuplicate(
                 state,
-                "بعرف إنك ممكن تكون رفعتها كدليل، ومش ذنبك أبدًا. حفاظًا على خصوصيتك وسلامتك، ما رح نحلّل أو نعرض أو نحفظ الصورة هون، وما في داعي تعيد إرسالها أو تبعتها لأي شخص. احتفظ بالأصل بمكان آمن، وإذا بتحب ارفع لقطة لرسائل التهديد النصية فقط أو اوصفلي التهديد كتابةً." + supportNote);
+                "بعرف إنك ممكن تكون رفعتها كدليل، ومش ذنبك أبدًا. حفاظًا على خصوصيتك وسلامتك، ما رح نحلّل أو نعرض أو نحفظ الصورة هون، وما في داعي تعيد إرسالها أو تبعتها لأي شخص. احتفظ بالأصل بمكان آمن، وإذا بتحب ارفع لقطة لرسائل التهديد النصية فقط أو اوصفلي التهديد كتابةً." + supportNote + scopeNote);
         }
 
         return AvoidExactDuplicate(
             state,
-            "بعرف إنك ممكن تكون رفعتها كدليل. حفاظًا على خصوصيتك وسلامتك، ما رح نحلّل أو نعرض أو نحفظ الصورة هون. ما في داعي تعيد إرسالها؛ احتفظ بالأصل عندك بأمان، وإذا بتحب ارفع لقطة لرسائل التهديد النصية فقط أو اوصفلي التهديد كتابةً.");
+            "بعرف إنك ممكن تكون رفعتها كدليل. حفاظًا على خصوصيتك وسلامتك، ما رح نحلّل أو نعرض أو نحفظ الصورة هون. ما في داعي تعيد إرسالها؛ احتفظ بالأصل عندك بأمان، وإذا بتحب ارفع لقطة لرسائل التهديد النصية فقط أو اوصفلي التهديد كتابةً." + scopeNote);
     }
 
     private static IntakeAssistantReply CreateImmediateDangerReply(IntakeConversationState state)
