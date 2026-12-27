@@ -279,7 +279,10 @@ public sealed partial class IntakeConversationState
         "ارفع بلاغ", "ارفع لي بلاغ", "ارفعلي بلاغ", "ارفع لي البلاغ", "ارفعلي البلاغ",
         "رفع بلاغ", "رفع البلاغ", "قدم البلاغ", "قدم لي بلاغ", "قدملي بلاغ", "قدم لي البلاغ", "قدملي البلاغ",
         "تقديم البلاغ", "تقديم بلاغ", "اريد تقديم بلاغ", "اريد تقديم البلاغ",
-        "بدي اشتكي", "اريد تقديم شكوى", "تقديم شكوى", "بدي اقدم شكوى", "ابغى اقدم بلاغ", "ابغا اقدم بلاغ",
+        "بدي اشتكي", "بدي اشكي", "بدي اشكي عليه", "بدي اشكي عليها", "بدي اشتكي عليه", "بدي اشتكي عليها",
+        "اشكي عليه", "اشكي عليها", "اشتكي عليه", "اشتكي عليها", "بدي اشكي على", "بدي اشتكي على",
+        "اريد اشكي", "اريد اشتكي", "اريد ان اشتكي", "حاب اشتكي", "حاب اشكي", "ممكن اشتكي", "ممكن اشكي",
+        "اريد تقديم شكوى", "تقديم شكوى", "بدي اقدم شكوى", "ابغى اقدم بلاغ", "ابغا اقدم بلاغ",
         "بدي اقدم بلاغ", "بدي اقدم البلاغ",
         "بدي اقدم بلاغ رسمي", "بدي بلاغ رسمي", "بلاغ رسمي", "بدي بلاغ", "بدي شكوى",
         "بدي تعمل بلاغ", "بدي تعمللي بلاغ", "بدي تعملي بلاغ", "بدي ترفع بلاغ", "بدي نرفع بلاغ",
@@ -302,6 +305,7 @@ public sealed partial class IntakeConversationState
     private static readonly string[] NegatedReportRequestMarkers =
     [
         "ما بدي بلاغ", "ما بدي ارفع بلاغ", "ما بدي اقدم بلاغ", "ما بدي اعمل بلاغ", "ما بدي مسودة", "ما بدي مسوده",
+        "ما بدي اشتكي", "ما بدي اشكي", "لا اريد ان اشتكي",
         "لا اريد بلاغ", "لا اريد تقديم بلاغ", "بدون بلاغ", "مش بدي بلاغ",
         "تراجعت عن البلاغ", "تراجعت", "لا ترفع", "لا تقدم", "ما ترفع", "ما تقدم", "ما بدي اقدم اشي", "ما بدي ارفع اشي"
     ];
@@ -443,6 +447,7 @@ public sealed partial class IntakeConversationState
     public bool IsImpersonationContext { get; private set; }
     public bool IsHackingContext { get; private set; }
     public bool IsHarassmentContext { get; private set; }
+    public bool IsDefamationOrInsultContext { get; private set; }
     public bool IsGeneralBlackmailContext { get; private set; }
     public bool IsGeneralThreatContext { get; private set; }
 
@@ -972,9 +977,28 @@ public sealed partial class IntakeConversationState
             if (!ContainsAny(normalized, NegatedThreatMarkers) &&
                 ContainsAny(normalized, "هدد", "بهدد", "تهديد", "تهديدات", "يؤذيني", "ياذيني", "يضرني", "ايذائي", "threat"))
                 state.IsGeneralThreatContext = true;
-            if (!ContainsAny(normalized, "ما حدا بضايقني", "ما في تحرش", "مافي تحرش") &&
-                ContainsAny(normalized, "شتم", "شتائم", "يسب", "تسب", "بتسب", "سبني", "مسبات", "اهانة", "اهانه", "تحرش", "بتحرش", "مضايقة", "مضايقه", "مضايقات", "بضايقني", "يضايقني", "تضايقني", "تخويف", "ازعاج", "تشهير", "ملاحقة", "ملاحقه", "بيلاحقني", "تنمر", "harass"))
-                state.IsHarassmentContext = true;
+            if (!ContainsAny(normalized, "ما حدا بضايقني", "ما في تحرش", "مافي تحرش"))
+            {
+                // Cyber verbal abuse, profanity/slurs quoted by reporters, and public comment defamation.
+                // Detection tokens are never echoed back into replies or formal draft summaries.
+                if (ContainsAny(normalized,
+                    "شتم", "شتائم", "شتمني", "شتم علي", "يسب", "تسب", "بتسب", "سبني", "سب علي", "بسب علي", "يسب علي",
+                    "مسبات", "مسبة", "مسبه", "اهانة", "اهانه", "غلط علي", "بغلط علي", "غلط بحقي", "قذف", "قذفني",
+                    "ذم", "قدح", "كلام بذيء", "كلام وسخ", "الفاظ نابية", "الفاظ نابيه", "الفاظ مسيئة", "الفاظ مسيئه",
+                    "تشهير", "اساءة", "اساءه", "اساء لي", "تطاول علي", "تعليق مسيء", "تعليق بذيء",
+                    "شوه سمعتي", "تشويه سمعة", "تشويه سمعه",
+                    "منيك", "عرص", "شرموط", "قحب", "وسخ", "ابن الكلب", "ابن حرام", "حقير", "سافل", "واطي", "زبالة", "زباله", "كلب", "حمار"))
+                {
+                    state.IsDefamationOrInsultContext = true;
+                    state.IsHarassmentContext = true;
+                }
+                else if (ContainsAny(normalized,
+                    "تحرش", "بتحرش", "مضايقة", "مضايقه", "مضايقات", "بضايقني", "يضايقني", "تضايقني",
+                    "تخويف", "ازعاج", "ملاحقة", "ملاحقه", "بيلاحقني", "تنمر", "harass"))
+                {
+                    state.IsHarassmentContext = true;
+                }
+            }
         }
 
         // Resolve final intent & conversation stage deterministically.
@@ -1014,11 +1038,14 @@ public sealed partial class IntakeConversationState
             : IsFraudContext ? "احتيال إلكتروني"
             : IsHackingContext ? "اختراق حساب إلكتروني"
             : IsImpersonationContext ? "انتحال هوية إلكتروني"
+            : IsDefamationOrInsultContext ? "سب وشتم وإساءة لفظية إلكترونية"
             : IsHarassmentContext ? "تحرش أو مضايقة إلكترونية"
             : "تهديد إلكتروني";
 
         var title = incidentType.Length > 110 ? incidentType[..110] : incidentType;
         var facts = new List<string> { $"نوع الواقعة: {incidentType}." };
+        if (IsDefamationOrInsultContext)
+            facts.Add("أفاد المبلّغ بتعرضه لإساءة لفظية أو سب وشتم عبر الإنترنت (لم تُدرج الألفاظ المسيئة نصًا في هذا الملخص وتبقى ضمن سجل المحادثة المقيد).");
         if (ReporterAge.HasValue)
             facts.Add(IsMinor
                 ? $"ذكر المبلّغ أن عمره {ReporterAge.Value} سنة وأنه قاصر."
@@ -1782,6 +1809,6 @@ public sealed partial class IntakeConversationState
     [GeneratedRegex(@"(?<!\w)(?:\+962|00962|0)7[789]\d{7}(?!\w)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex PhoneNumberRegex();
 
-    [GeneratedRegex(@"(?:قدم|قدمل|ارفع|اعمل|تعمل|سوي|تسوي|جهز|تجهز|افتح|تفتح|سجل|تسجل|انشئ|اكتب|حضر|حرر)\s*(?:لي|لنا|لها|له)?\s*(?:ال)?(?:بلاغ|شكوى|مسود[ةه])", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    [GeneratedRegex(@"(?:قدم|قدمل|ارفع|اعمل|تعمل|سوي|تسوي|جهز|تجهز|افتح|تفتح|سجل|تسجل|انشئ|اكتب|حضر|حرر)\s*(?:لي|لنا|لها|له)?\s*(?:ال)?(?:بلاغ|شكوى|مسود[ةه])|(?:^|\s)(?:بدي\s+|اريد\s+|ابغى\s+|ابغا\s+|حاب\s+|ممكن\s+)?(?:ا?شتكي|اشكي)\s+(?:عليه|عليها|عليهم|على|في)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex ExplicitReportRequestRegex();
 }

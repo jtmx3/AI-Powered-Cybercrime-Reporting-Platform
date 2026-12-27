@@ -126,6 +126,10 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             // and image-aware (never misclassified as image blackmail).
             reply = CreateBankOtpFraudReply(state);
         }
+        else if (state.HasExplicitReportRequest && state.IsHarassmentContext && state.LatestProvidedPlatformOrContact)
+        {
+            reply = CreateStateAwareFallbackReply(state);
+        }
         else if (state.LatestTurnHasAttachment && (state.LatestAttachmentAnalysisFailed || !string.IsNullOrWhiteSpace(state.LatestAttachmentAnalysisSummary)))
         {
             reply = CreateStateAwareFallbackReply(state);
@@ -220,10 +224,46 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
         var minorSupport = state.IsMinor && !state.RefusesSupport
             ? " وإذا كنت قاصر، ممكن تستعين بولي أمرك أو شخص بالغ موثوق إذا كان ذلك آمنًا ومريحًا لك."
             : string.Empty;
-        var message = draft is null
-            ? "أكيد، بقدر أساعدك ببلاغ للشرطة. ما بدي أخمّن تفاصيل الواقعة؛ اكتبلي باختصار شو صار، وبعدها بجهزلك مسودة تراجعها. ما رح ينرسل أي بلاغ قبل موافقتك الصريحة من بطاقة المراجعة."
-            : "أكيد. جهزتلك مسودة أولية من المعلومات اللي ذكرتها؛ بتلاقيها تحت المحادثة عشان تراجعها وتصححها. طلبك بحد ذاته ما قدّم البلاغ: ما رح ينرسل للموظفين إلا بعد موافقتك الصريحة من بطاقة المراجعة." + minorSupport;
-        return AvoidExactDuplicate(state, message);
+
+        if (draft is null)
+        {
+            return AvoidExactDuplicate(
+                state,
+                "أكيد، بقدر أساعدك ببلاغ للشرطة. ما بدي أخمّن تفاصيل الواقعة؛ اكتبلي باختصار شو صار، وبعدها بجهزلك مسودة تراجعها. ما رح ينرسل أي بلاغ قبل موافقتك الصريحة من بطاقة المراجعة.");
+        }
+
+        var missingPlatformPrompt = state.Platforms.Count == 0
+            ? " وقبل ما تعتمدها، على أي تطبيق أو منصة صار اللي حكيت عنه عشان نضيفه للمسودة؟"
+            : string.Empty;
+
+        var primaryMessage =
+            "أكيد. جهزتلك مسودة أولية من المعلومات اللي ذكرتها؛ بتلاقيها تحت المحادثة عشان تراجعها وتصححها. طلبك بحد ذاته ما قدّم البلاغ: ما رح ينرسل للموظفين إلا بعد موافقتك الصريحة من بطاقة المراجعة." +
+            minorSupport +
+            missingPlatformPrompt;
+
+        if (!state.PreviousAssistantMessages.Any(prev => string.Equals(prev, primaryMessage, StringComparison.Ordinal)) &&
+            !state.PreviousAssistantMessages.Any(prev => prev.Contains("جهزتلك مسودة أولية", StringComparison.Ordinal)))
+        {
+            return new IntakeAssistantReply(primaryMessage);
+        }
+
+        // User repeated report/complaint request after draft was already prepared -> point clearly to updated review card!
+        var recap = BuildCompactContextRecap(state);
+        var recapPart = string.IsNullOrWhiteSpace(recap) ? string.Empty : $" ({recap})";
+        var repeatCandidates = new[]
+        {
+            $"المسودة الأولية جاهزة ومحدّثة تحت المحادثة{recapPart}. اضغط على «مراجعة المسودة» ثم حدد مربع الموافقة واضغط «تأكيد تقديم البلاغ» إذا كانت التفاصيل صحيحة.",
+            $"بطاقة «مسودة البلاغ جاهزة للمراجعة» موجودة تحت المحادثة مباشرة{recapPart}؛ ما بقدر أرسل البلاغ تلقائيًا من النص فقط — راجعها واضغط «تأكيد تقديم البلاغ» بعد تحديد مربع الموافقة."
+        };
+
+        foreach (var candidate in repeatCandidates)
+        {
+            if (!state.PreviousAssistantMessages.Any(prev => string.Equals(prev, candidate, StringComparison.Ordinal)))
+                return new IntakeAssistantReply(candidate);
+        }
+
+        return new IntakeAssistantReply(
+            $"المسودة ما زالت جاهزة تحت المحادثة للمراجعة{recapPart}؛ افتح «مراجعة المسودة» وأكّد الموافقة لتسجيل البلاغ.");
     }
 
     private static IntakeAssistantReply CreateReportPreparedSummaryReply(IntakeConversationState state)
@@ -805,6 +845,14 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
                     ? "ابتزاز مالي"
                     : "ابتزاز إلكتروني");
         }
+        else if (state.IsDefamationOrInsultContext)
+        {
+            items.Add("سب وشتم وإساءة لفظية إلكترونية");
+        }
+        else if (state.IsHarassmentContext)
+        {
+            items.Add("تحرش أو مضايقة إلكترونية");
+        }
 
         if (state.IsThreatOngoing == true)
             items.Add("التهديد مستمر");
@@ -814,6 +862,8 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
 
         if (state.HasPerpetratorPhone)
             items.Add("رقم تلفونه محفوظ عندك");
+        else if (state.HasPerpetratorAccount)
+            items.Add("حساب الطرف الآخر مذكور");
 
         if (state.IsInSafePlace == true)
             items.Add("أنت بمكان آمن");
@@ -1087,14 +1137,31 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
 
         if (state.IsHarassmentContext)
         {
-            var question = state.IsThreatOngoing is null && !state.AskedOngoingThreat
-                ? "هل الإساءة مستمرة أو تضمنت تهديدًا؟"
-                : state.Platforms.Count == 0 && !state.AskedPlatformOrContact
-                    ? "على أي منصة حدث ذلك؟"
-                    : state.HasSavedMessagesOrEvidence is null && !state.AskedSavedEvidence
-                        ? "هل احتفظت بلقطات شاشة أو رسائل توثق اللي صار؟"
+            var platformText = state.Platforms.Count > 0 ? string.Join(" و", state.Platforms) : string.Empty;
+            if (state.HasExplicitReportRequest && state.LatestProvidedPlatformOrContact && !string.IsNullOrEmpty(platformText))
+            {
+                var evidencePrompt = state.HasSavedMessagesOrEvidence is null && !state.AskedSavedEvidence
+                    ? " إذا عندك لقطة شاشة للتعليق أو المحادثة بتقدر ترفقها، أو "
+                    : " ";
+                return AvoidExactDuplicate(
+                    state,
+                    $"تم تحديث المسودة بإضافة {platformText}.{evidencePrompt}بتقدر تفتح «مراجعة المسودة» تحت المحادثة وتؤكد التقديم بموافقتك الصريحة.");
+            }
+
+            var opener = state.LatestProvidedPlatformOrContact && !string.IsNullOrEmpty(platformText)
+                ? $"وصلتني إن الإساءة كانت على {platformText}."
+                : state.IsDefamationOrInsultContext
+                    ? "وصلتني تفاصيل الإساءة اللفظية، ولا داعي ترد على صاحب الحساب."
+                    : "اللي صار مزعج، وأنا معك.";
+
+            var question = state.Platforms.Count == 0 && !state.AskedPlatformOrContact
+                ? "على أي منصة حدث ذلك؟"
+                : state.HasSavedMessagesOrEvidence is null && !state.AskedSavedEvidence
+                    ? "هل احتفظت بلقطات شاشة أو رسائل توثق اللي صار؟"
+                    : state.IsThreatOngoing is null && !state.AskedOngoingThreat
+                        ? "هل الإساءة ما زالت مستمرة أو تضمنت تهديدًا؟"
                         : "هل تحب أجهزلك مسودة بلاغ للمراجعة من التفاصيل اللي ذكرتها؟";
-            return AvoidExactDuplicate(state, $"اللي صار مزعج، وأنا معك. {question}");
+            return AvoidExactDuplicate(state, $"{opener} {question}");
         }
 
         return AvoidExactDuplicate(

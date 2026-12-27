@@ -1154,6 +1154,9 @@ public sealed class SecurityHardeningTests
     [InlineData("ارفع لي بلاغ")]
     [InlineData("سجل لي بلاغ")]
     [InlineData("اعمل لي بلاغ")]
+    [InlineData("بدي اشكي عليه")]
+    [InlineData("بدي اشتكي عليه")]
+    [InlineData("حكتلك بدي اشكي عليه")]
     public async Task GuardedAssistant_ExplicitReportRequestAfterDetails_BuildsDraftCardWithoutAskingToRepeatStory(
         string reportRequestPhrase)
     {
@@ -1270,6 +1273,63 @@ public sealed class SecurityHardeningTests
             new(IntakeChatRole.User, "كيف أقدم بلاغ؟")
         ]);
         Assert.False(howToState.HasExplicitReportRequest);
+    }
+
+    [Fact]
+    public async Task GuardedAssistant_PublicCommentInsultWithJordanianComplaintPhrasing_RecognizesAbuseAccountPlatformAndBuildsDraft()
+    {
+        var guarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ => throw new InvalidOperationException("AI provider unavailable")),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var conversation = new List<IntakeChatMessage>();
+        async Task<string> SendAsync(string userText)
+        {
+            conversation.Add(new IntakeChatMessage(IntakeChatRole.User, userText));
+            var reply = await guarded.ReplyAsync(conversation);
+            conversation.Add(new IntakeChatMessage(IntakeChatRole.Assistant, reply.Message));
+            return reply.Message;
+        }
+
+        // Turn 1: User reports a profane comment on a post, names account, and says "بدي اشكي عليه"
+        var r1 = await SendAsync("مرحبا في واحد حكالي انت منيك بتعليق ع بوست بدي اشكي عليه هي اسم حسابو okjh234he");
+        Assert.DoesNotContain("احكيلي شو صار باختصار", r1);
+        Assert.Contains("مسودة أولية", r1);
+        Assert.Contains("تطبيق", r1);
+
+        // Turn 2: User answers platform ("انستا")
+        var r2 = await SendAsync("انستا");
+        Assert.Contains("إنستغرام", r2);
+        Assert.DoesNotContain("شو أهم تفصيل لسه ما حكيناه", r2);
+
+        // Turn 3: User says no more details ("مافي")
+        var r3 = await SendAsync("مافي");
+        Assert.NotEqual(r2, r3);
+
+        // Turn 4: User repeats complaint request ("بدي اشكي عليه") -> MUST NOT fall into generic "وصلني تحديثك"
+        var r4 = await SendAsync("بدي اشكي عليه");
+        Assert.Contains("المسودة", r4);
+        Assert.DoesNotContain("وصلني تحديثك", r4);
+
+        // Turn 5: User pushes back ("حكتلك بدي اشكي عليه") -> STILL points cleanly to draft review card
+        var r5 = await SendAsync("حكتلك بدي اشكي عليه");
+        Assert.Contains("مسودة البلاغ", r5);
+        Assert.DoesNotContain("فهمت عليك، وما في داعي تعيد التفاصيل السابقة", r5);
+
+        var finalState = IntakeConversationState.Extract(conversation);
+        Assert.True(finalState.IsHarassmentContext);
+        Assert.True(finalState.IsDefamationOrInsultContext);
+        Assert.True(finalState.HasPerpetratorAccount);
+        Assert.Contains("إنستغرام", finalState.Platforms);
+        Assert.True(finalState.CanBuildRequestedReportDraft);
+
+        var draft = finalState.BuildRequestedReportDraft();
+        Assert.NotNull(draft);
+        Assert.Contains("سب وشتم", draft!.Title);
+        Assert.Contains("إنستغرام", draft.Summary);
+        // Never echo raw profanity into formal draft summary
+        Assert.DoesNotContain("منيك", draft.Summary);
     }
 
     [Fact]
