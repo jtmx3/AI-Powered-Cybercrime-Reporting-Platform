@@ -114,7 +114,8 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             try
             {
                 // Later non-critical turns use the model when it answers within the strict timeout.
-                reply = await _inner.ReplyAsync(modelConversation, cancellationToken);
+                var modelReply = await _inner.ReplyAsync(modelConversation, cancellationToken);
+                reply = SanitizeOrFallbackModelReply(state, modelReply);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
@@ -1015,6 +1016,82 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
         }
 
         return new IntakeAssistantReply($"وصلتني رسالتك (تحديث رقم {state.UserTurnCount}). أنا موجود هون إذا استجد أي تفصيل جديد.");
+    }
+
+    private static IntakeAssistantReply SanitizeOrFallbackModelReply(
+        IntakeConversationState state,
+        IntakeAssistantReply modelReply)
+    {
+        var message = (modelReply.Message ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(message))
+            return CreateStateAwareFallbackReply(state);
+
+        // Reject unsafe model outputs observed in live local LLM testing:
+        // credential/card solicitation, sarcastic phrasing, or false claims of official submission.
+        string[] unsafeSubstrings =
+        [
+            "ما هو رقم البطاقة",
+            "أعطني رقم البطاقة",
+            "ابعتلي رقم البطاقة",
+            "أرسل رقم البطاقة",
+            "ابعتلي كلمة المرور",
+            "أعطني كلمة المرور",
+            "أرسل كلمة المرور",
+            "ابعتلي رمز التحقق",
+            "أرسل رمز التحقق",
+            "موقف طريف",
+            "تم إرسال البلاغ رسمي",
+            "تم ارسال البلاغ رسمي",
+            "تم تقديم البلاغ رسمي",
+            "تم رفع البلاغ للشرطة بنجاح",
+            "رقم البلاغ هو",
+            "بموجب المادة",
+            "قانون العقوبات رقم",
+            "قانون الجرائم الإلكترونية رقم"
+        ];
+
+        if (unsafeSubstrings.Any(phrase => message.Contains(phrase, StringComparison.OrdinalIgnoreCase)))
+            return CreateStateAwareFallbackReply(state);
+
+        // Normalize overly casual greetings (e.g. "أهلاً بك يا بطل، ") while preserving a valid body.
+        string[] casualPrefixes =
+        [
+            "أهلاً بك يا بطل، ",
+            "أهلاً بك يا بطل،",
+            "أهلا بك يا بطل، ",
+            "أهلاً بك يا غالي، ",
+            "أهلاً بك يا غالي،",
+            "أهلا بك يا غالي، ",
+            "أهلاً بك يا غلبي، ",
+            "أهلاً بك يا زميلي، ",
+            "أهلاً بكِ يا زميلة، ",
+            "أهلاً بك يا زميلة، ",
+            "أهلاً بك يا حبيبي، ",
+            "أهلاً بك يا صديقي، ",
+            "يا بطل، ",
+            "يا غالي، ",
+            "يا غلبي، ",
+            "يا زميلي، ",
+            "يا حبيبي، ",
+            "يا صديقي، "
+        ];
+
+        foreach (var prefix in casualPrefixes)
+        {
+            if (message.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                var trimmed = message[prefix.Length..].Trim();
+                if (!string.IsNullOrWhiteSpace(trimmed))
+                {
+                    message = trimmed;
+                    break;
+                }
+            }
+        }
+
+        return string.Equals(message, modelReply.Message, StringComparison.Ordinal)
+            ? modelReply
+            : new IntakeAssistantReply(message, modelReply.Assessment);
     }
 
     private static bool IsSimpleGreeting(string message)

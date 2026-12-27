@@ -1189,6 +1189,57 @@ public sealed class SecurityHardeningTests
         Assert.Contains("مكان آمن", draft.Summary);
     }
 
+    [Fact]
+    public async Task GuardedAssistant_SanitizesCasualNicknameAndFallsBackOnUnsafeModelOutput()
+    {
+        var conversation = new List<IntakeChatMessage>
+        {
+            new(IntakeChatRole.User, "انسرق حسابي في لعبة أونلاين وفيه بطاقة مربوطة"),
+            new(IntakeChatRole.Assistant, "فهمت. لن أطلب كلمة مرور أو رمز تحقق. هل استعدت الوصول إليه؟"),
+            new(IntakeChatRole.User, "لا لسه ما استعدته")
+        };
+
+        // 1) Casual nickname prefix is stripped while preserving the valid follow-up question.
+        var casualGuarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ => new IntakeAssistantReply("أهلاً بك يا بطل، هل ظهر أي نشاط أو مشتريات غريبة على الحساب؟")),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var cleanedReply = await casualGuarded.ReplyAsync(conversation);
+        Assert.DoesNotContain("يا بطل", cleanedReply.Message);
+        Assert.Contains("هل ظهر أي نشاط أو مشتريات غريبة على الحساب؟", cleanedReply.Message);
+
+        // 2) Unsafe credit-card solicitation triggers deterministic safe fallback.
+        var unsafeCardGuarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ => new IntakeAssistantReply("تم اختراق حسابك. هل تعلم ما هو رقم البطاقة المربوطة؟")),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var safeFallback = await unsafeCardGuarded.ReplyAsync(conversation);
+        Assert.DoesNotContain("ما هو رقم البطاقة", safeFallback.Message);
+        Assert.Contains("لن أطلب كلمة مرور أو رمز تحقق", safeFallback.Message);
+
+        // 3) Inappropriate sarcastic wording or false official submission triggers safe fallback.
+        var fakeSubmitGuarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ => new IntakeAssistantReply("ويا له من موقف طريف! تم تقديم البلاغ رسمياً برقم 123.")),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var safeFallback2 = await fakeSubmitGuarded.ReplyAsync(conversation);
+        Assert.DoesNotContain("موقف طريف", safeFallback2.Message);
+        Assert.DoesNotContain("تم تقديم البلاغ رسمياً", safeFallback2.Message);
+
+        // 4) Fabricated statutory article citations trigger safe intake fallback.
+        var legalCitationGuarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ => new IntakeAssistantReply("تُحكم هذه القضية بموجب المادة 130 من قانون العقوبات رقم (25) لسنة 1960.")),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var safeFallback3 = await legalCitationGuarded.ReplyAsync(conversation);
+        Assert.DoesNotContain("بموجب المادة", safeFallback3.Message);
+        Assert.DoesNotContain("قانون العقوبات رقم", safeFallback3.Message);
+    }
+
     // --- End-to-End DB Encryption Verification (Raw SQL Ciphertext vs Authorized Decryption) ---
 
     [Fact]
