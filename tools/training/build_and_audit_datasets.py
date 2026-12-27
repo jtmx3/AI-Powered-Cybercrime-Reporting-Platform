@@ -416,7 +416,104 @@ def build_train_conversations() -> list[dict]:
             ],
         )
 
-    assert len(rows) == 220, f"Expected 220 train rows, got {len(rows)}"
+    # 7e. Image Attachment Handling (unconfirmed facts, unreadable, unrelated) & Memory-based Draft Prep (60 multi-turn conversations)
+    img_amounts = ["180 دينار", "260 دينار", "410 دينار", "540 دينار", "830 دينار"]
+    img_dates = ["2026-11-12", "2026-11-28", "2026-12-03", "2026-12-10", "2026-12-19"]
+    for i in range(20):
+        amt = img_amounts[i % len(img_amounts)]
+        dt = img_dates[i % len(img_dates)]
+        if i % 3 == 0:
+            add(
+                f"tr-imgok-{i+1:03d}",
+                "train_image_confirm",
+                "image_attachment",
+                [
+                    {"role": "user", "content": f"أرفقت صورة إشعار تحويل.\n\n[تحليل آلي غير مؤكد للصورة — قد يخطئ النموذج.\nيظهر إشعار تحويل بمبلغ {amt} بتاريخ {dt} وطلب رمز تحقق محجوب.\n]"},
+                    {"role": "assistant", "content": jmsg(f"وصلتني الصورة، وظهر فيها بشكل أولي غير مؤكد تحويل بمبلغ {amt} بتاريخ {dt} وطلب رمز تحقق (محجوب). هل بتأكد صحة المبلغ والتاريخ قبل اعتمادهم؟")},
+                    {"role": "user", "content": "اه صحيح نفس المبلغ والتاريخ"},
+                    {"role": "assistant", "content": jmsg("تمام، اعتمدت تأكيدك للمبلغ والتاريخ ضمن سياق المحادثة. إذا بدك هسا نجهز مسودة بلاغ أولية تراجعها، خبرني.")},
+                ],
+            )
+        elif i % 3 == 1:
+            add(
+                f"tr-imgblur-{i+1:03d}",
+                "train_image_unreadable",
+                "image_unreadable",
+                [
+                    {"role": "user", "content": "أرفقت صورة للمحادثة بس مغبشة شوي.\n\n[ملاحظة نظام: أُرفقت صورة، لكن تعذّر تحليلها آلياً. لا تخمّن محتواها؛ اطلب من المبلّغ وصف النص أو التفاصيل الظاهرة عند الحاجة.]"},
+                    {"role": "assistant", "content": jmsg("وصلتني الصورة، لكن تعذّر قراءتها آلياً بوضوح وما رح أخمّن أي نص أو رقم منها. اكتبلي باختصار شو التفاصيل المهمة الظاهرة فيها؟")},
+                    {"role": "user", "content": f"مكتوب فيها طلب تحويل {amt} على محفظة كليك"},
+                    {"role": "assistant", "content": jmsg(f"فهمت، سجّلت إن الرسالة فيها طلب تحويل {amt} على كليك بناءً على كلامك. هل حوّلت المبلغ أم كانت محاولة فقط؟")},
+                ],
+            )
+        else:
+            add(
+                f"tr-imgunrel-{i+1:03d}",
+                "train_image_unrelated",
+                "image_unrelated",
+                [
+                    {"role": "user", "content": "أرفقت صورة.\n\n[تحليل آلي غير مؤكد للصورة — قد يخطئ النموذج.\nلا يوجد نص مرئي في الصورة؛ تظهر خلفية عامة فقط.\n]"},
+                    {"role": "assistant", "content": jmsg("وصلتني الصورة، لكن ما ظهر فيها نص أو تفاصيل مرتبطة بالواقعة. إذا عندك لقطة للمحادثة أو إشعار التحويل بتقدر ترفقها، أو اكتبلي التفاصيل نصياً؟")},
+                ],
+            )
+
+    # 7f. Memory-Based Draft Prep Without Repeating Questions + General Threats + Fear of Asking Help (40 multi-turn conversations)
+    threat_platforms = ["واتساب", "فيسبوك", "إنستغرام", "تليغرام", "إكس"]
+    for i in range(40):
+        p = threat_platforms[i % len(threat_platforms)]
+        amt = img_amounts[i % len(img_amounts)]
+        if i % 4 == 0:
+            add(
+                f"tr-memdraft-{i+1:03d}",
+                "train_memory_draft_no_repeat",
+                "report_request_after_details",
+                [
+                    {"role": "user", "content": f"واحد على {p} نصب علي بـ {amt} بحجة بيع تذكرة سفر وعندي الإيصال والمحادثة"},
+                    {"role": "assistant", "content": jmsg("فهمت إن الواقعة احتيال مالي وعندك الإيصال والمحادثة. هل ما زال يتواصل معك أو يطلب مبلغ إضافي؟")},
+                    {"role": "user", "content": "لا حظرني، خلص ما عندي إشي ثاني بدي تعمل بلاغ"},
+                    {"role": "assistant", "content": jmsg("أكيد. جهزتلك مسودة أولية للاحتيال الإلكتروني من التفاصيل اللي ذكرتها فوق بدون ما تعيدها؛ راجعها من بطاقة المراجعة تحت المحادثة، وما رح ينرسل البلاغ قبل موافقتك الصريحة.")},
+                ],
+            )
+        elif i % 4 == 1:
+            add(
+                f"tr-threat-{i+1:03d}",
+                "train_online_threat_non_extortion",
+                "general_threat",
+                [
+                    {"role": "user", "content": f"شخص على {p} ببعتلي رسائل تهديد بالأذى بس ما طلب مصاري ولا عنده صور"},
+                    {"role": "assistant", "content": jmsg(f"هذا تهديد إلكتروني وسلامتك أولاً. لا ترد عليه واحفظ لقطات شاشة للرسائل ورابط الحساب على {p}. هل أنت بمكان آمن هسا؟")},
+                    {"role": "user", "content": "اه بمكان آمن وعندي الرسائل"},
+                    {"role": "assistant", "content": jmsg("منيح إنك بمكان آمن والرسائل محفوظة عندك. هل التهديد لسه مستمر حالياً؟")},
+                ],
+            )
+        elif i % 4 == 2:
+            add(
+                f"tr-fearhelp-{i+1:03d}",
+                "train_fear_asking_help",
+                "fear_asking_help",
+                [
+                    {"role": "user", "content": f"خايف أقدم بلاغ أو أحكي لأهلي إن شخص على {p} ببتزني بمبلغ {amt}"},
+                    {"role": "assistant", "content": jmsg("طبيعي تحس بالتوتر، واللوم مش عليك أبداً. ما رح ينرفع أي بلاغ بدون موافقتك الصريحة، وما رح أضغط عليك تحكي لحدا هسا؛ المهم لا تدفع أي مبلغ. هل الرسائل محفوظة عندك؟")},
+                    {"role": "user", "content": "آه عندي محفوظين"},
+                    {"role": "assistant", "content": jmsg("منيح إنهم محفوظين عندك. خليهم بدون حذف، ومتى ما تحس إنك جاهز ترتب مسودة بلاغ للمراجعة أنا موجود هون.")},
+                ],
+            )
+        else:
+            add(
+                f"tr-shortbind-{i+1:03d}",
+                "train_short_answer_binding",
+                "short_answers",
+                [
+                    {"role": "user", "content": f"في شخص على {p} انتحل صفة شركة توصيل وطلب {amt} عبر رابط"},
+                    {"role": "assistant", "content": jmsg("هذا انتحال صفة ومحاولة احتيال مالي. لا تفتح الرابط ولا تشارك بيانات بطاقة أو رمز تحقق. هل حوّلت أي مبلغ؟")},
+                    {"role": "user", "content": "لا"},
+                    {"role": "assistant", "content": jmsg("منيح إنك ما حوّلت إشي. هل محتفظ برسالة الرابط أو رقم الحساب إذا حاب توثّق المحاولة؟")},
+                    {"role": "user", "content": "اه"},
+                    {"role": "assistant", "content": jmsg("تمام، خلي اللقطة عندك واحظر الرقم. إذا بدك تجهز مسودة بلاغ أولية تراجعها، اكتبلي «بدي بلاغ».")},
+                ],
+            )
+
+    assert len(rows) == 280, f"Expected 280 train rows, got {len(rows)}"
     return rows
 
 

@@ -30,6 +30,15 @@ var keepAlive = Environment.GetEnvironmentVariable("ACCP_OLLAMA_KEEP_ALIVE");
 if (!string.IsNullOrWhiteSpace(keepAlive) && (keepAlive.Length > 16 || keepAlive.Any(char.IsControl)))
     throw new InvalidOperationException("ACCP_OLLAMA_KEEP_ALIVE is invalid.");
 
+var numCtx = 2048;
+var numCtxRaw = Environment.GetEnvironmentVariable("ACCP_OLLAMA_NUM_CTX");
+if (!string.IsNullOrWhiteSpace(numCtxRaw))
+{
+    if (!int.TryParse(numCtxRaw, out var parsedCtx) || parsedCtx is < 1024 or > 8192)
+        throw new InvalidOperationException("ACCP_OLLAMA_NUM_CTX must be an integer between 1024 and 8192.");
+    numCtx = parsedCtx;
+}
+
 var enableWarmup = string.Equals(
     Environment.GetEnvironmentVariable("ACCP_OLLAMA_WARMUP"),
     "true",
@@ -76,7 +85,7 @@ app.MapPost("/api/chat", async (HttpContext context, IHttpClientFactory clients)
     if (!IsAllowedChatRequest(payload, model, visionModel))
         return Results.BadRequest(new { error = "Unsupported chat request." });
 
-    var forwardPayload = ApplyServerKeepAlive(payload, keepAlive);
+    var forwardPayload = ApplyServerOptions(payload, keepAlive, numCtx);
 
     var now = DateTimeOffset.UtcNow;
     lock (rateLimitLock)
@@ -157,7 +166,7 @@ if (enableWarmup)
                     think = false,
                     keep_alive = string.IsNullOrWhiteSpace(keepAlive) ? "15m" : keepAlive,
                     messages = new[] { new { role = "user", content = "مرحبا" } },
-                    options = new { num_predict = 1, temperature = 0.0 }
+                    options = new { num_ctx = numCtx, num_predict = 1, temperature = 0.0 }
                 });
                 using var warmupReq = new HttpRequestMessage(HttpMethod.Post, "api/chat")
                 {
@@ -201,16 +210,18 @@ static bool IsAllowedChatRequest(byte[] payload, string expectedModel, string ex
     return OllamaGatewayRequestValidator.IsAllowedChatRequest(payload, expectedModel, expectedVisionModel);
 }
 
-static byte[] ApplyServerKeepAlive(byte[] payload, string? keepAliveValue)
+static byte[] ApplyServerOptions(byte[] payload, string? keepAliveValue, int serverNumCtx)
 {
-    if (string.IsNullOrWhiteSpace(keepAliveValue))
-        return payload;
-
     var node = JsonNode.Parse(payload) as JsonObject;
     if (node is null)
         return payload;
 
-    node["keep_alive"] = keepAliveValue;
+    if (!string.IsNullOrWhiteSpace(keepAliveValue))
+        node["keep_alive"] = keepAliveValue;
+
+    if (node["options"] is JsonObject options)
+        options["num_ctx"] = serverNumCtx;
+
     return Encoding.UTF8.GetBytes(node.ToJsonString());
 }
 
