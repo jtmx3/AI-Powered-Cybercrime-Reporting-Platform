@@ -105,7 +105,7 @@ public sealed partial class PiiMaskingService : IPiiMaskingService
     [GeneratedRegex(@"(?i)\b(password|passwd|otp|pin|كلمة\s*المرور|الرقم\s*السري|رمز\s*التحقق)\s*[:=]\s*\S+", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex SecretFieldRegex();
 
-    [GeneratedRegex(@"(?i)((?:رمز\s*(?:التحقق|التفعيل|التأكيد|الدخول)|كود\s*(?:التحقق|التفعيل)|الرمز|رمز|الكود|كود|OTP|verification\s*code|passcode|pin)\s+(?:هو\s+)?)(?:[0-9٠-٩]{4,8})(?!\d)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    [GeneratedRegex(@"(?i)((?:رمز\s*(?:التحقق|التفعيل|التأكيد|الدخول|سري|PIN|OTP)|كود\s*(?:التحقق|التفعيل)|الرقم\s*السري|الرمز|رمز|الكود|كود|OTP|PIN|verification\s*code|passcode)(?:[\s:=()\[\]«»""'\-]|(?:هو|مخفي|محجوب|سري|مؤقت|OTP|PIN)){1,20})(?:[0-9٠-٩]{4,8})(?!\d)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex OtpWhitespaceRegex();
 
     [GeneratedRegex(@"(?<![A-Za-z0-9\-])\d{10}(?![A-Za-z0-9\-])", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]

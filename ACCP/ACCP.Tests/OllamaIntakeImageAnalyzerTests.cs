@@ -159,7 +159,7 @@ public sealed class OllamaIntakeImageAnalyzerTests
         {
             capturedPayload = request.Content!.ReadAsByteArrayAsync().GetAwaiter().GetResult();
             const string noisyVisionOutput =
-                "يظهر في المحادثة طلب رمز التحقق OTP 482910 والمستخدم أرسل الرمز 739104 بالخطأ وإشعار تحويل بمبلغ 1500 دينار بتاريخ 2026-12-27.";
+                "يظهر في المحادثة طلب رمز التحقق OTP 482910 والمستخدم أرسل الرمز 739104 بالخطأ مع رمز PIN مخفي (8841) وإشعار تحويل بمبلغ 1500 دينار بتاريخ 2026-12-27.";
             return Task.FromResult(JsonResponse(
                 $"{{\"message\":{{\"content\":{JsonSerializer.Serialize(noisyVisionOutput)}}},\"done_reason\":\"stop\"}}"));
         });
@@ -172,6 +172,7 @@ public sealed class OllamaIntakeImageAnalyzerTests
         Assert.NotNull(result);
         Assert.DoesNotContain("482910", result!);
         Assert.DoesNotContain("739104", result!);
+        Assert.DoesNotContain("8841", result!);
         Assert.Contains("1500 دينار", result!);
         Assert.Contains("2026-12-27", result!);
     }

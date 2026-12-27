@@ -356,19 +356,19 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
         {
             return AvoidExactDuplicate(
                 state,
-                "وصلتني إجابتك. إذا ما زال الخطر مباشرًا حولك هسا، الأولوية الفورية هي الابتعاد لمكان آمن والتواصل مع الطوارئ المحلية أو شخص موثوق قريب منك.");
+                "وصلتني إجابتك. إذا ما زال الخطر مباشرًا حولك هسا، الأولوية الفورية هي الابتعاد لمكان آمن والاتصال فورًا بالطوارئ المحلية (911) أو بشخص موثوق قريب منك.");
         }
 
         if (state.IsInSafePlace == true && state.LatestConfirmedSafety)
         {
             return AvoidExactDuplicate(
                 state,
-                "منيح إنك وصلت لمكان آمن هسا. لا تطلع لمواجهة الشخص ولا ترد عليه، وإذا رجع أي خطر مباشر تواصل مع الطوارئ المحلية فورًا. هل ما زال الشخص يتواصل معك؟");
+                "منيح إنك وصلت لمكان آمن هسا. لا تطلع لمواجهة الشخص ولا ترد عليه، وإذا رجع أي خطر مباشر اتصل فورًا بالطوارئ المحلية (911). هل ما زال الشخص يتواصل معك؟");
         }
 
         return AvoidExactDuplicate(
             state,
-            "أنا معك. إذا في خطر مباشر هسا، الأولوية تكون لمكان آمن وشخص موثوق قريب منك أو الطوارئ المحلية. هل الخطر قريب منك الآن؟");
+            "أنا معك. إذا في خطر جسدي مباشر هسا، الأولوية الفورية إنك تبتعد لمكان آمن مغلق وتتصل فورًا بالطوارئ المحلية (911) أو بشخص موثوق قريب منك. هل أنت بمكان آمن الآن؟");
     }
 
     private static IntakeAssistantReply CreateImageOrMinorExtortionReply(IntakeConversationState state)
@@ -1002,7 +1002,7 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
 
         if (state.IsHackingContext)
         {
-            var question = state.UserTurnCount <= 1 || state.Platforms.Count == 0
+            var question = state.Platforms.Count == 0
                 ? "أي نوع حساب تأثر؟"
                 : state.HasSavedMessagesOrEvidence is null && !state.AskedSavedEvidence
                     ? "هل استعدت الوصول إليه أو احتفظت بإشعارات الدخول؟"
@@ -1018,7 +1018,9 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
                     ? "هل التهديد مستمر حتى الآن؟"
                     : state.Platforms.Count == 0 && !state.AskedPlatformOrContact
                         ? "على أي وسيلة أو منصة وصلك التهديد؟"
-                        : "هل رسائل التهديد محفوظة عندك؟";
+                        : state.HasSavedMessagesOrEvidence is null && !state.AskedSavedEvidence
+                            ? "هل رسائل التهديد محفوظة عندك؟"
+                            : "هل تحب أجهزلك مسودة بلاغ للمراجعة من التفاصيل اللي ذكرتها؟";
             return AvoidExactDuplicate(
                 state,
                 $"التهديد مقلق، خلينا نركز على سلامتك أولًا. {question}");
@@ -1030,7 +1032,9 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
                 ? "هل الإساءة مستمرة أو تضمنت تهديدًا؟"
                 : state.Platforms.Count == 0 && !state.AskedPlatformOrContact
                     ? "على أي منصة حدث ذلك؟"
-                    : "هل احتفظت بلقطات شاشة أو رسائل توثق اللي صار؟";
+                    : state.HasSavedMessagesOrEvidence is null && !state.AskedSavedEvidence
+                        ? "هل احتفظت بلقطات شاشة أو رسائل توثق اللي صار؟"
+                        : "هل تحب أجهزلك مسودة بلاغ للمراجعة من التفاصيل اللي ذكرتها؟";
             return AvoidExactDuplicate(state, $"اللي صار مزعج، وأنا معك. {question}");
         }
 
@@ -1307,6 +1311,10 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
                 }
             }
         }
+
+        var deduped = AvoidExactDuplicate(state, message);
+        if (!string.Equals(deduped.Message, message, StringComparison.Ordinal))
+            return deduped;
 
         return string.Equals(message, modelReply.Message, StringComparison.Ordinal)
             ? modelReply

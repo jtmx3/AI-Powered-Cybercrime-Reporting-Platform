@@ -204,7 +204,7 @@ public sealed partial class OllamaIntakeImageAnalyzer : IIntakeImageAnalyzer
         return redacted;
     }
 
-    [GeneratedRegex(@"(?i)((?:رمز\s*(?:التحقق|التفعيل|التأكيد|الدخول)|كود\s*(?:التحقق|التفعيل)|الرمز|رمز|الكود|كود|OTP|verification\s*code|passcode|pin)\s*(?:هو|[:=\-]|\s+OTP)?\s*)([0-9٠-٩]{4,8})(?!\d)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    [GeneratedRegex(@"(?i)((?:رمز\s*(?:التحقق|التفعيل|التأكيد|الدخول|سري|PIN|OTP)|كود\s*(?:التحقق|التفعيل)|الرقم\s*السري|الرمز|رمز|الكود|كود|OTP|PIN|verification\s*code|passcode)(?:[\s:=()\[\]«»""'\-]|(?:هو|مخفي|محجوب|سري|مؤقت|OTP|PIN)){1,20})([0-9٠-٩]{4,8})(?!\d)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex OtpCodeRegex();
 
     [GeneratedRegex(@"(?<!\d)(?:\d[ -]?){13,19}(?!\d)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]

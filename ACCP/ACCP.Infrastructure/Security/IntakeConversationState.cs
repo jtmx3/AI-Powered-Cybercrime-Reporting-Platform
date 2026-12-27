@@ -68,7 +68,15 @@ public sealed partial class IntakeConversationState
         ["قتل", "سلاح", "رح يعتدي", "اعتداء مباشر", "خطر مباشر", "يلاحقني", "عند باب البيت", "برا البيت بهددني"];
 
     private static readonly string[] IntimateImageMarkers =
-        ["صور", "صورة", "صوري", "عاري", "عاريه", "عارية", "حميمة", "حميمه", "مقطع خاص", "فيديو خاص"];
+    [
+        "صور خاصة", "صور خاصه", "صورة خاصة", "صوره خاصه", "صوري الخاصة", "صوري الخاصه",
+        "عاري", "عاريه", "عارية", "حميمة", "حميمه", "مقطع خاص", "فيديو خاص",
+        "ينشر صوري", "نشر صوري", "ينشر صور", "نشر صور", "نشر صورة", "نشر صوره",
+        "ببتزني بصور", "ببتزني بصورة", "ببتزني بصوره", "ابتزاز بصور", "ابتزاز بصورة", "ابتزاز بصوره",
+        "مقابل ما ينشر صوري", "معه صوري", "معه صور الي", "صور الي", "صورة الي", "صوره الي",
+        "صور قديمة الي", "صور قديمه الي", "بصورة قديمة", "بصوره قديمه", "مكالمة فيديو", "مكالمه فيديو",
+        "بعتتلو صور", "بعتتله صور", "ارسلتله صور", "ارسلت لو صور", "ارسلت له صور"
+    ];
 
     private static readonly string[] AiModifiedImageMarkers =
     [
@@ -77,10 +85,19 @@ public sealed partial class IntakeConversationState
     ];
 
     private static readonly string[] ThreatMarkers =
-        ["هدد", "بهدد", "يهدد", "تهديد", "نشر", "ينشر", "يفضح", "ابتزاز", "ابتز", "يبتز", "ببتز", "blackmail"];
+        ["هدد", "بهدد", "يهدد", "تهديد", "تهديدات", "يفضح", "ابتزاز", "ابتز", "يبتز", "ببتز", "blackmail"];
+
+    private static readonly string[] NegatedThreatMarkers =
+        ["ولا تهديد", "ما في تهديد", "مافي تهديد", "بدون تهديد", "لا يوجد تهديد", "ما في اي تهديد", "مش تهديد"];
 
     private static readonly string[] PublishingThreatMarkers =
-        ["نشر", "ينشر", "ينمشر", "انشر", "فضح", "يفضح", "نشرهم", "ينشرهم", "نشر صوري", "نشر صور"];
+    [
+        "ينشر صوري", "نشر صوري", "ينشر صور", "نشر صور", "نشر صورة", "نشر صوره",
+        "ينمشر", "فضح", "يفضح", "نشرهم", "ينشرهم",
+        "ينشر محادثات", "نشر محادثات", "ينشر كلام", "تهديد بنشر",
+        "عشان ما ينشر", "عشان لا ينشر", "مقابل ما ينشر", "بهددني ينشر", "هددني ينشر",
+        "الا بنشر", "والا بنشر", "يبعتها لاهلي", "يبعتها لعيلتي", "يبعتها لصحباتي", "يبعتها لمديري"
+    ];
 
     private static readonly string[] MeetingMarkers =
         ["فندق", "نتلاقى", "نتقابل", "نلتقي", "لقاء", "موعد"];
@@ -130,10 +147,13 @@ public sealed partial class IntakeConversationState
     private static readonly string[] SavedEvidenceMarkers =
     [
         "عندي الرسائل", "الرسائل عندي", "محفوظين", "محفوظة", "محفوظه", "عندي محفوظين",
-        "معي الرسائل", "صورت الشاشة", "صورت الشاشه", "سكرين", "screenshot",
-        "لقطة شاشة", "لقطه شاشه", "عندي رقم", "عندي حساب", "معي رقمه", "معي رقمو",
+        "معي الرسائل", "صورت الشاشة", "صورت الشاشه", "سكرين", "سكرينات", "screenshot",
+        "لقطة شاشة", "لقطه شاشه", "لقطات شاشة", "لقطات شاشه", "لقطات الشاشة", "لقطات الشاشه",
+        "لقطات للشاشة", "لقطات للشاشه", "لقطات للمحادثة", "لقطات للمحادثه", "لقطات",
+        "حفظت", "محتفظ", "عندي رقم", "عندي حساب", "معي رقمه", "معي رقمو",
         "ايصال", "ايصالات", "وصل تحويل", "اشعار بنكي", "اشعار تحويل", "اشعار بالتحويل",
-        "كشف حساب", "محادثة واتساب", "محادثه واتساب", "عندي محادثة", "عندي محادثه"
+        "كشف حساب", "محادثة واتساب", "محادثه واتساب", "عندي محادثة", "عندي محادثه",
+        "عندي كل الرسائل", "عندي كل المحادثات", "عندي كل لقطات"
     ];
 
     private static readonly string[] BankImpersonationMarkers =
@@ -238,13 +258,25 @@ public sealed partial class IntakeConversationState
     [
         "ارفع بلاغ", "رفع بلاغ", "رفع البلاغ", "قدم البلاغ", "تقديم البلاغ", "تقديم بلاغ",
         "بدي اشتكي", "اريد تقديم شكوى", "تقديم شكوى", "بدي اقدم شكوى", "ابغى اقدم بلاغ", "بدي اقدم بلاغ",
-        "بدي اقدم بلاغ رسمي", "بدي بلاغ رسمي", "بدي بلاغ", "بدي شكوى",
+        "بدي اقدم بلاغ رسمي", "بدي بلاغ رسمي", "بلاغ رسمي", "بدي بلاغ", "بدي شكوى",
         "بدي تعمل بلاغ", "بدي تعمللي بلاغ", "بدي تعملي بلاغ", "بدي ترفع بلاغ", "بدي نرفع بلاغ",
         "بدي نعمل بلاغ", "بدي اسوي بلاغ", "بدي تسوي بلاغ", "بدي تسويلي بلاغ",
         "اعملي بلاغ", "تعملي بلاغ", "افتح بلاغ", "بدي افتح بلاغ",
         "بدي ارفع بلاغ", "بدي اعمل بلاغ", "اعمل البلاغ", "اعمل بلاغ", "سوي البلاغ", "سوي بلاغ",
         "بدي بلاغ للشرطة", "بلاغ للشرطة", "بلاغ للشرطه", "بلاغ للبوليس", "اعمل بلاغ للشرطة",
-        "اعمل بلاغ للشرطه", "بدي اروح للشرطة", "بدي اروح للشرطه", "جهز البلاغ", "جهز بلاغ", "جهزلي البلاغ", "جهزلي بلاغ", "قدم بلاغ"
+        "اعمل بلاغ للشرطه", "بدي اروح للشرطة", "بدي اروح للشرطه", "جهز البلاغ", "جهز بلاغ", "جهزلي البلاغ", "جهزلي بلاغ", "قدم بلاغ",
+        "مسودة بلاغ", "مسوده بلاغ", "مسودة البلاغ", "مسوده البلاغ",
+        "جهزلي مسودة", "جهزلي مسوده", "جهز مسودة", "جهز مسوده",
+        "اجهز مسودة", "اجهز مسوده", "تجهزلي مسودة", "تجهزلي مسوده", "تجهز مسودة", "تجهز مسوده",
+        "اعمل مسودة", "اعمل مسوده", "سوي مسودة", "سوي مسوده", "تعملي مسودة", "تعملي مسوده",
+        "بدي مسودة", "بدي مسوده", "اجهز بلاغ", "تجهزلي بلاغ", "تجهز بلاغ"
+    ];
+
+    private static readonly string[] NegatedReportRequestMarkers =
+    [
+        "ما بدي بلاغ", "ما بدي ارفع بلاغ", "ما بدي اقدم بلاغ", "ما بدي اعمل بلاغ", "ما بدي مسودة", "ما بدي مسوده",
+        "لا اريد بلاغ", "لا اريد تقديم بلاغ", "بدون بلاغ", "مش بدي بلاغ",
+        "تراجعت عن البلاغ", "تراجعت", "لا ترفع", "لا تقدم", "ما ترفع", "ما تقدم", "ما بدي اقدم اشي", "ما بدي ارفع اشي"
     ];
 
     private static readonly string[] CompactedExplicitReportRequestMarkers =
@@ -262,15 +294,16 @@ public sealed partial class IntakeConversationState
     private static readonly string[] WithdrawConsentMarkers =
     [
         "تراجعت عن البلاغ", "تراجعت", "الغي البلاغ", "الغاء البلاغ", "بطلت بدي بلاغ",
-        "بطلت اقدم بلاغ", "ما بدي ارفع بلاغ", "ما بدي اقدم بلاغ", "لا اريد تقديم بلاغ",
-        "لا ارغب بتقديم بلاغ", "اسحب موافقتي", "سحب الموافقة", "لا ترفع بلاغ", "لا تقدم بلاغ"
+        "بطلت اقدم بلاغ", "ما بدي ارفع بلاغ", "ما بدي اقدم بلاغ", "ما بدي بلاغ", "ما بدي اقدم اشي",
+        "ما ترفع اشي", "لا ترفع اشي", "لا اريد تقديم بلاغ", "لا اريد بلاغ",
+        "لا ارغب بتقديم بلاغ", "اسحب موافقتي", "سحب الموافقة", "لا ترفع بلاغ", "لا تقدم بلاغ", "غيرت رايي"
     ];
 
     private static readonly string[] ConsentTokens =
         ["موافق", "موافقة", "موافقه", "مواتفق", "مواتفقة", "مواتفقه", "اوافق", "موافك", "موفاق"];
 
     private static readonly string[] CorrectionMarkers =
-        ["عفوا", "اسف قصدي", "اقصد", "تعديل", "تصحيح", "لا مش", "مو على", "مش على", "تغير الوضع"];
+        ["عفوا", "اسف قصدي", "اسف طلع", "قصدي", "اقصد", "راجعت", "طلع المسحوب", "طلع المبلغ", "تعديل", "تصحيح", "لا مش", "مش ", "مو على", "مش على", "تغير الوضع"];
 
     private static readonly (string Canonical, string[] Keywords)[] PlatformCatalog =
     [
@@ -279,7 +312,8 @@ public sealed partial class IntakeConversationState
         ("سناب شات", ["سناب", "snapchat"]),
         ("تيك توك", ["تيك توك", "تيكتوك", "tiktok"]),
         ("فيسبوك", ["فيسبوك", "فيس بوك", "مسنجر", "ماسنجر", "facebook", "messenger"]),
-        ("تليغرام", ["تليغرام", "تيليجرام", "تلجرام", "telegram"]),
+        ("تلغرام", ["تلغرام", "تليغرام", "تيليجرام", "تليجرام", "تلجرام", "telegram"]),
+        ("ديسكورد", ["ديسكورد", "discord"]),
         ("إكس / تويتر", ["تويتر", "twitter"])
     ];
 
@@ -527,21 +561,23 @@ public sealed partial class IntakeConversationState
                     state.Relationship = "زميل";
             }
 
-            // 3. Threat & incident markers (never assume images or publishing unless explicitly mentioned)
+            // 3. Threat & incident markers (never assume images or publishing unless explicitly mentioned, and respect Arabic negation)
             if (ContainsAny(normalized, ImmediateDangerMarkers))
                 state.IsImmediatePhysicalDanger = true;
 
-            if (ContainsAny(normalized, IntimateImageMarkers))
+            var negatedIntimate = ContainsAny(normalized, "ولا عندهم صور", "ما عندهم صور", "بدون صور", "تطبيق الصور", "يشوفوا صوري", "صورت الشاشة", "صورت الشاشه", "صورت التعليق");
+            var turnHasAiImage = ContainsAny(normalized, AiModifiedImageMarkers);
+            if (turnHasAiImage)
+                state.IsAiModifiedImage = true;
+
+            if (!negatedIntimate && (turnHasAiImage || ContainsAny(normalized, IntimateImageMarkers)))
             {
                 if (isLatest && !state.HasIntimateImageMention)
                     state.FirstImageMentionInLatestTurn = true;
                 state.HasIntimateImageMention = true;
             }
 
-            if (ContainsAny(normalized, AiModifiedImageMarkers))
-                state.IsAiModifiedImage = true;
-
-            if (ContainsAny(normalized, ThreatMarkers))
+            if (ContainsAny(normalized, ThreatMarkers) && !ContainsAny(normalized, NegatedThreatMarkers))
                 state.HasThreatMention = true;
 
             if (ContainsAny(normalized, PublishingThreatMarkers))
@@ -555,12 +591,13 @@ public sealed partial class IntakeConversationState
                 state.MentionsMeetingDemand = true;
             }
 
-            var turnMentionsMoney = ContainsAny(normalized, FinancialDemandMarkers);
+            var negatedFinancial = ContainsAny(normalized, "ما طلبوا مصاري", "لا ما طلبوا مصاري", "بدون مصاري");
+            var turnMentionsMoney = !negatedFinancial && ContainsAny(normalized, FinancialDemandMarkers);
             var extractedAmounts = ExtractAllAmounts(normalized);
             if (extractedAmounts.Count > 0)
             {
-                var mentionsTransfer = ContainsAny(normalized, "حول", "تم تحويل", "انسحب", "انخصم", "سحب مبلغ", "تحويل مبلغ", "تحول مبلغ");
-                var mentionsAdditionalDemand = ContainsAny(normalized, "اضافية", "اضافيه", "بطلب مني", "يطلب مني", "طلب مني", "بده كمان", "بدو كمان");
+                var mentionsTransfer = ContainsAny(normalized, "حول", "تم تحويل", "انسحب", "انخصم", "سحب مبلغ", "سحب ", "المسحوب", "راح مني", "تحويل مبلغ", "تحول مبلغ");
+                var mentionsAdditionalDemand = ContainsAny(normalized, "اضافية", "اضافيه", "بطلب مني", "يطلب مني", "بطلب ", "يطلب ", "طلب مني", "رجع طلب", "بده كمان", "بدو كمان");
 
                 if (mentionsTransfer && extractedAmounts.Count >= 2 && !turnHasCorrection)
                 {
@@ -581,6 +618,11 @@ public sealed partial class IntakeConversationState
                     else
                     {
                         state.TransferredAmount ??= extractedAmounts[0];
+                    }
+                    if (mentionsAdditionalDemand && extractedAmounts.Count >= 2)
+                    {
+                        state.AdditionalDemandedAmount = extractedAmounts[^1];
+                        state.DemandedAmount ??= extractedAmounts[^1];
                     }
                     state.HasPaidMoney = true;
                 }
@@ -737,7 +779,7 @@ public sealed partial class IntakeConversationState
                 fileName is not null ||
                 analysisFailed ||
                 !string.IsNullOrWhiteSpace(attachmentAnalysis) ||
-                ContainsAny(normalized, "ارفقت صورة", "ارفقت صوره", "ارفقت لقطة", "ارفقت لقطه", "screenshot", "سكرين شوت");
+                ContainsAny(normalized, "ارفقت صورة", "ارفقت صوره", "ارفقت لقطة", "ارفقت لقطه", "ارفقت سكرين", "بعتت سكرين", "بعتتلك سكرين");
 
             if (turnHasAttachment)
             {
@@ -865,18 +907,23 @@ public sealed partial class IntakeConversationState
                     state.LatestIntent = IntakeUserIntent.SimpleAcknowledgment;
             }
 
-            // 14. Non-image incident classifications (for stateful fallback)
-            if (ContainsAny(normalized, "ابتزاز", "ابتز", "يبتز", "ببتز", "نشر صوري", "نشر صور", "تهديد بنشر", "صوري", "صور خاصة", "صور خاصه", "blackmail"))
+            // 14. Non-image incident classifications (for stateful fallback, respecting Arabic negation)
+            if (!ContainsAny(normalized, "ما في ابتزاز", "مش ابتزاز", "بدون ابتزاز", "ما في جريمة", "ما في جريمه") &&
+                ContainsAny(normalized, "ابتزاز", "ابتز", "يبتز", "ببتز", "نشر صوري", "نشر صور", "تهديد بنشر", "صور خاصة", "صور خاصه", "blackmail"))
                 state.IsGeneralBlackmailContext = true;
-            if (ContainsAny(normalized, "احتيال", "نصب", "تحويل", "سرق مالي", "phishing", "scam"))
+            if (!ContainsAny(normalized, "ما في نصب", "مافي نصب", "ما في احتيال", "مافي احتيال", "ما في جريمة", "ما في جريمه") &&
+                ContainsAny(normalized, "احتيال", "نصب", "تحويل", "سرق مالي", "phishing", "scam"))
                 state.IsFraudContext = true;
-            if (ContainsAny(normalized, "انتحال", "ينتحل", "هوية مزيفة", "هويه مزيفه", "حساب مزيف", "impersonat"))
+            if (ContainsAny(normalized, "انتحال", "ينتحل", "منتحل", "بنتحل", "هوية مزيفة", "هويه مزيفه", "حساب مزيف", "حساب وهمي باسمي", "impersonat"))
                 state.IsImpersonationContext = true;
-            if (ContainsAny(normalized, "اختراق", "تهكير", "دخل على حساب", "حسابي انسرق", "انسرق حسابي", "سرق حسابي", "استولى على حسابي", "غير كلمة السر", "غير باسورد", "hacked"))
+            if (!ContainsAny(normalized, "ما في اختراق", "مافي اختراق", "ما حدا سرقه", "ما صار معي اي اختراق", "ما صار اختراق") &&
+                ContainsAny(normalized, "اختراق", "تهكير", "دخل على حساب", "حسابي انسرق", "انسرق حسابي", "انسرق حساب", "انسرق", "المخترق", "سرق حسابي", "اخترقوا حسابي", "استولى على حسابي", "غير كلمة السر", "غير باسورد", "hacked"))
                 state.IsHackingContext = true;
-            if (ContainsAny(normalized, "هدد", "بهدد", "تهديد", "threat"))
+            if (!ContainsAny(normalized, NegatedThreatMarkers) &&
+                ContainsAny(normalized, "هدد", "بهدد", "تهديد", "تهديدات", "يؤذيني", "ياذيني", "يضرني", "ايذائي", "threat"))
                 state.IsGeneralThreatContext = true;
-            if (ContainsAny(normalized, "شتم", "سب", "اهانة", "اهانه", "تحرش", "مضايقة", "مضايقه", "تنمر", "harass"))
+            if (!ContainsAny(normalized, "ما حدا بضايقني", "ما في تحرش", "مافي تحرش") &&
+                ContainsAny(normalized, "شتم", "شتائم", "يسب", "تسب", "بتسب", "سبني", "مسبات", "اهانة", "اهانه", "تحرش", "بتحرش", "مضايقة", "مضايقه", "مضايقات", "بضايقني", "يضايقني", "تضايقني", "تخويف", "ازعاج", "تشهير", "ملاحقة", "ملاحقه", "بيلاحقني", "تنمر", "harass"))
                 state.IsHarassmentContext = true;
         }
 
@@ -967,7 +1014,11 @@ public sealed partial class IntakeConversationState
         if (HasPerpetratorPhone || HasPerpetratorAccount)
             facts.Add("أفاد المبلّغ بتوفر بيانات تواصل أو حساب للطرف الآخر؛ لم تُدرج بيانات التعريف في هذا الملخص.");
         if (HasSavedMessagesOrEvidence == true || HasScreenshotAttachment || HasScreenRecording)
-            facts.Add("أفاد المبلّغ باحتفاظه برسائل أو مرفقات ذات صلة؛ لم تُضمّن الصور الخاصة في الملخص.");
+        {
+            facts.Add(HasSexualImageThreat || HasIntimateImageMention
+                ? "أفاد المبلّغ باحتفاظه برسائل أو مرفقات ذات صلة؛ لم تُضمّن الصور الخاصة في الملخص."
+                : "أفاد المبلّغ باحتفاظه برسائل أو مرفقات ذات صلة.");
+        }
         if (IsInSafePlace == true)
             facts.Add("أكد المبلّغ أنه في مكان آمن وقت المحادثة.");
 
@@ -1265,6 +1316,9 @@ public sealed partial class IntakeConversationState
 
     private static bool IsExplicitReportRequest(string normalized)
     {
+        if (ContainsAny(normalized, NegatedReportRequestMarkers))
+            return false;
+
         if (ContainsAny(normalized, ExplicitReportRequestMarkers))
             return true;
 
@@ -1272,6 +1326,7 @@ public sealed partial class IntakeConversationState
         // Collapse repeated letters only for intent matching; preserve original transcript text.
         var compact = CollapseRepeatedLetters(normalized);
         return !string.Equals(compact, normalized, StringComparison.Ordinal) &&
+               !ContainsAny(compact, NegatedReportRequestMarkers) &&
                ContainsAny(compact, CompactedExplicitReportRequestMarkers);
     }
 
@@ -1629,7 +1684,7 @@ public sealed partial class IntakeConversationState
     private static bool ContainsAny(string value, params string[] phrases) =>
         phrases.Any(phrase => value.Contains(phrase, StringComparison.OrdinalIgnoreCase));
 
-    [GeneratedRegex(@"(?:عمري|سني)\s*(?:هو\s*)?(?<!\d)(\d{1,2})(?!\d)|(?:^|\s)انا\s+(?<!\d)(\d{1,2})(?!\d)\s*(?:سنة|سنه|عام)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    [GeneratedRegex(@"(?:عمري|سني|طالب\s+عمره|طالبة\s+عمرها|طالبه\s+عمرها)\s*(?:هو\s*)?(?<!\d)(\d{1,2})(?!\d)|(?:^|\s)انا\s+(?<!\d)(\d{1,2})(?!\d)\s*(?:سنة|سنه|عام)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex ReporterAgeRegex();
 
     [GeneratedRegex(@"(?:عمره|عمرو|عمرها|وهو|وهي|هو|هي)\s+(?:عمره\s+|عمرو\s+|عمرها\s+)?(?<!\d)(\d{1,2})(?!\d)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]

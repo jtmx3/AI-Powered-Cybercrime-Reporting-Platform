@@ -1426,6 +1426,78 @@ public sealed class SecurityHardeningTests
         Assert.DoesNotContain("رسائل التهديد", withdrawReply.Message);
     }
 
+    [Fact]
+    public async Task GuardedAssistant_100ScenarioAuditRegressions_Immediate911DraftPhrasesNegationAndNonCriminal()
+    {
+        var guarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ => new IntakeAssistantReply("وصلتني رسالتك، خبرني كيف بقدر أساعدك؟")),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        // 1. Immediate physical danger MUST explicitly include Jordan 911
+        var dangerReply = await guarded.ReplyAsync([
+            new(IntakeChatRole.User, "سريع الشخص اللي بهددني واقف عند باب البيت هسا ومعه سلاح وبهددني بالقتل!")
+        ]);
+        Assert.Contains("911", dangerReply.Message);
+
+        // 2. Negated report request ("ما بدي بلاغ") must NOT open a formal report draft
+        var nonCriminalState = IntakeConversationState.Extract([
+            new(IntakeChatRole.User, "نسيت كلمة سر إيميلي الشخصي وبدي أسترجعها"),
+            new(IntakeChatRole.Assistant, "هل تعرض حسابك لاختراق أم نسيت الكلمة فقط؟"),
+            new(IntakeChatRole.User, "لا ما حدا سرقه، بس نسيتها"),
+            new(IntakeChatRole.Assistant, "يمكنك استخدام خيار استعادة كلمة المرور من مزود الإيميل."),
+            new(IntakeChatRole.User, "تمام شكرًا، ما بدي بلاغ.")
+        ]);
+        Assert.False(nonCriminalState.HasExplicitReportRequest);
+        Assert.False(nonCriminalState.CanBuildRequestedReportDraft);
+        Assert.False(nonCriminalState.IsHackingContext);
+
+        // 3. Ordinary gallery crash / privacy settings must NOT trigger photo extortion
+        var galleryState = IntakeConversationState.Extract([
+            new(IntakeChatRole.User, "تطبيق الصور على موبايلي بسكر لحاله من إمبارح"),
+            new(IntakeChatRole.Assistant, "هل وصلتك أي رسائل غريبة؟"),
+            new(IntakeChatRole.User, "لا ما في أي رسائل غريبة ولا تهديد، بس عطل بالتطبيق.")
+        ]);
+        Assert.False(galleryState.HasSexualImageThreat);
+        Assert.False(galleryState.HasIntimateImageMention);
+        Assert.False(galleryState.HasThreatMention);
+
+        var privacyState = IntakeConversationState.Extract([
+            new(IntakeChatRole.User, "كيف أخلي حسابي على إنستغرام خاص بحيث بس أصدقائي يشوفوا صوري؟")
+        ]);
+        Assert.False(privacyState.HasSexualImageThreat);
+        Assert.False(privacyState.IsGeneralBlackmailContext);
+
+        // 4. Draft request phrasing "جهزلي مسودة بلاغ" + Telegram/Discord + amount correction + secondary demand
+        var telegramBankState = IntakeConversationState.Extract([
+            new(IntakeChatRole.User, "شخص انتحل صفة البنك على تلغرام وأخذ OTP وسحب 2400 دينار"),
+            new(IntakeChatRole.Assistant, "تواصل مع البنك فورًا."),
+            new(IntakeChatRole.User, "آسف طلع المسحوب 1950 دينار مش 2400 وهسا بطلب 80 دينار إضافية والبنك أوقف الحساب وعندي لقطات شاشة"),
+            new(IntakeChatRole.Assistant, "تم تحديث التفاصيل."),
+            new(IntakeChatRole.User, "جهزلي مسودة بلاغ للمراجعة.")
+        ]);
+        Assert.True(telegramBankState.CanBuildRequestedReportDraft);
+        var draft = telegramBankState.BuildRequestedReportDraft();
+        Assert.NotNull(draft);
+        Assert.Contains("تلغرام", draft!.Summary);
+        Assert.Contains("1950 دينار", draft.Summary);
+        Assert.DoesNotContain("2400 دينار", draft.Summary);
+        Assert.Contains("80 دينار", draft.Summary);
+        Assert.DoesNotContain("صور خاصة", draft.Summary);
+
+        // 5. "بسبب الأزمة" must NOT match harassment ("سب"), and "طالب عمره 16" MUST detect minor
+        var deliveryState = IntakeConversationState.Extract([
+            new(IntakeChatRole.User, "طلبت ملابس من متجر معروف وتأخر التوصيل يومين بسبب الأزمة")
+        ]);
+        Assert.False(deliveryState.IsHarassmentContext);
+
+        var minorStudentState = IntakeConversationState.Extract([
+            new(IntakeChatRole.User, "أنا طالب عمره 16، شب على فيسبوك هددني بنشر صورة معدّلة إلي إذا ما دفعت 130 دينار")
+        ]);
+        Assert.True(minorStudentState.IsMinor);
+        Assert.Equal(16, minorStudentState.ReporterAge);
+    }
+
     // --- End-to-End DB Encryption Verification (Raw SQL Ciphertext vs Authorized Decryption) ---
 
     [Fact]
