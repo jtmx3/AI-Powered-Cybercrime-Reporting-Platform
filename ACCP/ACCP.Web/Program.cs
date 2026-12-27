@@ -536,9 +536,15 @@ builder.Services.AddScoped<
     ACCP.Application.Chat.IIntakeFormalReportService,
     ACCP.Web.Services.Chat.IntakeFormalReportService>();
 
+builder.Services.Configure<ACCP.Infrastructure.Security.OnnxSensitiveMediaOptions>(
+    builder.Configuration.GetSection(ACCP.Infrastructure.Security.OnnxSensitiveMediaOptions.SectionName));
+builder.Services.AddSingleton<ACCP.Infrastructure.Security.LocalIntakeSensitiveMediaGate>();
+builder.Services.AddSingleton<
+    ACCP.Infrastructure.Security.ILocalNsfwImageClassifier,
+    ACCP.Infrastructure.Security.FalconsaiOnnxNsfwClassifier>();
 builder.Services.AddSingleton<
     ACCP.Application.Chat.IIntakeSensitiveMediaGate,
-    ACCP.Infrastructure.Security.LocalIntakeSensitiveMediaGate>();
+    ACCP.Infrastructure.Security.OnnxIntakeSensitiveMediaGate>();
 
 builder.Services.AddScoped<
     ACCP.Application.Chat.IIntakeAttachmentService,

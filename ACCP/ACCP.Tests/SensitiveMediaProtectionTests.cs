@@ -257,9 +257,130 @@ public sealed class SensitiveMediaProtectionTests
             .ToArray());
         var draft = state.BuildRequestedReportDraft();
         Assert.NotNull(draft);
-        Assert.Contains("أفاد المبلّغ بوجود تهديد باستخدام صورة خاصة أو معدّلة؛ لم تُحلّل الصورة ولم تُرفق.", draft!.Summary);
+        Assert.Contains("أفاد المبلّغ بوجود تهديد باستخدام صورة معدّلة بالذكاء الاصطناعي (وفق إفادته، دون تحقق فني من الأصالة أو التزييف)؛ لم تُحلّل الصورة ولم تُرفق.", draft!.Summary);
         Assert.Contains("قاصر", draft.Summary);
         Assert.DoesNotContain("test_chat_private_photo_threat", draft.Summary);
+    }
+
+    [Fact]
+    public async Task OnnxGate_HandlesSensitiveUncertainMinorThresholdSafeUnavailableAndErrorFailClosed()
+    {
+        var safePng = BuildSolidRgbPng(64, 64, 236, 229, 221);
+        var backup = new LocalIntakeSensitiveMediaGate();
+        var opts = Options.Create(new OnnxSensitiveMediaOptions());
+        var logger = NullLogger<OnnxIntakeSensitiveMediaGate>.Instance;
+        var normalCtx = new IntakeSensitiveMediaContext("chat_notice.png", "image/png", "هي لقطة محادثة");
+        var minorCtx = new IntakeSensitiveMediaContext("chat_notice.png", "image/png", "هي لقطة محادثة", IsMinorConversation: true, HasIntimateOrAiPhotoContext: true);
+
+        // 1. Sensitive (pNsfw = 0.92 >= 0.60)
+        var sensGate = new OnnxIntakeSensitiveMediaGate(new MockNsfwClassifier(0.08f, 0.92f), backup, opts, logger);
+        var rSens = await sensGate.EvaluateAsync(safePng, normalCtx);
+        Assert.Equal(SensitiveMediaDecision.Sensitive, rSens.Decision);
+        Assert.Equal("onnx_nsfw_detected", rSens.ReasonCode);
+        Assert.True(rSens.ShouldWithhold);
+
+        // 2. Uncertain (pNsfw = 0.42 in [0.30, 0.60))
+        var uncGate = new OnnxIntakeSensitiveMediaGate(new MockNsfwClassifier(0.58f, 0.42f), backup, opts, logger);
+        var rUnc = await uncGate.EvaluateAsync(safePng, normalCtx);
+        Assert.Equal(SensitiveMediaDecision.Uncertain, rUnc.Decision);
+        Assert.Equal("onnx_nsfw_uncertain", rUnc.ReasonCode);
+        Assert.True(rUnc.ShouldWithhold);
+
+        // 3. Stricter minor/intimate precautionary threshold (pNsfw = 0.24: safe for normal, uncertain for minor!)
+        var borderlineGate = new OnnxIntakeSensitiveMediaGate(new MockNsfwClassifier(0.76f, 0.24f), backup, opts, logger);
+        var rNormalOk = await borderlineGate.EvaluateAsync(safePng, normalCtx);
+        var rMinorHold = await borderlineGate.EvaluateAsync(safePng, minorCtx);
+        Assert.Equal(SensitiveMediaDecision.SafeForTextAnalysis, rNormalOk.Decision);
+        Assert.Equal(SensitiveMediaDecision.Uncertain, rMinorHold.Decision);
+        Assert.True(rMinorHold.ShouldWithhold);
+
+        // 4. Safe low score (pNsfw = 0.01) -> allowed
+        var safeGate = new OnnxIntakeSensitiveMediaGate(new MockNsfwClassifier(0.99f, 0.01f), backup, opts, logger);
+        var rSafe = await safeGate.EvaluateAsync(safePng, minorCtx);
+        Assert.Equal(SensitiveMediaDecision.SafeForTextAnalysis, rSafe.Decision);
+        Assert.Equal("onnx_verified_safe", rSafe.ReasonCode);
+
+        // 5. Classifier unavailable (missing ONNX model) -> fail-closed Uncertain
+        var unavailGate = new OnnxIntakeSensitiveMediaGate(new UnavailableNsfwClassifier(), backup, opts, logger);
+        var rUnavail = await unavailGate.EvaluateAsync(safePng, normalCtx);
+        Assert.Equal(SensitiveMediaDecision.Uncertain, rUnavail.Decision);
+        Assert.Equal("onnx_classifier_unavailable", rUnavail.ReasonCode);
+        Assert.True(rUnavail.ShouldWithhold);
+
+        // 6. Classifier throws runtime error -> fail-closed Uncertain
+        var errGate = new OnnxIntakeSensitiveMediaGate(new ThrowingNsfwClassifier(), backup, opts, logger);
+        var rErr = await errGate.EvaluateAsync(safePng, normalCtx);
+        Assert.Equal(SensitiveMediaDecision.Uncertain, rErr.Decision);
+        Assert.Equal("onnx_classifier_error", rErr.ReasonCode);
+        Assert.True(rErr.ShouldWithhold);
+    }
+
+    [Fact]
+    public async Task OnnxGate_EndToEndWorkflow_ClassifierErrorFailsClosedPurgesDbAndNeverCallsVision()
+    {
+        var analyzer = new CountingImageAnalyzer("must never run");
+        var captureLogger = new CapturingLogger<IntakeAssistantWorkflow>();
+        var allowSaveGate = new StubSensitiveMediaGate(SensitiveMediaDecision.SafeForTextAnalysis, "initial_ok");
+        var throwingOnnxGate = new OnnxIntakeSensitiveMediaGate(
+            new ThrowingNsfwClassifier(),
+            new LocalIntakeSensitiveMediaGate(),
+            Options.Create(new OnnxSensitiveMediaOptions()),
+            NullLogger<OnnxIntakeSensitiveMediaGate>.Instance);
+
+        await using var env = await TestIntakeHarness.CreateAsync(
+            allowSaveGate,
+            analyzer,
+            workflowGate: throwingOnnxGate,
+            workflowLogger: captureLogger);
+
+        var convId = Guid.NewGuid();
+        var opId = Guid.NewGuid();
+        await env.Conversations.CreateAsync(convId);
+        var msg = await env.Conversations.AppendReporterMessageAsync(convId, opId, "رفعت صورة للمحادثة");
+        await env.Attachments.SaveAsync(convId, msg.Id, "corrupt_or_error_case_991.png", BuildSolidRgbPng(32, 32, 236, 229, 221));
+
+        var turn = await env.Workflow.ReplyAsync(convId, opId);
+
+        Assert.Equal(0, analyzer.CallCount);
+        await using (var scope = env.Provider.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
+            Assert.Equal(0, await db.IntakeMessageAttachments.CountAsync());
+        }
+        Assert.Contains("ما رح نحلّل أو نعرض أو نحفظ الصورة", turn.Message.Content);
+        Assert.DoesNotContain("corrupt_or_error_case_991", turn.Message.Content);
+        Assert.DoesNotContain(captureLogger.Messages, m => m.Contains("corrupt_or_error_case_991", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task FalconsaiOnnxNsfwClassifier_WhenLocalModelExists_ScoresSafePngAndFailsClosedOnCorruptBytes()
+    {
+        var modelPath = OnnxSensitiveMediaOptions.ResolveDefaultModelPath();
+        if (!File.Exists(modelPath))
+            return; // Offline CI without local weights: unit tests above cover unavailable fail-closed path.
+
+        var opts = Options.Create(new OnnxSensitiveMediaOptions { ModelPath = modelPath });
+        using var classifier = new FalconsaiOnnxNsfwClassifier(opts, NullLogger<FalconsaiOnnxNsfwClassifier>.Instance);
+        Assert.True(classifier.IsAvailable);
+
+        var gate = new OnnxIntakeSensitiveMediaGate(
+            classifier,
+            new LocalIntakeSensitiveMediaGate(),
+            opts,
+            NullLogger<OnnxIntakeSensitiveMediaGate>.Instance);
+
+        var safeChatPng = BuildSolidRgbPng(128, 128, 236, 229, 221);
+        var score = classifier.Classify(safeChatPng);
+        Assert.InRange(score.NormalProbability + score.NsfwProbability, 0.99f, 1.01f);
+        Assert.True(score.NsfwProbability < 0.30f, $"Expected safe PNG nsfw prob < 0.30, got {score.NsfwProbability}");
+
+        var assessment = await gate.EvaluateAsync(safeChatPng, new IntakeSensitiveMediaContext("safe_chat.png", "image/png", "لقطة محادثة"));
+        Assert.Equal(SensitiveMediaDecision.SafeForTextAnalysis, assessment.Decision);
+
+        // Corrupt bytes -> fail-closed Uncertain
+        var corruptAssessment = await gate.EvaluateAsync(Encoding.UTF8.GetBytes("NOT_AN_IMAGE"), new IntakeSensitiveMediaContext("bad.png", "image/png"));
+        Assert.Equal(SensitiveMediaDecision.Uncertain, corruptAssessment.Decision);
+        Assert.Equal("onnx_classifier_error", corruptAssessment.ReasonCode);
     }
 
     [Fact]
@@ -320,9 +441,44 @@ public sealed class SensitiveMediaProtectionTests
         Span<byte> len = stackalloc byte[4];
         BinaryPrimitives.WriteUInt32BigEndian(len, (uint)data.Length);
         s.Write(len);
-        s.Write(Encoding.ASCII.GetBytes(type));
+        var typeBytes = Encoding.ASCII.GetBytes(type);
+        s.Write(typeBytes);
         s.Write(data);
-        s.Write([0, 0, 0, 0]);
+
+        uint crc = 0xFFFFFFFFu;
+        foreach (var b in typeBytes) crc = UpdateCrc(crc, b);
+        foreach (var b in data) crc = UpdateCrc(crc, b);
+        crc ^= 0xFFFFFFFFu;
+
+        Span<byte> crcBytes = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(crcBytes, crc);
+        s.Write(crcBytes);
+    }
+
+    private static uint UpdateCrc(uint crc, byte b)
+    {
+        crc ^= b;
+        for (int i = 0; i < 8; i++)
+            crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
+        return crc;
+    }
+
+    private sealed class MockNsfwClassifier(float normal, float nsfw) : ILocalNsfwImageClassifier
+    {
+        public bool IsAvailable => true;
+        public NsfwClassificationScore Classify(ReadOnlySpan<byte> imageBytes) => new(normal, nsfw);
+    }
+
+    private sealed class UnavailableNsfwClassifier : ILocalNsfwImageClassifier
+    {
+        public bool IsAvailable => false;
+        public NsfwClassificationScore Classify(ReadOnlySpan<byte> imageBytes) => throw new InvalidOperationException("Unavailable");
+    }
+
+    private sealed class ThrowingNsfwClassifier : ILocalNsfwImageClassifier
+    {
+        public bool IsAvailable => true;
+        public NsfwClassificationScore Classify(ReadOnlySpan<byte> imageBytes) => throw new InvalidOperationException("Simulated ONNX runtime error");
     }
 
     private sealed class StubSensitiveMediaGate(SensitiveMediaDecision decision, string reasonCode) : IIntakeSensitiveMediaGate

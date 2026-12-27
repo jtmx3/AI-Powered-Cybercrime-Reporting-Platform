@@ -927,22 +927,31 @@
                     continue;
                 }
 
-                // فحص الصور محليًا قبل إنشاء أي معاينة أو Thumbnail أو حفظها
+                // فحص الصور محليًا قبل إنشاء أي معاينة أو Thumbnail أو حفظها (فشل آمن عند أي عطل)
                 if (expectedKind == IntakeAttachmentKind.Image)
                 {
                     var currentHistory = messages
                         .Select(m => new IntakeChatMessage(m.Role, m.Content))
                         .ToArray();
                     var currentState = IntakeConversationState.Extract(currentHistory);
-                    var gateResult = await SensitiveMediaGate.EvaluateAsync(
-                        rawBytes,
-                        new IntakeSensitiveMediaContext(
-                            safeName,
-                            detectedMime,
-                            draft,
-                            currentState.IsMinor,
-                            currentState.HasIntimateImageMention || currentState.IsAiModifiedImage),
-                        context.Token);
+                    IntakeSensitiveMediaAssessment gateResult;
+                    try
+                    {
+                        gateResult = await SensitiveMediaGate.EvaluateAsync(
+                            rawBytes,
+                            new IntakeSensitiveMediaContext(
+                                safeName,
+                                detectedMime,
+                                draft,
+                                currentState.IsMinor,
+                                currentState.HasIntimateImageMention || currentState.IsAiModifiedImage),
+                            context.Token);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        Logger.LogWarning("Sensitive media gate failed closed in UI. Category: {Category}", ex.GetType().Name);
+                        gateResult = new IntakeSensitiveMediaAssessment(SensitiveMediaDecision.Uncertain, "ui_gate_error");
+                    }
 
                     if (gateResult.ShouldWithhold)
                     {

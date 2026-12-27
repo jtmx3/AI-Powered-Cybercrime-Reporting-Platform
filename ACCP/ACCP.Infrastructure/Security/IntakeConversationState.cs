@@ -1026,7 +1026,9 @@ public sealed partial class IntakeConversationState
             facts.Add("أفاد المبلّغ بتوفر بيانات تواصل أو حساب للطرف الآخر؛ لم تُدرج بيانات التعريف في هذا الملخص.");
         if (HasSensitiveMediaWithheld || HasSexualImageThreat || (IsAiModifiedImage && HasThreatMention))
         {
-            facts.Add("أفاد المبلّغ بوجود تهديد باستخدام صورة خاصة أو معدّلة؛ لم تُحلّل الصورة ولم تُرفق.");
+            facts.Add(IsAiModifiedImage
+                ? "أفاد المبلّغ بوجود تهديد باستخدام صورة معدّلة بالذكاء الاصطناعي (وفق إفادته، دون تحقق فني من الأصالة أو التزييف)؛ لم تُحلّل الصورة ولم تُرفق."
+                : "أفاد المبلّغ بوجود تهديد باستخدام صورة خاصة؛ لم تُحلّل الصورة ولم تُرفق.");
         }
         else if (HasSavedMessagesOrEvidence == true || HasScreenshotAttachment || HasScreenRecording)
         {
