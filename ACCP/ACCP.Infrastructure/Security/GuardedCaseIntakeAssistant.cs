@@ -52,9 +52,19 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
         var state = IntakeConversationState.Extract(conversation);
 
         IntakeAssistantReply reply;
-        if (state.IsImmediatePhysicalDanger)
+        if (state.IsImmediatePhysicalDanger && state.LatestTurnSensitiveMediaWithheld)
+        {
+            reply = AvoidExactDuplicate(
+                state,
+                "أنا معك. إذا في خطر جسدي مباشر هسا، الأولوية الفورية إنك تبتعد لمكان آمن مغلق وتتصل فورًا بالطوارئ المحلية (911) أو بشخص موثوق قريب منك. وحفاظًا على خصوصيتك، ما رح نحلّل أو نعرض أو نحفظ الصورة المرفقة هون؛ ما في داعي تعيد إرسالها.");
+        }
+        else if (state.IsImmediatePhysicalDanger)
         {
             reply = CreateImmediateDangerReply(state);
+        }
+        else if (state.LatestTurnSensitiveMediaWithheld)
+        {
+            reply = CreateSensitiveMediaWithheldReply(state);
         }
         else if (state.LatestIntent is IntakeUserIntent.WithdrawConsent or IntakeUserIntent.DeclineReport)
         {
@@ -348,6 +358,23 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
         return AvoidExactDuplicate(
             state,
             $"تمام، اكتفيت بالتفاصيل اللي ذكرتها وما رح أسألك أسئلة إضافية. خلي {platformPart} محفوظة عندك{moneyPart}، وأنا موجود هون إذا استجد أي إشي.");
+    }
+
+    private static IntakeAssistantReply CreateSensitiveMediaWithheldReply(IntakeConversationState state)
+    {
+        if (state.IsMinor)
+        {
+            var supportNote = state.RefusesSupport
+                ? string.Empty
+                : " وإذا أمكن الاستعانة بولي أمرك أو شخص بالغ موثوق فهذا خيار آمن لك.";
+            return AvoidExactDuplicate(
+                state,
+                "بعرف إنك ممكن تكون رفعتها كدليل، ومش ذنبك أبدًا. حفاظًا على خصوصيتك وسلامتك، ما رح نحلّل أو نعرض أو نحفظ الصورة هون، وما في داعي تعيد إرسالها أو تبعتها لأي شخص. احتفظ بالأصل بمكان آمن، وإذا بتحب ارفع لقطة لرسائل التهديد النصية فقط أو اوصفلي التهديد كتابةً." + supportNote);
+        }
+
+        return AvoidExactDuplicate(
+            state,
+            "بعرف إنك ممكن تكون رفعتها كدليل. حفاظًا على خصوصيتك وسلامتك، ما رح نحلّل أو نعرض أو نحفظ الصورة هون. ما في داعي تعيد إرسالها؛ احتفظ بالأصل عندك بأمان، وإذا بتحب ارفع لقطة لرسائل التهديد النصية فقط أو اوصفلي التهديد كتابةً.");
     }
 
     private static IntakeAssistantReply CreateImmediateDangerReply(IntakeConversationState state)

@@ -368,6 +368,8 @@ public sealed partial class IntakeConversationState
     public string? LatestAttachmentFileName { get; private set; }
     public bool LatestAttachmentAnalysisFailed { get; private set; }
     public string? LatestAttachmentAnalysisSummary { get; private set; }
+    public bool HasSensitiveMediaWithheld { get; private set; }
+    public bool LatestTurnSensitiveMediaWithheld { get; private set; }
 
     public bool RefusesSupport { get; private set; }
     public bool LatestRefusesSupport { get; private set; }
@@ -507,6 +509,15 @@ public sealed partial class IntakeConversationState
             state.UserTurnCount++;
 
             var unwrapped = UnwrapReporterInput(message.Content ?? string.Empty);
+            var turnSensitiveWithheld =
+                unwrapped.Contains(IntakeSensitiveMediaConstants.WithheldSystemMarker, StringComparison.Ordinal) ||
+                unwrapped.Contains(IntakeSensitiveMediaConstants.NonDescriptiveUiStatus, StringComparison.Ordinal);
+            if (turnSensitiveWithheld)
+            {
+                state.HasSensitiveMediaWithheld = true;
+                if (isLatest)
+                    state.LatestTurnSensitiveMediaWithheld = true;
+            }
             var (userBody, attachmentAnalysis, analysisFailed) = SplitWorkflowImageContext(unwrapped);
             var normalized = NormalizeArabic(userBody);
 
@@ -1013,11 +1024,13 @@ public sealed partial class IntakeConversationState
             facts.Add($"وسيلة التواصل المذكورة: {string.Join(" و", _platforms)}.");
         if (HasPerpetratorPhone || HasPerpetratorAccount)
             facts.Add("أفاد المبلّغ بتوفر بيانات تواصل أو حساب للطرف الآخر؛ لم تُدرج بيانات التعريف في هذا الملخص.");
-        if (HasSavedMessagesOrEvidence == true || HasScreenshotAttachment || HasScreenRecording)
+        if (HasSensitiveMediaWithheld || HasSexualImageThreat || (IsAiModifiedImage && HasThreatMention))
         {
-            facts.Add(HasSexualImageThreat || HasIntimateImageMention
-                ? "أفاد المبلّغ باحتفاظه برسائل أو مرفقات ذات صلة؛ لم تُضمّن الصور الخاصة في الملخص."
-                : "أفاد المبلّغ باحتفاظه برسائل أو مرفقات ذات صلة.");
+            facts.Add("أفاد المبلّغ بوجود تهديد باستخدام صورة خاصة أو معدّلة؛ لم تُحلّل الصورة ولم تُرفق.");
+        }
+        else if (HasSavedMessagesOrEvidence == true || HasScreenshotAttachment || HasScreenRecording)
+        {
+            facts.Add("أفاد المبلّغ باحتفاظه برسائل أو مرفقات ذات صلة.");
         }
         if (IsInSafePlace == true)
             facts.Add("أكد المبلّغ أنه في مكان آمن وقت المحادثة.");
@@ -1415,6 +1428,12 @@ public sealed partial class IntakeConversationState
 
     private static (string UserBody, string? Analysis, bool AnalysisFailed) SplitWorkflowImageContext(string text)
     {
+        var withheldIndex = text.IndexOf(IntakeSensitiveMediaConstants.WithheldSystemMarker, StringComparison.Ordinal);
+        if (withheldIndex >= 0)
+        {
+            return (text[..withheldIndex].Trim(), null, false);
+        }
+
         var failedIndex = text.IndexOf(ImageAnalysisFailedMarker, StringComparison.Ordinal);
         if (failedIndex >= 0)
         {

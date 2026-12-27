@@ -3,13 +3,16 @@
 @rendermode InteractiveServer
 @implements IAsyncDisposable
 
+@using System.Security.Cryptography
 @using ACCP.Application.Chat
 @using ACCP.Domain.Entities
+@using ACCP.Infrastructure.Security
 @using Microsoft.AspNetCore.Components.Forms
 @using Microsoft.JSInterop
 
 @inject IIntakeConversationService ConversationService
 @inject IIntakeAttachmentService AttachmentService
+@inject IIntakeSensitiveMediaGate SensitiveMediaGate
 @inject NavigationManager Navigation
 @inject IIntakeAssistantWorkflow AssistantWorkflow
 @inject IIntakeFormalReportService FormalReportService
@@ -416,9 +419,27 @@
                             </div>
                         }
 
-                        @if (stagedAttachments.Count > 0 || stagedVoices.Count > 0)
+                        @if (stagedAttachments.Count > 0 || stagedVoices.Count > 0 || stagedSensitiveWithheldCount > 0)
                         {
                             <div class="staged-strip" aria-label="المرفقات">
+                                @if (stagedSensitiveWithheldCount > 0)
+                                {
+                                    <div class="staged-chip" data-testid="sensitive-withheld-chip">
+                                        <span class="staged-file-icon" aria-hidden="true">
+                                            <i class="bi bi-shield-lock"></i>
+                                        </span>
+                                        <div class="staged-chip-meta">
+                                            <span class="staged-chip-name">@IntakeSensitiveMediaConstants.NonDescriptiveUiStatus</span>
+                                            <span class="staged-chip-size">لن تُعرض أو تُحفظ الصورة حفاظًا على خصوصيتك</span>
+                                        </div>
+                                        <button type="button"
+                                                class="staged-remove-btn"
+                                                aria-label="إزالة حالة المرفق الحساس"
+                                                @onclick="() => stagedSensitiveWithheldCount = 0">
+                                            <i class="bi bi-x" aria-hidden="true"></i>
+                                        </button>
+                                    </div>
+                                }
                                 @foreach (var item in stagedAttachments)
                                 {
                                     @if (item.Kind == IntakeAttachmentKind.Audio)
@@ -488,6 +509,11 @@
                             </div>
                         }
 
+                        <p class="muted small mb-2" data-testid="upload-safety-notice">
+                            <i class="bi bi-shield-exclamation" aria-hidden="true"></i>
+                            أرفق لقطات نص التهديد أو إيصالات التحويل فقط؛ تجنّب رفع الصور الخاصة أو الحميمة أو المعدّلة.
+                        </p>
+
                         <form class="composer-dock" @onsubmit="SendMessage" @onsubmit:preventDefault>
                             <InputFile id="chat-image-input"
                                        style="position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;"
@@ -522,7 +548,7 @@
                                         <i class="bi bi-image" aria-hidden="true"></i>
                                         <span class="attach-option-text">
                                             <strong>رفع صورة</strong>
-                                            <small>PNG / JPG / WEBP</small>
+                                            <small>لقطات نصية أو إيصالات فقط (PNG/JPG/WEBP)</small>
                                         </span>
                                     </button>
 
@@ -677,6 +703,7 @@
 
     private bool attachMenuOpen;
     private bool isReadingFiles;
+    private int stagedSensitiveWithheldCount;
     private string? lightboxUrl;
     private string lightboxTitle = string.Empty;
 
@@ -695,7 +722,8 @@
     private bool CanSendCurrentTurn =>
         !string.IsNullOrWhiteSpace(draft) ||
         stagedAttachments.Count > 0 ||
-        stagedVoices.Count > 0;
+        stagedVoices.Count > 0 ||
+        stagedSensitiveWithheldCount > 0;
 
     private string ConversationUrl => activeConversationId is { } id
         ? $"/cases/new?conversation={id:D}"
@@ -786,6 +814,7 @@
         blocked = false;
         loading = false;
         attachMenuOpen = false;
+        stagedSensitiveWithheldCount = 0;
         helpersBound = false;
         lightboxUrl = null;
         pendingOperationId = Guid.Empty;
@@ -866,19 +895,6 @@
                     continue;
                 }
 
-                string clipId = string.Empty;
-                string previewUrl = string.Empty;
-                if (mediaModule is not null && expectedKind is IntakeAttachmentKind.Image or IntakeAttachmentKind.Audio)
-                {
-                    try
-                    {
-                        var blob = await mediaModule.InvokeAsync<FileBlobResult>("createFileObjectUrl", inputId, index);
-                        clipId = blob.ClipId;
-                        previewUrl = blob.ObjectUrl;
-                    }
-                    catch { }
-                }
-
                 byte[] rawBytes;
                 await using (var stream = file.OpenReadStream(MaximumFileBytes, context.Token))
                 using (var ms = new MemoryStream((int)Math.Min(file.Size, MaximumFileBytes)))
@@ -901,12 +917,7 @@
 
                 if (string.IsNullOrEmpty(detectedMime) || detectedKind != expectedKind)
                 {
-                    if (!string.IsNullOrEmpty(clipId) && mediaModule is not null)
-                    {
-                        try { await mediaModule.InvokeVoidAsync("revokeClip", clipId); }
-                        catch { }
-                    }
-
+                    CryptographicOperations.ZeroMemory(rawBytes);
                     mediaNotice = expectedKind switch
                     {
                         IntakeAttachmentKind.Image => $"الملف «{safeName}» ليس صورة PNG أو JPG أو WEBP صالحة.",
@@ -914,6 +925,45 @@
                         _ => $"الملف «{safeName}» ليس ملف PDF صالحًا."
                     };
                     continue;
+                }
+
+                // فحص الصور محليًا قبل إنشاء أي معاينة أو Thumbnail أو حفظها
+                if (expectedKind == IntakeAttachmentKind.Image)
+                {
+                    var currentHistory = messages
+                        .Select(m => new IntakeChatMessage(m.Role, m.Content))
+                        .ToArray();
+                    var currentState = IntakeConversationState.Extract(currentHistory);
+                    var gateResult = await SensitiveMediaGate.EvaluateAsync(
+                        rawBytes,
+                        new IntakeSensitiveMediaContext(
+                            safeName,
+                            detectedMime,
+                            draft,
+                            currentState.IsMinor,
+                            currentState.HasIntimateImageMention || currentState.IsAiModifiedImage),
+                        context.Token);
+
+                    if (gateResult.ShouldWithhold)
+                    {
+                        CryptographicOperations.ZeroMemory(rawBytes);
+                        stagedSensitiveWithheldCount++;
+                        mediaNotice = "بعرف إنك ممكن تكون رفعتها كدليل. حفاظًا على خصوصيتك، لن نعرض أو نحفظ أو نحلّل هذه الصورة هون؛ عند الإرسال سيُوثَّق فقط وجود «مرفق حساس لم يُحلّل» بدون الصورة.";
+                        continue;
+                    }
+                }
+
+                string clipId = string.Empty;
+                string previewUrl = string.Empty;
+                if (mediaModule is not null && expectedKind is IntakeAttachmentKind.Image or IntakeAttachmentKind.Audio)
+                {
+                    try
+                    {
+                        var blob = await mediaModule.InvokeAsync<FileBlobResult>("createFileObjectUrl", inputId, index);
+                        clipId = blob.ClipId;
+                        previewUrl = blob.ObjectUrl;
+                    }
+                    catch { }
                 }
 
                 if (expectedKind == IntakeAttachmentKind.Image && string.IsNullOrEmpty(previewUrl) && rawBytes.Length <= 1024 * 1024)
@@ -1203,7 +1253,16 @@
         error = string.Empty;
         mediaNotice = string.Empty;
 
-        if (string.IsNullOrWhiteSpace(content))
+        var hadSensitiveWithheld = stagedSensitiveWithheldCount > 0;
+        stagedSensitiveWithheldCount = 0;
+
+        if (hadSensitiveWithheld)
+        {
+            content = string.IsNullOrWhiteSpace(content)
+                ? IntakeSensitiveMediaConstants.NonDescriptiveUiStatus
+                : $"{content} ({IntakeSensitiveMediaConstants.NonDescriptiveUiStatus})";
+        }
+        else if (string.IsNullOrWhiteSpace(content))
         {
             if (stagedAttachments.Count > 0 && stagedVoices.Count > 0)
             {
@@ -1299,6 +1358,17 @@
                     try { await mediaModule.InvokeVoidAsync("revokeClip", item.ClipId); }
                     catch { }
                 }
+            }
+            catch (SensitiveMediaWithheldException)
+            {
+                CryptographicOperations.ZeroMemory(item.RawBytes);
+                bundle.Attachments.Remove(item);
+                if (!string.IsNullOrEmpty(item.ClipId) && mediaModule is not null)
+                {
+                    try { await mediaModule.InvokeVoidAsync("revokeClip", item.ClipId); }
+                    catch { }
+                }
+                mediaNotice = "حفاظًا على خصوصيتك، لم يُحفظ المرفق الحساس ولم يُحلّل.";
             }
             catch (Exception ex)
             {

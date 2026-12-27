@@ -536,6 +536,10 @@ builder.Services.AddScoped<
     ACCP.Application.Chat.IIntakeFormalReportService,
     ACCP.Web.Services.Chat.IntakeFormalReportService>();
 
+builder.Services.AddSingleton<
+    ACCP.Application.Chat.IIntakeSensitiveMediaGate,
+    ACCP.Infrastructure.Security.LocalIntakeSensitiveMediaGate>();
+
 builder.Services.AddScoped<
     ACCP.Application.Chat.IIntakeAttachmentService,
     ACCP.Web.Services.Chat.IntakeAttachmentService>();
@@ -902,6 +906,14 @@ app.MapPost(
         catch (UnauthorizedAccessException)
         {
             return Results.Forbid();
+        }
+        catch (ACCP.Application.Chat.SensitiveMediaWithheldException)
+        {
+            return Results.UnprocessableEntity(new
+            {
+                status = ACCP.Application.Chat.IntakeSensitiveMediaConstants.NonDescriptiveUiStatus,
+                error = "حفاظًا على خصوصيتك، لم يُحفظ هذا المرفق ولم يُحلّل."
+            });
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {

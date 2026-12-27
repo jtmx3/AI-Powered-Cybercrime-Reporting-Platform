@@ -1,4 +1,5 @@
 using System.Data;
+using System.Security.Cryptography;
 using ACCP.Application.Chat;
 using ACCP.Domain.Entities;
 using ACCP.Infrastructure.Data;
@@ -18,6 +19,7 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
     private readonly ICaseIntakeAssistant _assistant;
     private readonly IIntakeAttachmentService _attachments;
     private readonly IIntakeImageAnalyzer _imageAnalyzer;
+    private readonly IIntakeSensitiveMediaGate _sensitiveMediaGate;
     private readonly ILogger<IntakeAssistantWorkflow> _logger;
 
     public IntakeAssistantWorkflow(
@@ -26,7 +28,8 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
         ICaseIntakeAssistant assistant,
         IIntakeAttachmentService attachments,
         IIntakeImageAnalyzer imageAnalyzer,
-        ILogger<IntakeAssistantWorkflow> logger)
+        ILogger<IntakeAssistantWorkflow> logger,
+        IIntakeSensitiveMediaGate? sensitiveMediaGate = null)
     {
         _scopes = scopes;
         _authorization = authorization;
@@ -34,6 +37,7 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
         _attachments = attachments;
         _imageAnalyzer = imageAnalyzer;
         _logger = logger;
+        _sensitiveMediaGate = sensitiveMediaGate ?? new LocalIntakeSensitiveMediaGate();
     }
 
     public async Task<IntakeAssistantTurn> ReplyAsync(
@@ -233,7 +237,26 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
         IReadOnlyList<IntakeChatMessage> history,
         CancellationToken cancellationToken)
     {
+        var current = history[^1];
+        var convState = IntakeConversationState.Extract(history);
+
+        // If the UI pre-upload gate already withheld a sensitive image for this turn,
+        // purge any stray image bytes and never invoke the multimodal vision model.
+        if (current.Content.Contains(IntakeSensitiveMediaConstants.WithheldSystemMarker, StringComparison.Ordinal) ||
+            current.Content.Contains(IntakeSensitiveMediaConstants.NonDescriptiveUiStatus, StringComparison.Ordinal))
+        {
+            await SafePurgeMessageImagesAsync(conversationId, reporterMessageId, cancellationToken);
+            if (!current.Content.Contains(IntakeSensitiveMediaConstants.WithheldSystemMarker, StringComparison.Ordinal))
+            {
+                var flagged = history.ToArray();
+                flagged[^1] = current with { Content = current.Content + "\n\n" + IntakeSensitiveMediaConstants.WithheldSystemMarker };
+                return flagged;
+            }
+            return history;
+        }
+
         string? analysis = null;
+        bool sensitiveWithheld = false;
 
         try
         {
@@ -245,7 +268,47 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
             if (images.Count == 0)
                 return history;
 
-            analysis = await _imageAnalyzer.AnalyzeAsync(images, cancellationToken);
+            // Pre-vision local gate with full conversation context (minor / intimate-photo state).
+            foreach (var image in images)
+            {
+                var assessment = await _sensitiveMediaGate.EvaluateAsync(
+                    image.Data,
+                    new IntakeSensitiveMediaContext(
+                        image.OriginalFileName,
+                        image.ContentType,
+                        current.Content,
+                        convState.IsMinor,
+                        convState.HasIntimateImageMention || convState.IsAiModifiedImage),
+                    cancellationToken);
+
+                if (assessment.ShouldWithhold)
+                {
+                    sensitiveWithheld = true;
+                    _logger.LogInformation(
+                        "Sensitive intake media withheld before vision analysis. Decision: {Decision}, ReasonCode: {ReasonCode}.",
+                        assessment.Decision,
+                        assessment.ReasonCode);
+                    break;
+                }
+            }
+
+            if (sensitiveWithheld)
+            {
+                ZeroImageBuffers(images);
+                await SafePurgeMessageImagesAsync(conversationId, reporterMessageId, cancellationToken);
+            }
+            else
+            {
+                analysis = await _imageAnalyzer.AnalyzeAsync(images, cancellationToken);
+                if (string.Equals(analysis, IntakeSensitiveMediaConstants.VisionRefusalSentinel, StringComparison.Ordinal))
+                {
+                    sensitiveWithheld = true;
+                    analysis = null;
+                    ZeroImageBuffers(images);
+                    await SafePurgeMessageImagesAsync(conversationId, reporterMessageId, cancellationToken);
+                    _logger.LogInformation("Vision model refused sensitive intake media; purged stored image bytes.");
+                }
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -255,6 +318,11 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
         {
             throw;
         }
+        catch (SensitiveMediaWithheldException)
+        {
+            sensitiveWithheld = true;
+            await SafePurgeMessageImagesAsync(conversationId, reporterMessageId, cancellationToken);
+        }
         catch (Exception exception)
         {
             _logger.LogWarning(
@@ -262,14 +330,39 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
                 exception.GetType().Name);
         }
 
-        var current = history[^1];
-        var context = string.IsNullOrWhiteSpace(analysis)
-            ? "[ملاحظة نظام: أُرفقت صورة، لكن تعذّر تحليلها آلياً. لا تخمّن محتواها؛ اطلب من المبلّغ وصف النص أو التفاصيل الظاهرة عند الحاجة.]"
-            : "[تحليل آلي غير مؤكد للصورة — قد يخطئ النموذج؛ تعامل معه كقرينة أولية فقط ولا تعتبره حقيقة مؤكدة أو تستنتج منه هوية أو ذنباً.\n" + analysis.Trim() + "\n]";
+        var context = sensitiveWithheld
+            ? IntakeSensitiveMediaConstants.WithheldSystemMarker
+            : string.IsNullOrWhiteSpace(analysis)
+                ? "[ملاحظة نظام: أُرفقت صورة، لكن تعذّر تحليلها آلياً. لا تخمّن محتواها؛ اطلب من المبلّغ وصف النص أو التفاصيل الظاهرة عند الحاجة.]"
+                : "[تحليل آلي غير مؤكد للصورة — قد يخطئ النموذج؛ تعامل معه كقرينة أولية فقط ولا تعتبره حقيقة مؤكدة أو تستنتج منه هوية أو ذنباً.\n" + analysis.Trim() + "\n]";
 
         var updated = history.ToArray();
         updated[^1] = current with { Content = current.Content + "\n\n" + context };
         return updated;
+    }
+
+    private static void ZeroImageBuffers(IReadOnlyList<IntakeVisionImage> images)
+    {
+        foreach (var img in images)
+        {
+            if (img.Data is { Length: > 0 })
+                CryptographicOperations.ZeroMemory(img.Data);
+        }
+    }
+
+    private async Task SafePurgeMessageImagesAsync(
+        Guid conversationId,
+        Guid reporterMessageId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _attachments.PurgeMessageImagesAsync(conversationId, reporterMessageId, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning("Purging sensitive intake image encountered error category: {ErrorType}.", ex.GetType().Name);
+        }
     }
 
     public Task<IntakeAssessmentInfo?> GetCurrentAssessmentAsync(

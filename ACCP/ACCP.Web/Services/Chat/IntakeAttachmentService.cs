@@ -22,19 +22,22 @@ public sealed class IntakeAttachmentService : IIntakeAttachmentService
     private readonly IEvidenceService _evidenceService;
     private readonly IDataEncryptionService? _encryptionService;
     private readonly IEvidenceMalwareScanner _malwareScanner;
+    private readonly IIntakeSensitiveMediaGate _sensitiveMediaGate;
 
     public IntakeAttachmentService(
         IServiceScopeFactory scopes,
         CaseAuthorizationService authorization,
         IEvidenceService evidenceService,
         IDataEncryptionService? encryptionService = null,
-        IEvidenceMalwareScanner? malwareScanner = null)
+        IEvidenceMalwareScanner? malwareScanner = null,
+        IIntakeSensitiveMediaGate? sensitiveMediaGate = null)
     {
         _scopes = scopes;
         _authorization = authorization;
         _evidenceService = evidenceService;
         _encryptionService = encryptionService;
         _malwareScanner = malwareScanner ?? new HeuristicEvidenceMalwareScanner();
+        _sensitiveMediaGate = sensitiveMediaGate ?? new LocalIntakeSensitiveMediaGate();
     }
 
     public async Task<IntakeAttachmentInfo> SaveAsync(
@@ -72,6 +75,22 @@ public sealed class IntakeAttachmentService : IIntakeAttachmentService
         }
 
         var sanitizedBytes = EvidenceMetadataSanitizer.SanitizeAndValidate(data, extension);
+
+        // بوابة فحص محلية قبل الحفظ أو التحليل: في حال الاشتباه بمحتوى حساس أو عدم اليقين،
+        // تُصفّر البايتات فورًا ولا يُحفظ المرفق ولا بصمته في قاعدة البيانات.
+        if (kind == IntakeAttachmentKind.Image)
+        {
+            var screening = await _sensitiveMediaGate.EvaluateAsync(
+                sanitizedBytes,
+                new IntakeSensitiveMediaContext(safeFileName, contentType),
+                cancellationToken);
+
+            if (screening.ShouldWithhold)
+            {
+                CryptographicOperations.ZeroMemory(sanitizedBytes);
+                throw new SensitiveMediaWithheldException(screening.ReasonCode);
+            }
+        }
 
         await using var scope = _scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
@@ -215,10 +234,44 @@ public sealed class IntakeAttachmentService : IIntakeAttachmentService
                 !string.Equals(contentType, attachment.ContentType, StringComparison.Ordinal))
                 throw new InvalidDataException("محتوى الصورة المرفقة غير صالح للتحليل.");
 
-            result.Add(new IntakeVisionImage(contentType, plainBytes));
+            result.Add(new IntakeVisionImage(contentType, plainBytes, attachment.OriginalFileName));
         }
 
         return result;
+    }
+
+    public async Task<int> PurgeMessageImagesAsync(
+        Guid conversationId,
+        Guid messageId,
+        CancellationToken cancellationToken = default)
+    {
+        if (conversationId == Guid.Empty || messageId == Guid.Empty)
+            return 0;
+
+        await using var scope = _scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
+        var reporterId = await RequireReporterAsync(db, cancellationToken);
+
+        var items = await db.IntakeMessageAttachments
+            .Where(x =>
+                x.ConversationId == conversationId &&
+                x.MessageId == messageId &&
+                x.ReporterId == reporterId &&
+                x.Kind == IntakeAttachmentKind.Image)
+            .ToListAsync(cancellationToken);
+
+        if (items.Count == 0)
+            return 0;
+
+        foreach (var item in items)
+        {
+            if (item.Data is { Length: > 0 })
+                CryptographicOperations.ZeroMemory(item.Data);
+            db.IntakeMessageAttachments.Remove(item);
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        return items.Count;
     }
 
     public async Task<IReadOnlyList<IntakeAttachmentInfo>> ListByConversationAsync(

@@ -177,6 +177,9 @@ public sealed partial class OllamaIntakeImageAnalyzer : IIntakeImageAnalyzer
                 if (string.IsNullOrWhiteSpace(result))
                     return null;
 
+                if (IsSensitiveContentRefusal(result))
+                    return IntakeSensitiveMediaConstants.VisionRefusalSentinel;
+
                 result = RedactSensitiveVisionOutput(result);
                 return result.Length > MaximumAnalysisCharacters
                     ? result[..MaximumAnalysisCharacters]
@@ -193,6 +196,24 @@ public sealed partial class OllamaIntakeImageAnalyzer : IIntakeImageAnalyzer
         modelName.Contains("1.5b-qlora", StringComparison.OrdinalIgnoreCase) ||
         modelName.Contains("accp-jais", StringComparison.OrdinalIgnoreCase) ||
         modelName.StartsWith("qwen2.5:", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsSensitiveContentRefusal(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return false;
+
+        string[] refusalMarkers =
+        [
+            "محتوى غير لائق", "محتوى إباحي", "محتوى اباحي", "محتوى جنسي", "محتوى حساس",
+            "صور عارية", "صورة عارية", "محتوى صريح", "محتوى للبالغين",
+            "لا أستطيع تحليل هذه الصورة", "لا استطيع تحليل هذه الصورة", "لا يمكنني تحليل هذه الصورة",
+            "cannot assist", "can't assist", "cannot analyze this image", "unable to process this image",
+            "explicit content", "sexual content", "inappropriate content", "nsfw", "violates my policy",
+            "adult content", "nudity"
+        ];
+
+        return refusalMarkers.Any(marker => text.Contains(marker, StringComparison.OrdinalIgnoreCase));
+    }
 
     private static string RedactSensitiveVisionOutput(string text)
     {

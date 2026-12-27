@@ -13,7 +13,7 @@ public sealed record IntakeAttachmentInfo(
     int? DurationSeconds,
     DateTime CreatedAtUtc);
 
-public sealed record IntakeVisionImage(string ContentType, byte[] Data);
+public sealed record IntakeVisionImage(string ContentType, byte[] Data, string OriginalFileName = "");
 
 public static class IntakeVisionImageLimits
 {
@@ -39,6 +39,12 @@ public interface IIntakeAttachmentService
         Guid conversationId,
         Guid messageId,
         CancellationToken cancellationToken = default);
+
+    Task<int> PurgeMessageImagesAsync(
+        Guid conversationId,
+        Guid messageId,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(0);
 
     Task<int> CopyConversationAttachmentsToCaseEvidenceAsync(
         Guid conversationId,
