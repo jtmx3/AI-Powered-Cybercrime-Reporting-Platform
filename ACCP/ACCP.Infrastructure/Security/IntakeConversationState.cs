@@ -132,7 +132,28 @@ public sealed partial class IntakeConversationState
         "عندي الرسائل", "الرسائل عندي", "محفوظين", "محفوظة", "محفوظه", "عندي محفوظين",
         "معي الرسائل", "صورت الشاشة", "صورت الشاشه", "سكرين", "screenshot",
         "لقطة شاشة", "لقطه شاشه", "عندي رقم", "عندي حساب", "معي رقمه", "معي رقمو",
-        "ايصال", "ايصالات", "وصل تحويل"
+        "ايصال", "ايصالات", "وصل تحويل", "اشعار بنكي", "اشعار تحويل", "اشعار بالتحويل",
+        "كشف حساب", "محادثة واتساب", "محادثه واتساب", "عندي محادثة", "عندي محادثه"
+    ];
+
+    private static readonly string[] BankImpersonationMarkers =
+    [
+        "ينتحل صفة البنك", "ينتحل صفه البنك", "انتحل صفة البنك", "انتحل صفه البنك",
+        "موظف بنك", "موظف البنك", "خدمة عملاء البنك", "من البنك", "صفة البنك", "صفه البنك",
+        "حسابي البنكي", "تطبيق البنك", "البنك اوقف", "البنك وقف"
+    ];
+
+    private static readonly string[] OtpMarkers =
+    [
+        "otp", "رمز تحقق", "رمز التحقق", "كود التحقق", "كود تحقق",
+        "رمز التفعيل", "كود التفعيل", "رمز التاكيد", "الرمز المؤقت", "رمز دخول"
+    ];
+
+    private static readonly string[] BankFrozenMarkers =
+    [
+        "البنك اوقف الحساب", "اوقف الحساب", "تم ايقاف الحساب", "وقف الحساب", "وقفولي الحساب",
+        "جمد الحساب", "تم تجميد الحساب", "قفل الحساب", "اوقفت البطاقة", "اوقفت البطاقه",
+        "وقفت البطاقة", "وقفت البطاقه", "وقفت الحساب"
     ];
 
     private static readonly string[] NoEvidenceMarkers =
@@ -210,7 +231,7 @@ public sealed partial class IntakeConversationState
         "ما في اي اضافة", "ما في اي اضافه", "مافي اي اضافة", "مافي اي اضافه",
         "ما في اضافة", "ما في اضافه", "مافي اضافة", "مافي اضافه",
         "ما عندي اشي", "ما عندي شي", "ما في اشي", "ما في شي", "مافي اشي", "مافي شي",
-        "لا شي", "لا شيء", "لا ما في", "لا مافي", "بس هيك", "هيك بس", "خلص ما في", "لا شكرا"
+        "لا شي", "لا شيء", "لا ما في", "لا مافي", "بس هيك", "هيك بس", "خلص ما في", "خلص", "خلصت", "خلاص", "لا شكرا"
     ];
 
     private static readonly string[] ExplicitReportRequestMarkers =
@@ -290,7 +311,15 @@ public sealed partial class IntakeConversationState
     public bool FirstMeetingMentionInLatestTurn { get; private set; }
     public bool MentionsFinancialDemand { get; private set; }
     public string? DemandedAmount { get; private set; }
+    public string? TransferredAmount { get; private set; }
+    public string? AdditionalDemandedAmount { get; private set; }
     public bool? HasPaidMoney { get; private set; }
+    public bool HasSharedOtp { get; private set; }
+    public bool HasBankImpersonationMention { get; private set; }
+    public bool HasBankAccountFrozen { get; private set; }
+    public bool LatestConfirmedBankFreeze { get; private set; }
+    public bool IsBankOtpFraudContext => (IsFraudContext || HasBankImpersonationMention || HasSharedOtp) &&
+        (HasSharedOtp || (HasBankImpersonationMention && (IsFraudContext || MentionsFinancialDemand || !string.IsNullOrEmpty(TransferredAmount))));
 
     public bool? IsInSafePlace { get; private set; }
     public bool? IsThreatOngoing { get; private set; }
@@ -527,19 +556,43 @@ public sealed partial class IntakeConversationState
             }
 
             var turnMentionsMoney = ContainsAny(normalized, FinancialDemandMarkers);
-            if (TryExtractDemandedAmount(normalized, out var amount))
+            var extractedAmounts = ExtractAllAmounts(normalized);
+            if (extractedAmounts.Count > 0)
             {
-                if (!string.IsNullOrEmpty(state.DemandedAmount) &&
-                    !string.Equals(state.DemandedAmount, amount, StringComparison.OrdinalIgnoreCase) &&
-                    turnHasCorrection)
+                var mentionsTransfer = ContainsAny(normalized, "حول", "تم تحويل", "انسحب", "انخصم", "سحب مبلغ", "تحويل مبلغ", "تحول مبلغ");
+                var mentionsAdditionalDemand = ContainsAny(normalized, "اضافية", "اضافيه", "بطلب مني", "يطلب مني", "طلب مني", "بده كمان", "بدو كمان");
+
+                if (mentionsTransfer && extractedAmounts.Count >= 2)
                 {
-                    state.DemandedAmount = amount;
-                    if (isLatest) state.LatestTurnUpdatedInfo = true;
+                    state.TransferredAmount ??= extractedAmounts[0];
+                    state.AdditionalDemandedAmount ??= extractedAmounts[1];
+                    state.DemandedAmount ??= extractedAmounts[1];
+                    state.HasPaidMoney = true;
+                }
+                else if (mentionsTransfer && !mentionsAdditionalDemand)
+                {
+                    state.TransferredAmount ??= extractedAmounts[0];
+                    state.HasPaidMoney = true;
                 }
                 else
                 {
-                    state.DemandedAmount ??= amount;
+                    var amount = extractedAmounts[0];
+                    if (mentionsAdditionalDemand && !string.IsNullOrEmpty(state.TransferredAmount))
+                        state.AdditionalDemandedAmount ??= amount;
+
+                    if (!string.IsNullOrEmpty(state.DemandedAmount) &&
+                        !string.Equals(state.DemandedAmount, amount, StringComparison.OrdinalIgnoreCase) &&
+                        turnHasCorrection)
+                    {
+                        state.DemandedAmount = amount;
+                        if (isLatest) state.LatestTurnUpdatedInfo = true;
+                    }
+                    else
+                    {
+                        state.DemandedAmount ??= amount;
+                    }
                 }
+
                 turnMentionsMoney = true;
             }
 
@@ -548,6 +601,20 @@ public sealed partial class IntakeConversationState
                 state.MentionsFinancialDemand = true;
                 if (isLatest)
                     state.LatestConfirmedMoneyDemand = true;
+            }
+
+            // 3b. Bank impersonation / OTP fraud / bank account freeze markers
+            if (ContainsAny(normalized, BankImpersonationMarkers))
+                state.HasBankImpersonationMention = true;
+
+            if (ContainsAny(normalized, OtpMarkers))
+                state.HasSharedOtp = true;
+
+            if (ContainsAny(normalized, BankFrozenMarkers))
+            {
+                state.HasBankAccountFrozen = true;
+                if (isLatest)
+                    state.LatestConfirmedBankFreeze = true;
             }
 
             // 4. Paid money status
@@ -835,6 +902,7 @@ public sealed partial class IntakeConversationState
         var incidentType = IsImmediatePhysicalDanger ? "تهديد وخطر جسدي مباشر"
             : HasSexualImageThreat && IsAiModifiedImage ? "ابتزاز إلكتروني بصور معدّلة بالذكاء الاصطناعي"
             : HasSexualImageThreat ? "ابتزاز إلكتروني وتهديد بصور خاصة"
+            : IsBankOtpFraudContext ? "احتيال مالي وانتحال صفة بنك واستغلال رمز OTP"
             : IsGeneralBlackmailContext ? "ابتزاز إلكتروني"
             : IsFraudContext ? "احتيال إلكتروني"
             : IsHackingContext ? "اختراق حساب إلكتروني"
@@ -854,10 +922,30 @@ public sealed partial class IntakeConversationState
             facts.Add($"العمر المذكور للطرف الآخر: {OtherPartyAge.Value} سنة.");
         if (IsAiModifiedImage)
             facts.Add("أفاد المبلّغ بأن الصور معدّلة باستخدام الذكاء الاصطناعي.");
-        if (MentionsFinancialDemand)
-            facts.Add(string.IsNullOrWhiteSpace(DemandedAmount)
-                ? "ذُكر طلب أموال مقابل عدم نشر الصور أو استمرار التهديد."
-                : $"ذُكر طلب مبلغ {DemandedAmount} مقابل عدم نشر الصور أو استمرار التهديد.");
+        if (HasSharedOtp)
+            facts.Add("أفاد المبلّغ بمشاركة رمز تحقق (OTP) مع جهة تنتحل صفة رسمية أو بنكية (لم يُحفظ الرمز نفسه).");
+        if (!string.IsNullOrWhiteSpace(TransferredAmount))
+            facts.Add($"أفاد المبلّغ بتحويل مبلغ {TransferredAmount}.");
+        if (!string.IsNullOrWhiteSpace(AdditionalDemandedAmount))
+            facts.Add($"أفاد المبلّغ بوجود طلب مبلغ إضافي قدره {AdditionalDemandedAmount}.");
+        else if (MentionsFinancialDemand)
+        {
+            var isBlackmailDemand = HasSexualImageThreat || MentionsPublishingThreat || IsGeneralBlackmailContext;
+            if (isBlackmailDemand)
+            {
+                facts.Add(string.IsNullOrWhiteSpace(DemandedAmount)
+                    ? "ذُكر طلب أموال مقابل عدم نشر الصور أو استمرار التهديد."
+                    : $"ذُكر طلب مبلغ {DemandedAmount} مقابل عدم نشر الصور أو استمرار التهديد.");
+            }
+            else if (string.IsNullOrWhiteSpace(TransferredAmount))
+            {
+                facts.Add(string.IsNullOrWhiteSpace(DemandedAmount)
+                    ? "ذُكر طلب مالي أو تحويل مرتبط بالواقعة."
+                    : $"ذُكر مبلغ مالي مرتبط بالواقعة قدره {DemandedAmount}.");
+            }
+        }
+        if (HasBankAccountFrozen)
+            facts.Add("أفاد المبلّغ بأن البنك أوقف أو جمّد الحساب.");
         if (MentionsMeetingDemand)
             facts.Add("ذُكر طلب لقاء تحت التهديد.");
         if (IsThreatOngoing == true)
@@ -900,6 +988,7 @@ public sealed partial class IntakeConversationState
         var crimeType = IsImmediatePhysicalDanger ? "Immediate physical danger"
             : HasSexualImageThreat && IsAiModifiedImage ? "AI-modified image extortion"
             : HasSexualImageThreat ? "Intimate image extortion"
+            : IsBankOtpFraudContext ? "Bank impersonation & OTP financial fraud"
             : IsGeneralBlackmailContext ? "Cyber blackmail"
             : IsFraudContext ? "Online fraud"
             : IsHackingContext ? "Account hacking"
@@ -928,7 +1017,11 @@ public sealed partial class IntakeConversationState
             crime_type = crimeType,
             ai_modified_images = IsAiModifiedImage,
             demanded_amount = DemandedAmount,
+            transferred_amount = TransferredAmount,
+            additional_demanded_amount = AdditionalDemandedAmount,
             has_paid_money = HasPaidMoney,
+            shared_otp = HasSharedOtp,
+            bank_account_frozen = HasBankAccountFrozen,
             platforms = _platforms,
             threat_ongoing = IsThreatOngoing,
             victim_safe = IsInSafePlace,
@@ -1492,19 +1585,19 @@ public sealed partial class IntakeConversationState
         return false;
     }
 
-    private static bool TryExtractDemandedAmount(string normalized, out string amount)
+    private static List<string> ExtractAllAmounts(string normalized)
     {
-        var match = DemandedAmountRegex().Match(normalized);
-        if (match.Success)
+        var list = new List<string>();
+        foreach (Match match in DemandedAmountRegex().Matches(normalized))
         {
+            if (!match.Success)
+                continue;
             var number = match.Groups[1].Value;
             var currency = match.Groups[2].Value.Trim();
-            amount = $"{number} {currency}";
-            return true;
+            list.Add($"{number} {currency}");
         }
 
-        amount = string.Empty;
-        return false;
+        return list;
     }
 
     private static string? TryExtractImageFileName(string rawText)

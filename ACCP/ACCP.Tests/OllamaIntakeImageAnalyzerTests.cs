@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using ACCP.Application.Chat;
+using ACCP.OllamaGateway;
 using ACCP.Web.Services.Chat;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -147,6 +148,32 @@ public sealed class OllamaIntakeImageAnalyzerTests
             new byte[IntakeVisionImageLimits.MaximumTotalBytes + 1]) ]));
 
         Assert.False(sent);
+    }
+
+    [Fact]
+    public async Task AnalyzeAsync_RedactsOtpCodesAndPayloadPassesGatewayValidator()
+    {
+        byte[]? capturedPayload = null;
+        var bytes = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02 };
+        using var client = CreateClient(request =>
+        {
+            capturedPayload = request.Content!.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+            const string noisyVisionOutput =
+                "يظهر في المحادثة طلب رمز التحقق OTP 482910 والمستخدم أرسل الرمز 739104 بالخطأ وإشعار تحويل بمبلغ 1500 دينار بتاريخ 2026-12-27.";
+            return Task.FromResult(JsonResponse(
+                $"{{\"message\":{{\"content\":{JsonSerializer.Serialize(noisyVisionOutput)}}},\"done_reason\":\"stop\"}}"));
+        });
+        var analyzer = CreateAnalyzer(client);
+
+        var result = await analyzer.AnalyzeAsync([new IntakeVisionImage("image/png", bytes)]);
+
+        Assert.NotNull(capturedPayload);
+        Assert.True(OllamaGatewayRequestValidator.IsAllowedChatRequest(capturedPayload!, "qwen3.5:4b-q4_K_M"));
+        Assert.NotNull(result);
+        Assert.DoesNotContain("482910", result!);
+        Assert.DoesNotContain("739104", result!);
+        Assert.Contains("1500 دينار", result!);
+        Assert.Contains("2026-12-27", result!);
     }
 
     private static OllamaIntakeImageAnalyzer CreateAnalyzer(

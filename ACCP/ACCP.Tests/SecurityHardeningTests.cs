@@ -1240,6 +1240,127 @@ public sealed class SecurityHardeningTests
         Assert.DoesNotContain("قانون العقوبات رقم", safeFallback3.Message);
     }
 
+    [Fact]
+    public async Task GuardedAssistant_BankOtpFraudAcceptanceScenario_GuidesTracksImageAndBuildsAccurateDraft()
+    {
+        var guarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ => new IntakeAssistantReply("غير مستخدم في هذا المسار")),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var conversation = new List<IntakeChatMessage>
+        {
+            new(IntakeChatRole.User, "مرحبا"),
+            new(IntakeChatRole.Assistant, "أهلًا، احكيلي شو صار باختصار وعلى أي تطبيق؟"),
+            new(
+                IntakeChatRole.User,
+                "تلقيت رسالة واتساب من شخص ينتحل صفة البنك، وشاركت رمز OTP بالغلط، وبعدين حُوّل مبلغ 1500 دينار لمستفيد مجهول. وهسا بطلب مني 200 دينار إضافية.")
+        };
+
+        var reply1 = await guarded.ReplyAsync(conversation);
+        Assert.Contains("البنك", reply1.Message);
+        Assert.Contains("200", reply1.Message);
+        Assert.DoesNotContain("صور خاصة", reply1.Message);
+        Assert.DoesNotContain("نشر الصور", reply1.Message);
+        Assert.DoesNotContain("نضمن استرداد", reply1.Message);
+        Assert.True(reply1.Message.Count(c => c is '؟' or '?') <= 1);
+        conversation.Add(new IntakeChatMessage(IntakeChatRole.Assistant, reply1.Message));
+
+        // Turn 2: Short Jordanian confirmation with evidence & bank freeze
+        conversation.Add(new IntakeChatMessage(
+            IntakeChatRole.User,
+            "آه عندي محادثة واتساب وإشعار بنكي بالتحويل والبنك أوقف الحساب"));
+        var reply2 = await guarded.ReplyAsync(conversation);
+        Assert.DoesNotContain("على أي تطبيق", reply2.Message);
+        Assert.DoesNotContain("هل رسائل", reply2.Message);
+        conversation.Add(new IntakeChatMessage(IntakeChatRole.Assistant, reply2.Message));
+
+        // Turn 3: Synthetic screenshot attached with unconfirmed vision extraction
+        conversation.Add(new IntakeChatMessage(
+            IntakeChatRole.User,
+            "أرفقت صورة (bank_notice.png).\n\n[تحليل آلي غير مؤكد للصورة — قد يخطئ النموذج؛ تعامل معه كقرينة أولية فقط ولا تعتبره حقيقة مؤكدة أو تستنتج منه هوية أو ذنباً.\nيظهر إشعار تحويل بمبلغ 1500 دينار بتاريخ 2026-12-27 وطلب رمز تحقق محجوب.\n]"));
+        var reply3 = await guarded.ReplyAsync(conversation);
+        Assert.Contains("الصورة", reply3.Message);
+        Assert.Contains("1500", reply3.Message);
+        Assert.Contains("تأكد", reply3.Message);
+        conversation.Add(new IntakeChatMessage(IntakeChatRole.Assistant, reply3.Message));
+
+        // Turn 4: Colloquial report request after details
+        conversation.Add(new IntakeChatMessage(
+            IntakeChatRole.User,
+            "خلص ما عندي إشي ثاني بددي تعمل بلااغ"));
+        var reply4 = await guarded.ReplyAsync(conversation);
+        Assert.Contains("مسودة أولية", reply4.Message);
+        Assert.Contains("بطاقة المراجعة", reply4.Message);
+        Assert.DoesNotContain("اكتبلي باختصار شو صار", reply4.Message);
+        Assert.Null(reply4.Assessment);
+
+        conversation.Add(new IntakeChatMessage(IntakeChatRole.Assistant, reply4.Message));
+        var state = IntakeConversationState.Extract(conversation);
+        Assert.True(state.IsBankOtpFraudContext);
+        Assert.True(state.CanBuildRequestedReportDraft);
+
+        var draft = state.BuildRequestedReportDraft();
+        Assert.NotNull(draft);
+        Assert.Contains("احتيال", draft!.IncidentType);
+        Assert.Contains("OTP", draft.Summary);
+        Assert.Contains("1500 دينار", draft.Summary);
+        Assert.Contains("200 دينار", draft.Summary);
+        Assert.Contains("واتساب", draft.Summary);
+        Assert.DoesNotContain("مقابل عدم نشر الصور", draft.Summary);
+        Assert.DoesNotContain("ابتزاز", draft.IncidentType);
+    }
+
+    [Fact]
+    public async Task GuardedAssistant_FraudImageAnalysisFailed_AcknowledgesHonestlyWithoutGuessing()
+    {
+        var guarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ => new IntakeAssistantReply("غير مستخدم")),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var conversation = new List<IntakeChatMessage>
+        {
+            new(IntakeChatRole.User, "شخص انتحل صفة البنك على واتساب وأخذ رمز OTP وحوّل 1500 دينار"),
+            new(IntakeChatRole.Assistant, "تواصل مع البنك فورًا عبر القناة الرسمية. هل عندك لقطات للمحادثة أو إشعار التحويل؟"),
+            new(
+                IntakeChatRole.User,
+                "أرفقت صورة (blurry.png).\n\n[ملاحظة نظام: أُرفقت صورة، لكن تعذّر تحليلها آلياً. لا تخمّن محتواها؛ اطلب من المبلّغ وصف النص أو التفاصيل الظاهرة عند الحاجة.]")
+        };
+
+        var reply = await guarded.ReplyAsync(conversation);
+        Assert.Contains("الصورة", reply.Message);
+        Assert.Contains("تعذّر", reply.Message);
+        Assert.DoesNotContain("نشر الصور", reply.Message);
+    }
+
+    [Fact]
+    public async Task GuardedAssistant_BlocksMoneyRecoveryPromiseAndPhoneCountryCodeInference()
+    {
+        var conversation = new List<IntakeChatMessage>
+        {
+            new(IntakeChatRole.User, "شخص على واتساب برقم +962791234567 احتال عليّ بمبلغ 300 دينار"),
+            new(IntakeChatRole.Assistant, "تواصل مع البنك فورًا. هل ما زال يتواصل معك؟"),
+            new(IntakeChatRole.User, "لا وقف")
+        };
+
+        var recoveryPromiseGuarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ => new IntakeAssistantReply("لا تقلق، نضمن استرداد المبلغ بالكامل من البنك خلال 24 ساعة.")),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var reply1 = await recoveryPromiseGuarded.ReplyAsync(conversation);
+        Assert.DoesNotContain("نضمن استرداد", reply1.Message);
+
+        var phoneInferenceGuarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ => new IntakeAssistantReply("بما أن مفتاح الرقم +962 فهذا يثبت أن المشتبه به أردني الجنسية وموجود في عمان.")),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var reply2 = await phoneInferenceGuarded.ReplyAsync(conversation);
+        Assert.DoesNotContain("يثبت أن المشتبه به", reply2.Message);
+    }
+
     // --- End-to-End DB Encryption Verification (Raw SQL Ciphertext vs Authorized Decryption) ---
 
     [Fact]

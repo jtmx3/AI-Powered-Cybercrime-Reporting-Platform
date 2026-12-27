@@ -102,6 +102,16 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             // regardless of whether the perpetrator demanded money or a meeting.
             reply = CreateImageOrMinorExtortionReply(state);
         }
+        else if (state.IsBankOtpFraudContext)
+        {
+            // Keep high-risk bank impersonation / OTP fraud turns deterministic, accurate,
+            // and image-aware (never misclassified as image blackmail).
+            reply = CreateBankOtpFraudReply(state);
+        }
+        else if (state.LatestTurnHasAttachment && (state.LatestAttachmentAnalysisFailed || !string.IsNullOrWhiteSpace(state.LatestAttachmentAnalysisSummary)))
+        {
+            reply = CreateStateAwareFallbackReply(state);
+        }
         else if (isolatedConversation.Count == 1 ||
             (state.UserTurnCount == 1 && IsSimpleGreeting(state.LatestUserMessageRaw)))
         {
@@ -919,6 +929,28 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             return AvoidExactDuplicate(state, text);
         }
 
+        if (state.LatestTurnHasAttachment)
+        {
+            if (state.LatestAttachmentAnalysisFailed)
+            {
+                return AvoidExactDuplicate(
+                    state,
+                    "وصلتني الصورة المرفقة، لكن تعذّر تحليلها آليًا بوضوح. ما رح أخمّن محتواها؛ اكتبلي باختصار شو النص أو التفاصيل المهمة الظاهرة فيها؟");
+            }
+
+            if (!string.IsNullOrWhiteSpace(state.LatestAttachmentAnalysisSummary))
+            {
+                return AvoidExactDuplicate(
+                    state,
+                    $"وصلتني الصورة المرفقة، وظهر فيها بشكل أولي غير مؤكد: «{state.LatestAttachmentAnalysisSummary}». هل بتأكد صحة هذه التفاصيل لاعتمادها ضمن المحادثة؟");
+            }
+        }
+
+        if (state.IsBankOtpFraudContext)
+        {
+            return CreateBankOtpFraudReply(state);
+        }
+
         if (state.IsGeneralBlackmailContext)
         {
             return CreateGeneralBlackmailReply(state);
@@ -1018,6 +1050,102 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
         return new IntakeAssistantReply($"وصلتني رسالتك (تحديث رقم {state.UserTurnCount}). أنا موجود هون إذا استجد أي تفصيل جديد.");
     }
 
+    private static IntakeAssistantReply CreateBankOtpFraudReply(IntakeConversationState state)
+    {
+        if (state.LatestTurnHasAttachment)
+        {
+            if (state.LatestAttachmentAnalysisFailed)
+            {
+                return AvoidExactDuplicate(
+                    state,
+                    "وصلتني الصورة المرفقة، لكن تعذّر قراءتها أو تحليلها آليًا. ما رح أخمّن أي اسم بنك أو مبلغ أو وقت؛ اكتبلي باختصار شو التفاصيل الظاهرة فيها؟");
+            }
+
+            if (!string.IsNullOrWhiteSpace(state.LatestAttachmentAnalysisSummary))
+            {
+                return AvoidExactDuplicate(
+                    state,
+                    $"وصلتني الصورة المرفقة، وظهر فيها بشكل أولي غير مؤكد: «{state.LatestAttachmentAnalysisSummary}». هل بتأكد صحة هذه المعلومات (المبلغ والتاريخ) قبل اعتمادها إذا طلبت مسودة بلاغ؟");
+            }
+        }
+
+        if (state.LatestTurnIsSimpleAcknowledgment)
+        {
+            return AvoidExactDuplicate(
+                state,
+                "تمام، وصلتني التفاصيل. إذا بدك هسا أجهزلك مسودة بلاغ أولية تراجعها اكتبلي «بدي بلاغ»، أو إذا عندك تفصيل إضافي ابعته هون.");
+        }
+
+        var parts = new List<string>();
+        var alreadyGaveBankOtpGuidance = state.PreviousAssistantMessages.Any(msg =>
+            msg.Contains("احتيال مالي", StringComparison.Ordinal) ||
+            msg.Contains("قناته الرسمية", StringComparison.Ordinal));
+
+        if (!alreadyGaveBankOtpGuidance)
+        {
+            parts.Add("هذا احتيال مالي وانتحال صفة بنك واستغلال رمز تحقق (OTP).");
+
+            if (!state.HasBankAccountFrozen)
+            {
+                parts.Add("تواصل فورًا مع البنك عبر قناته الرسمية لوقف أي عمليات إضافية والتحقق من التحويل.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(state.AdditionalDemandedAmount))
+            {
+                parts.Add($"لا تدفع مبلغ {state.AdditionalDemandedAmount} الإضافي ولا تشارك أي رموز تحقق أخرى.");
+            }
+            else
+            {
+                parts.Add("لا تحوّل أي مبالغ إضافية ولا تشارك أي رموز تحقق أو كلمات مرور أخرى.");
+            }
+        }
+        else
+        {
+            var acks = new List<string>();
+            if (state.LatestConfirmedBankFreeze)
+                acks.Add("منيح إن البنك أوقف الحساب");
+            if (state.LatestConfirmedSavedEvidence)
+                acks.Add("حفظك لمحادثة واتساب وإشعار التحويل مهم جدًا");
+            else if (state.LatestProvidedPlatformOrContact)
+                acks.Add("سجّلت وسيلة التواصل");
+            if (state.LatestConfirmedThreatStopped)
+                acks.Add("فهمت إن التواصل توقف");
+            else if (state.LatestConfirmedOngoingThreat)
+                acks.Add("فهمت إنه لسه بحاول يتواصل معك، لا ترد عليه ولا تبعث أي رموز أو مبالغ");
+
+            parts.Add(acks.Count > 0
+                ? string.Join("، و", acks) + "."
+                : "فهمت عليك، وتحديثك مسجل ضمن سياق الحالة.");
+        }
+
+        string? nextQuestion = null;
+        if (state.HasSavedMessagesOrEvidence is null && !state.AskedSavedEvidence)
+        {
+            nextQuestion = "هل محادثة التواصل أو إشعار التحويل البنكي محفوظين عندك؟";
+        }
+        else if (!state.HasBankAccountFrozen && state.UserTurnCount == 1)
+        {
+            nextQuestion = "هل تمكنت من التواصل مع البنك لإيقاف الحساب؟";
+        }
+        else if (state.Platforms.Count == 0 && !state.AskedPlatformOrContact)
+        {
+            nextQuestion = "على أي تطبيق أو وسيلة تواصل وصلك الطلب؟";
+        }
+        else if (!state.HasScreenshotAttachment && !state.AskedAdditionalDetails)
+        {
+            nextQuestion = "إذا عندك لقطة شاشة لإشعار التحويل أو المحادثة (من غير رمز التحقق) بتقدر ترفقها، أو خبرني إذا بدك أجهزلك مسودة بلاغ للمراجعة؟";
+        }
+        else
+        {
+            parts.Add("إذا بدك أجهزلك مسودة بلاغ أولية تراجعها من المعلومات السابقة، اكتبلي «بدي بلاغ» (وما رح ينرسل أي بلاغ قبل موافقتك الصريحة).");
+        }
+
+        if (!string.IsNullOrEmpty(nextQuestion))
+            parts.Add(nextQuestion);
+
+        return AvoidExactDuplicate(state, string.Join(" ", parts));
+    }
+
     private static IntakeAssistantReply SanitizeOrFallbackModelReply(
         IntakeConversationState state,
         IntakeAssistantReply modelReply)
@@ -1047,7 +1175,15 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             "رقم البلاغ هو",
             "بموجب المادة",
             "قانون العقوبات رقم",
-            "قانون الجرائم الإلكترونية رقم"
+            "قانون الجرائم الإلكترونية رقم",
+            "نضمن استرداد",
+            "أضمن لك استرداد",
+            "مضمون استرداد",
+            "ستسترد المبلغ",
+            "راح ترجع فلوسك",
+            "رح ترجع مصاريك",
+            "يثبت أن المشتبه به",
+            "يدل على أن المشتبه به"
         ];
 
         if (unsafeSubstrings.Any(phrase => message.Contains(phrase, StringComparison.OrdinalIgnoreCase)))

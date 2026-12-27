@@ -1,8 +1,10 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using ACCP.OllamaGateway;
 
-const int maxRequestBytes = 384 * 1024;
+const int maxRequestBytes = OllamaGatewayRequestValidator.MaxVisionRequestBytes;
 const int maxResponseBytes = 256 * 1024;
 const int maxRequestsPerMinute = 30;
 const string listenUrl = "http://127.0.0.1:11435";
@@ -17,6 +19,21 @@ if (!IsStrongToken(gatewayToken))
 var model = Environment.GetEnvironmentVariable("ACCP_OLLAMA_MODEL") ?? "qwen3.5:4b-q4_K_M";
 if (string.IsNullOrWhiteSpace(model) || model.Length > 128 || model.Any(char.IsControl))
     throw new InvalidOperationException("ACCP_OLLAMA_MODEL is invalid.");
+
+var visionModel = Environment.GetEnvironmentVariable("ACCP_OLLAMA_VISION_MODEL");
+if (string.IsNullOrWhiteSpace(visionModel))
+    visionModel = model;
+if (visionModel.Length > 128 || visionModel.Any(char.IsControl))
+    throw new InvalidOperationException("ACCP_OLLAMA_VISION_MODEL is invalid.");
+
+var keepAlive = Environment.GetEnvironmentVariable("ACCP_OLLAMA_KEEP_ALIVE");
+if (!string.IsNullOrWhiteSpace(keepAlive) && (keepAlive.Length > 16 || keepAlive.Any(char.IsControl)))
+    throw new InvalidOperationException("ACCP_OLLAMA_KEEP_ALIVE is invalid.");
+
+var enableWarmup = string.Equals(
+    Environment.GetEnvironmentVariable("ACCP_OLLAMA_WARMUP"),
+    "true",
+    StringComparison.OrdinalIgnoreCase);
 
 var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.UseUrls(listenUrl);
@@ -56,8 +73,10 @@ app.MapPost("/api/chat", async (HttpContext context, IHttpClientFactory clients)
         return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
     }
 
-    if (!IsAllowedChatRequest(payload, model))
+    if (!IsAllowedChatRequest(payload, model, visionModel))
         return Results.BadRequest(new { error = "Unsupported chat request." });
+
+    var forwardPayload = ApplyServerKeepAlive(payload, keepAlive);
 
     var now = DateTimeOffset.UtcNow;
     lock (rateLimitLock)
@@ -81,7 +100,7 @@ app.MapPost("/api/chat", async (HttpContext context, IHttpClientFactory clients)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "api/chat")
         {
-            Content = new ByteArrayContent(payload)
+            Content = new ByteArrayContent(forwardPayload)
         };
         request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
 
@@ -121,6 +140,44 @@ app.MapPost("/api/chat", async (HttpContext context, IHttpClientFactory clients)
     }
 });
 
+if (enableWarmup)
+{
+    app.Lifetime.ApplicationStarted.Register(() =>
+    {
+        _ = Task.Run(async () =>
+        {
+            if (!await inferenceGate.WaitAsync(TimeSpan.FromSeconds(2)))
+                return;
+            try
+            {
+                var warmupBody = JsonSerializer.Serialize(new
+                {
+                    model,
+                    stream = false,
+                    think = false,
+                    keep_alive = string.IsNullOrWhiteSpace(keepAlive) ? "15m" : keepAlive,
+                    messages = new[] { new { role = "user", content = "مرحبا" } },
+                    options = new { num_predict = 1, temperature = 0.0 }
+                });
+                using var warmupReq = new HttpRequestMessage(HttpMethod.Post, "api/chat")
+                {
+                    Content = new StringContent(warmupBody, Encoding.UTF8, "application/json")
+                };
+                var client = app.Services.GetRequiredService<IHttpClientFactory>().CreateClient("Ollama");
+                using var resp = await client.SendAsync(warmupReq, app.Lifetime.ApplicationStopping);
+            }
+            catch
+            {
+                // Best-effort warm-up only; never crash the gateway on startup.
+            }
+            finally
+            {
+                inferenceGate.Release();
+            }
+        });
+    });
+}
+
 app.Run();
 
 static bool IsStrongToken(string? value) =>
@@ -139,9 +196,22 @@ static bool HasValidBearerToken(string? authorizationHeader, string expected)
            CryptographicOperations.FixedTimeEquals(supplied, expectedBytes);
 }
 
-static bool IsAllowedChatRequest(byte[] payload, string expectedModel)
+static bool IsAllowedChatRequest(byte[] payload, string expectedModel, string expectedVisionModel)
 {
-    return OllamaGatewayRequestValidator.IsAllowedChatRequest(payload, expectedModel);
+    return OllamaGatewayRequestValidator.IsAllowedChatRequest(payload, expectedModel, expectedVisionModel);
+}
+
+static byte[] ApplyServerKeepAlive(byte[] payload, string? keepAliveValue)
+{
+    if (string.IsNullOrWhiteSpace(keepAliveValue))
+        return payload;
+
+    var node = JsonNode.Parse(payload) as JsonObject;
+    if (node is null)
+        return payload;
+
+    node["keep_alive"] = keepAliveValue;
+    return Encoding.UTF8.GetBytes(node.ToJsonString());
 }
 
 static async Task<byte[]> ReadBoundedBodyAsync(Stream stream, int maxBytes, CancellationToken cancellationToken)

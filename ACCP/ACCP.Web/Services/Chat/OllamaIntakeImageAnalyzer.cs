@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using ACCP.Application.Chat;
 using Microsoft.Extensions.Options;
 
@@ -19,9 +20,9 @@ public interface IIntakeImageAnalyzer
 /// Sends reporter-provided images to the configured Ollama endpoint, using the
 /// same endpoint restrictions and remote bearer authentication as text intake.
 /// </summary>
-public sealed class OllamaIntakeImageAnalyzer : IIntakeImageAnalyzer
+public sealed partial class OllamaIntakeImageAnalyzer : IIntakeImageAnalyzer
 {
-    private const int MaximumInferenceSeconds = 30;
+    private const int MaximumInferenceSeconds = 45;
     private const int MaximumResponseBytes = 16 * 1024;
     private const int MaximumResponseCharacters = 8 * 1024;
     private const int MaximumAnalysisCharacters = 2_000;
@@ -92,7 +93,7 @@ public sealed class OllamaIntakeImageAnalyzer : IIntakeImageAnalyzer
             [new OllamaVisionMessage("user", AnalysisPrompt, encodedImages)],
             Stream: false,
             Think: false,
-            Options: new OllamaVisionGenerationOptions(Temperature: 0.1, NumPredict: 400));
+            Options: new OllamaVisionGenerationOptions(Temperature: 0.1, NumPredict: 220));
 
         using var timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutSource.CancelAfter(TimeSpan.FromSeconds(
@@ -174,6 +175,8 @@ public sealed class OllamaIntakeImageAnalyzer : IIntakeImageAnalyzer
                 var result = content.GetString()?.Trim();
                 if (string.IsNullOrWhiteSpace(result))
                     return null;
+
+                result = RedactSensitiveVisionOutput(result);
                 return result.Length > MaximumAnalysisCharacters
                     ? result[..MaximumAnalysisCharacters]
                     : result;
@@ -184,6 +187,25 @@ public sealed class OllamaIntakeImageAnalyzer : IIntakeImageAnalyzer
             }
         }
     }
+
+    private static string RedactSensitiveVisionOutput(string text)
+    {
+        // Deterministically redact OTP / verification codes, card numbers, and explicit passwords
+        // even if the vision model echoed them from a screenshot.
+        var redacted = OtpCodeRegex().Replace(text, "$1 [رمز تحقق محجوب]");
+        redacted = CardNumberRegex().Replace(redacted, "[رقم بطاقة محجوب]");
+        redacted = ExplicitPasswordRegex().Replace(redacted, "$1: [محجوب]");
+        return redacted;
+    }
+
+    [GeneratedRegex(@"(?i)((?:رمز\s*(?:التحقق|التفعيل|التأكيد|الدخول)|كود\s*(?:التحقق|التفعيل)|الرمز|رمز|الكود|كود|OTP|verification\s*code|passcode|pin)\s*(?:هو|[:=\-]|\s+OTP)?\s*)([0-9٠-٩]{4,8})(?!\d)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    private static partial Regex OtpCodeRegex();
+
+    [GeneratedRegex(@"(?<!\d)(?:\d[ -]?){13,19}(?!\d)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    private static partial Regex CardNumberRegex();
+
+    [GeneratedRegex(@"(?i)(كلمة\s*المرور|الرقم\s*السري|password|passwd)\s*[:=]\s*\S+", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    private static partial Regex ExplicitPasswordRegex();
 
     private static async Task<string> ReadBoundedResponseTextAsync(
         HttpContent content,
