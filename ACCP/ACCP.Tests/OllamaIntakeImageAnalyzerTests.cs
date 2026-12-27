@@ -176,6 +176,29 @@ public sealed class OllamaIntakeImageAnalyzerTests
         Assert.Contains("2026-12-27", result!);
     }
 
+    [Theory]
+    [InlineData("accp-wathiq-1.5b-qlora:latest")]
+    [InlineData("accp-wathiq-1.5b-qlora-v2:latest")]
+    public async Task AnalyzeAsync_RejectsTextOnlyModelConfiguredAsVisionModel(string textOnlyModel)
+    {
+        var sent = false;
+        using var client = CreateClient(_ =>
+        {
+            sent = true;
+            return Task.FromResult(JsonResponse("{\"message\":{\"content\":\"ok\"}}"));
+        });
+        var analyzer = CreateAnalyzer(client, new OllamaAssistantOptions
+        {
+            Enabled = true,
+            VisionModel = textOnlyModel
+        });
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            analyzer.AnalyzeAsync([new IntakeVisionImage("image/png", [0x89, 0x50, 0x4E, 0x47])]));
+
+        Assert.False(sent);
+    }
+
     private static OllamaIntakeImageAnalyzer CreateAnalyzer(
         HttpClient client,
         OllamaAssistantOptions? options = null) =>

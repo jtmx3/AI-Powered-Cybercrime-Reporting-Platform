@@ -39,8 +39,9 @@ public sealed partial class PiiMaskingService : IPiiMaskingService
         // 5. Jordanian & international phone numbers (preserving GUIDs and case numbers).
         text = PhoneRegex().Replace(text, "[REDACTED_PHONE]");
 
-        // 6. Explicit password / OTP / PIN disclosures in text.
+        // 6. Explicit password / OTP / PIN disclosures in text (with or without ':'/'=').
         text = SecretFieldRegex().Replace(text, "$1: [REDACTED_SECRET]");
+        text = OtpWhitespaceRegex().Replace(text, "$1[REDACTED_SECRET]");
 
         // 7. 10-digit national IDs when not part of a case number or GUID.
         text = NationalIdRegex().Replace(text, "[REDACTED_ID]");
@@ -103,6 +104,9 @@ public sealed partial class PiiMaskingService : IPiiMaskingService
 
     [GeneratedRegex(@"(?i)\b(password|passwd|otp|pin|كلمة\s*المرور|الرقم\s*السري|رمز\s*التحقق)\s*[:=]\s*\S+", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex SecretFieldRegex();
+
+    [GeneratedRegex(@"(?i)((?:رمز\s*(?:التحقق|التفعيل|التأكيد|الدخول)|كود\s*(?:التحقق|التفعيل)|الرمز|رمز|الكود|كود|OTP|verification\s*code|passcode|pin)\s+(?:هو\s+)?)(?:[0-9٠-٩]{4,8})(?!\d)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    private static partial Regex OtpWhitespaceRegex();
 
     [GeneratedRegex(@"(?<![A-Za-z0-9\-])\d{10}(?![A-Za-z0-9\-])", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex NationalIdRegex();

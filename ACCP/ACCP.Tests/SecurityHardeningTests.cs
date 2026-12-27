@@ -1361,6 +1361,71 @@ public sealed class SecurityHardeningTests
         Assert.DoesNotContain("يثبت أن المشتبه به", reply2.Message);
     }
 
+    [Fact]
+    public void PiiMaskingService_RedactsWhitespaceSeparatedOtpDigitsForChatAndOfficerHistory()
+    {
+        var masking = new PiiMaskingService();
+        var masked = masking.MaskSensitiveText("شاركت رمز OTP 482910 بالغلط وأرسلت الرمز 739104 ثم حُوّل 1500 دينار");
+
+        Assert.DoesNotContain("482910", masked);
+        Assert.DoesNotContain("739104", masked);
+        Assert.Contains("1500 دينار", masked);
+    }
+
+    [Fact]
+    public async Task GuardedAssistant_UnreadableOrUnrelatedVisionSummary_DoesNotAskToConfirmAmountsAndDates()
+    {
+        var guarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ => new IntakeAssistantReply("غير مستخدم")),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var blurryConv = new List<IntakeChatMessage>
+        {
+            new(IntakeChatRole.User, "شخص انتحل صفة البنك على واتساب وأخذ OTP وحوّل 1500 دينار"),
+            new(IntakeChatRole.Assistant, "تواصل مع البنك عبر قناته الرسمية."),
+            new(
+                IntakeChatRole.User,
+                "أرفقت صورة (blur.png).\n\n[تحليل آلي غير مؤكد للصورة — قد يخطئ النموذج.\nالصورة غير واضحة تماماً ولا يمكن قراءة أي نص منها. لا توجد أسماء أو تواريخ أو مبالغ ظاهرة.\n]")
+        };
+
+        var blurryReply = await guarded.ReplyAsync(blurryConv);
+        Assert.DoesNotContain("هل بتأكد صحة هذه المعلومات (المبلغ والتاريخ)", blurryReply.Message);
+        Assert.Contains("غير واضحة", blurryReply.Message);
+
+        var unrelatedConv = new List<IntakeChatMessage>
+        {
+            new(IntakeChatRole.User, "شخص انتحل صفة البنك على واتساب وأخذ OTP وحوّل 1500 دينار"),
+            new(IntakeChatRole.Assistant, "تواصل مع البنك عبر قناته الرسمية."),
+            new(
+                IntakeChatRole.User,
+                "أرفقت صورة (scene.png).\n\n[تحليل آلي غير مؤكد للصورة — قد يخطئ النموذج.\nالصورة تحتوي على رسم بسيط لشمس وخلفية زرقاء، ولا يوجد نص مرئي أو معلومات قابلة للقراءة.\n]")
+        };
+
+        var unrelatedReply = await guarded.ReplyAsync(unrelatedConv);
+        Assert.DoesNotContain("هل بتأكد صحة هذه المعلومات (المبلغ والتاريخ)", unrelatedReply.Message);
+        Assert.Contains("لا يظهر فيها نص", unrelatedReply.Message);
+
+        // Consecutive blurry image followed by unrelated image in the same conversation:
+        // both replies must explicitly report lack of usable text without collapsing into a generic duplicate notice.
+        blurryConv.Add(new IntakeChatMessage(IntakeChatRole.Assistant, blurryReply.Message));
+        blurryConv.Add(new IntakeChatMessage(
+            IntakeChatRole.User,
+            "أرفقت صورة (scene2.png).\n\n[تحليل آلي غير مؤكد للصورة — قد يخطئ النموذج.\nالصورة تحتوي على رسم بسيط لشمس وخلفية زرقاء، ولا يوجد نص مرئي أو معلومات قابلة للقراءة.\n]"));
+        var consecutiveUnrelatedReply = await guarded.ReplyAsync(blurryConv);
+        Assert.Contains("لا يظهر فيها نص", consecutiveUnrelatedReply.Message);
+        Assert.NotEqual(blurryReply.Message, consecutiveUnrelatedReply.Message);
+
+        // Withdrawing consent in a Bank OTP Fraud context must NOT mention intimate photos or extortion threats.
+        blurryConv.Add(new IntakeChatMessage(IntakeChatRole.Assistant, consecutiveUnrelatedReply.Message));
+        blurryConv.Add(new IntakeChatMessage(IntakeChatRole.User, "تراجعت عن البلاغ ولا ترفع إشي"));
+        var withdrawReply = await guarded.ReplyAsync(blurryConv);
+        Assert.Contains("تم سحب موافقتك", withdrawReply.Message);
+        Assert.Contains("البنك", withdrawReply.Message);
+        Assert.DoesNotContain("صور خاصة", withdrawReply.Message);
+        Assert.DoesNotContain("رسائل التهديد", withdrawReply.Message);
+    }
+
     // --- End-to-End DB Encryption Verification (Raw SQL Ciphertext vs Authorized Decryption) ---
 
     [Fact]

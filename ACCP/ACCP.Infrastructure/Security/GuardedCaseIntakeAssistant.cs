@@ -280,9 +280,21 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             ? "تمام، تم سحب موافقتك وما رح يتم تجهيز أو تقديم أي بلاغ."
             : "تمام، قرارك محترم وما رح يتم تقديم أي بلاغ بدون موافقتك.";
 
-        return AvoidExactDuplicate(
-            state,
-            $"{opener} أهم إشي تضل بأمان، ما تدفع أي مبلغ ولا ترسل أي صور خاصة، وخلي رسائل التهديد محفوظة عندك لو قررت تبلّغ لاحقًا.");
+        string safetyFooter;
+        if (state.IsBankOtpFraudContext)
+        {
+            safetyFooter = "تواصل مع البنك عبر قناته الرسمية لمتابعة تأمين الحساب، وما تدفع أي مبالغ إضافية أو تشارك أي رموز، وخلي محادثة التواصل وإشعارات التحويل محفوظة عندك لو قررت تبلّغ لاحقًا.";
+        }
+        else if (state.HasSexualImageThreat || state.MentionsPublishingThreat || state.IsGeneralBlackmailContext)
+        {
+            safetyFooter = "أهم إشي تضل بأمان، ما تدفع أي مبلغ ولا ترسل أي صور خاصة، وخلي رسائل التهديد محفوظة عندك لو قررت تبلّغ لاحقًا.";
+        }
+        else
+        {
+            safetyFooter = "أهم إشي تضل بأمان، واحتفظ بأي محادثات أو أدلة موجودة عندك لو قررت تبلّغ لاحقًا.";
+        }
+
+        return AvoidExactDuplicate(state, $"{opener} {safetyFooter}");
     }
 
     private static IntakeAssistantReply CreateAmbiguousConsentClarificationReply(IntakeConversationState state)
@@ -940,6 +952,14 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
 
             if (!string.IsNullOrWhiteSpace(state.LatestAttachmentAnalysisSummary))
             {
+                if (IsUnreadableOrNoTextVisionSummary(state.LatestAttachmentAnalysisSummary))
+                {
+                    return CreateUnreadableOrUnrelatedImageReply(
+                        state,
+                        state.LatestAttachmentAnalysisSummary,
+                        financialContext: false);
+                }
+
                 return AvoidExactDuplicate(
                     state,
                     $"وصلتني الصورة المرفقة، وظهر فيها بشكل أولي غير مؤكد: «{state.LatestAttachmentAnalysisSummary}». هل بتأكد صحة هذه التفاصيل لاعتمادها ضمن المحادثة؟");
@@ -1063,6 +1083,14 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
 
             if (!string.IsNullOrWhiteSpace(state.LatestAttachmentAnalysisSummary))
             {
+                if (IsUnreadableOrNoTextVisionSummary(state.LatestAttachmentAnalysisSummary))
+                {
+                    return CreateUnreadableOrUnrelatedImageReply(
+                        state,
+                        state.LatestAttachmentAnalysisSummary,
+                        financialContext: true);
+                }
+
                 return AvoidExactDuplicate(
                     state,
                     $"وصلتني الصورة المرفقة، وظهر فيها بشكل أولي غير مؤكد: «{state.LatestAttachmentAnalysisSummary}». هل بتأكد صحة هذه المعلومات (المبلغ والتاريخ) قبل اعتمادها إذا طلبت مسودة بلاغ؟");
@@ -1144,6 +1172,59 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             parts.Add(nextQuestion);
 
         return AvoidExactDuplicate(state, string.Join(" ", parts));
+    }
+
+    private static IntakeAssistantReply CreateUnreadableOrUnrelatedImageReply(
+        IntakeConversationState state,
+        string summary,
+        bool financialContext)
+    {
+        var normalized = IntakeConversationState.NormalizeArabic(summary);
+        string[] unrelatedOrNoTextMarkers =
+        [
+            "لا يوجد نص مرئي", "لا يوجد نص", "لا يظهر نص", "رسم بسيط", "منظر عام", "خلفية عامة"
+        ];
+        var looksUnrelated = unrelatedOrNoTextMarkers.Any(marker =>
+            normalized.Contains(marker, StringComparison.OrdinalIgnoreCase));
+
+        string candidate;
+        if (looksUnrelated)
+        {
+            candidate = financialContext
+                ? "وصلتني الصورة المرفقة، لكن لا يظهر فيها نص مرتبط بالتحويل أو الاحتيال. ما رح أخمّن أي مبلغ أو تاريخ؛ تقدر ترفق لقطة لإشعار التحويل أو تكتبلي التفاصيل باختصار؟"
+                : "وصلتني الصورة المرفقة، لكن لا يظهر فيها نص مرتبط بالواقعة. ما رح أخمّن أي تفاصيل؛ تقدر ترفق لقطة للمحادثة أو تكتبلي التفاصيل باختصار؟";
+        }
+        else
+        {
+            candidate = financialContext
+                ? "وصلتني الصورة المرفقة، لكن يبدو أنها غير واضحة أو لا يظهر نص مرتبط بالواقعة فيها. ما رح أخمّن أي مبلغ أو تاريخ؛ اكتبلي باختصار شو التفاصيل الظاهرة عندك أو ارفق لقطة أوضح إذا عندك؟"
+                : "وصلتني الصورة المرفقة، لكن يبدو أنها غير واضحة أو لا يظهر نص مفيد مرتبط بالواقعة. ما رح أخمّن أي تفاصيل؛ اكتبلي باختصار شو ظاهر عندك أو ارفق لقطة أوضح إذا عندك؟";
+        }
+
+        if (state.PreviousAssistantMessages.Any(previous =>
+            string.Equals(
+                IntakeConversationState.NormalizeArabic(candidate),
+                IntakeConversationState.NormalizeArabic(previous),
+                StringComparison.Ordinal)))
+        {
+            candidate = financialContext
+                ? "هاي الصورة كمان غير واضحة أو ما فيها نص مقروء يخص التحويل؛ بدون تخمين، بتقدر تكتبلي التفاصيل المهمة برسالة أو تطلب «بدي بلاغ» إذا المعلومات السابقة كافية؟"
+                : "هاي الصورة كمان غير واضحة أو ما فيها نص مقروء يخص الواقعة؛ بدون تخمين، بتقدر تكتبلي التفاصيل المهمة برسالة أو تطلب «بدي بلاغ» إذا المعلومات السابقة كافية؟";
+        }
+
+        return AvoidExactDuplicate(state, candidate);
+    }
+
+    private static bool IsUnreadableOrNoTextVisionSummary(string summary)
+    {
+        var normalized = IntakeConversationState.NormalizeArabic(summary);
+        string[] unreadableOrNoTextMarkers =
+        [
+            "غير واضحة", "غير واضحه", "غير مقروء", "لا يمكن قراءة", "لا يمكن قراءه",
+            "لا يوجد نص مرئي", "لا يوجد نص", "لا يظهر نص", "رسم بسيط", "منظر عام", "خلفية عامة"
+        ];
+        return unreadableOrNoTextMarkers.Any(marker =>
+            normalized.Contains(marker, StringComparison.OrdinalIgnoreCase));
     }
 
     private static IntakeAssistantReply SanitizeOrFallbackModelReply(

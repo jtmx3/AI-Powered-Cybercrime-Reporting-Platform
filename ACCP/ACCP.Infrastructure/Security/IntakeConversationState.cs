@@ -242,9 +242,9 @@ public sealed partial class IntakeConversationState
         "بدي تعمل بلاغ", "بدي تعمللي بلاغ", "بدي تعملي بلاغ", "بدي ترفع بلاغ", "بدي نرفع بلاغ",
         "بدي نعمل بلاغ", "بدي اسوي بلاغ", "بدي تسوي بلاغ", "بدي تسويلي بلاغ",
         "اعملي بلاغ", "تعملي بلاغ", "افتح بلاغ", "بدي افتح بلاغ",
-        "بدي ارفع بلاغ", "بدي اعمل بلاغ", "بدي بلاغ للشرطة", "بلاغ للشرطة",
-        "بلاغ للشرطه", "بلاغ للبوليس", "اعمل بلاغ للشرطة", "اعمل بلاغ للشرطه",
-        "بدي اروح للشرطة", "بدي اروح للشرطه", "جهز البلاغ", "جهزلي البلاغ"
+        "بدي ارفع بلاغ", "بدي اعمل بلاغ", "اعمل البلاغ", "اعمل بلاغ", "سوي البلاغ", "سوي بلاغ",
+        "بدي بلاغ للشرطة", "بلاغ للشرطة", "بلاغ للشرطه", "بلاغ للبوليس", "اعمل بلاغ للشرطة",
+        "اعمل بلاغ للشرطه", "بدي اروح للشرطة", "بدي اروح للشرطه", "جهز البلاغ", "جهز بلاغ", "جهزلي البلاغ", "جهزلي بلاغ", "قدم بلاغ"
     ];
 
     private static readonly string[] CompactedExplicitReportRequestMarkers =
@@ -562,16 +562,26 @@ public sealed partial class IntakeConversationState
                 var mentionsTransfer = ContainsAny(normalized, "حول", "تم تحويل", "انسحب", "انخصم", "سحب مبلغ", "تحويل مبلغ", "تحول مبلغ");
                 var mentionsAdditionalDemand = ContainsAny(normalized, "اضافية", "اضافيه", "بطلب مني", "يطلب مني", "طلب مني", "بده كمان", "بدو كمان");
 
-                if (mentionsTransfer && extractedAmounts.Count >= 2)
+                if (mentionsTransfer && extractedAmounts.Count >= 2 && !turnHasCorrection)
                 {
                     state.TransferredAmount ??= extractedAmounts[0];
                     state.AdditionalDemandedAmount ??= extractedAmounts[1];
                     state.DemandedAmount ??= extractedAmounts[1];
                     state.HasPaidMoney = true;
                 }
-                else if (mentionsTransfer && !mentionsAdditionalDemand)
+                else if (mentionsTransfer && (!mentionsAdditionalDemand || turnHasCorrection))
                 {
-                    state.TransferredAmount ??= extractedAmounts[0];
+                    if (!string.IsNullOrEmpty(state.TransferredAmount) &&
+                        !string.Equals(state.TransferredAmount, extractedAmounts[0], StringComparison.OrdinalIgnoreCase) &&
+                        turnHasCorrection)
+                    {
+                        state.TransferredAmount = extractedAmounts[0];
+                        if (isLatest) state.LatestTurnUpdatedInfo = true;
+                    }
+                    else
+                    {
+                        state.TransferredAmount ??= extractedAmounts[0];
+                    }
                     state.HasPaidMoney = true;
                 }
                 else

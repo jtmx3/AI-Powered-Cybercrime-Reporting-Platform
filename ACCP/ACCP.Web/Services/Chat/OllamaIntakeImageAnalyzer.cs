@@ -63,6 +63,8 @@ public sealed partial class OllamaIntakeImageAnalyzer : IIntakeImageAnalyzer
             _options.VisionModel.Length > 128 ||
             _options.VisionModel.Any(char.IsControl))
             throw new InvalidOperationException("اسم نموذج الرؤية غير صالح.");
+        if (IsKnownTextOnlyModel(_options.VisionModel))
+            throw new InvalidOperationException("نموذج الرؤية المحدد نصّي فقط ولا يدعم تحليل الصور.");
         if (_options.VisionTimeoutSeconds is < 5 or > 60)
             throw new InvalidOperationException("مهلة تحليل الصور يجب أن تكون بين 5 و60 ثانية.");
 
@@ -186,6 +188,11 @@ public sealed partial class OllamaIntakeImageAnalyzer : IIntakeImageAnalyzer
             }
         }
     }
+
+    private static bool IsKnownTextOnlyModel(string modelName) =>
+        modelName.Contains("1.5b-qlora", StringComparison.OrdinalIgnoreCase) ||
+        modelName.Contains("accp-jais", StringComparison.OrdinalIgnoreCase) ||
+        modelName.StartsWith("qwen2.5:", StringComparison.OrdinalIgnoreCase);
 
     private static string RedactSensitiveVisionOutput(string text)
     {

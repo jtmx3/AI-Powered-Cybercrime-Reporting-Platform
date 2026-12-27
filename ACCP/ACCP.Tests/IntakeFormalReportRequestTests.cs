@@ -159,6 +159,29 @@ public sealed class IntakeFormalReportRequestTests
         Assert.NotEqual(IntakeReportWorkflowState.ConsentWithdrawn, state.ReportWorkflowState);
     }
 
+    [Theory]
+    [InlineData("ما عندي إشي ثاني، اعمل البلاغ")]
+    [InlineData("اعمل بلاغ")]
+    [InlineData("سوي البلاغ")]
+    [InlineData("جهز بلاغ")]
+    public void ImperativeReportRequestsAfterBankOtpDetailsBuildAccurateDraftAndSupportAmountCorrection(string requestPhrase)
+    {
+        var state = IntakeConversationState.Extract(
+        [
+            new(IntakeChatRole.User, "شخص انتحل صفة البنك على واتساب وأخذ رمز OTP وحوّل 1500 دينار وطلب 200 دينار إضافية"),
+            new(IntakeChatRole.Assistant, "تواصل فورًا مع البنك عبر قناته الرسمية. هل عندك إشعار التحويل؟"),
+            new(IntakeChatRole.User, "عفواً قصدي حوّل 1200 دينار مش 1500 وعندي إشعار التحويل"),
+            new(IntakeChatRole.Assistant, "تمام، سجلت التصحيح."),
+            new(IntakeChatRole.User, requestPhrase)
+        ]);
+
+        Assert.Equal(IntakeUserIntent.RequestFormalReport, state.LatestIntent);
+        var draft = state.BuildRequestedReportDraft();
+        Assert.NotNull(draft);
+        Assert.Contains("1200 دينار", draft!.Summary);
+        Assert.DoesNotContain("1500 دينار", draft.Summary);
+    }
+
     private sealed class StubIntakeAssistant : ICaseIntakeAssistant
     {
         public Task<IntakeAssistantReply> ReplyAsync(
