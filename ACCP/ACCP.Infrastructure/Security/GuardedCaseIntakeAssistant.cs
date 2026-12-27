@@ -362,10 +362,13 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             ? $"محادثات {string.Join(" و", state.Platforms)}"
             : "رسائل التهديد";
         var moneyPart = state.MentionsFinancialDemand ? " ولا تدفع أي مبلغ" : string.Empty;
+        var draftHint = state.IsReadyForReportPreparation && !state.OfferedFormalReport
+            ? " وإذا حابب أجهزلك مسودة بلاغ رسمي للمراجعة بهالتفاصيل، بس اكتبلي «قدم لي بلاغ» أو «جهز مسودة بلاغ»، وما رح ينرسل إشي بدون موافقتك الصريحة."
+            : " وأنا موجود هون إذا استجد أي إشي.";
 
         return AvoidExactDuplicate(
             state,
-            $"تمام، اكتفيت بالتفاصيل اللي ذكرتها وما رح أسألك أسئلة إضافية. خلي {platformPart} محفوظة عندك{moneyPart}، وأنا موجود هون إذا استجد أي إشي.");
+            $"تمام، اكتفيت بالتفاصيل اللي ذكرتها وما رح أسألك أسئلة إضافية. خلي {platformPart} محفوظة عندك{moneyPart}.{draftHint}");
     }
 
     private static IntakeAssistantReply CreateImageScreeningUnavailableReply(IntakeConversationState state) =>
@@ -552,6 +555,14 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
         // 12. Subsequent state-driven turns: acknowledge the latest new detail + ask at most ONE missing question.
         var ack = BuildLatestTurnAcknowledgment(state);
         var nextQuestion = PickNextMissingQuestion(state);
+
+        if (string.IsNullOrEmpty(nextQuestion) &&
+            state.IsReadyForReportPreparation &&
+            !state.OfferedFormalReport &&
+            (state.LatestConfirmedOngoingThreat || state.LatestConfirmedSavedEvidence || state.LatestProvidedPlatformOrContact))
+        {
+            return AvoidExactDuplicate(state, $"{ack}\n\n{BuildReportPreparationOfferReply(state)}");
+        }
 
         var combined = string.IsNullOrEmpty(nextQuestion)
             ? ack

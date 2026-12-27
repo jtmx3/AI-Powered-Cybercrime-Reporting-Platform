@@ -1149,6 +1149,11 @@ public sealed class SecurityHardeningTests
     [InlineData("ما عندي إشي ثاني بدي تعمل بلاغ")]
     [InlineData("بددي تعمل بلااغ")]
     [InlineData("بددي تعمللي بلااغ")]
+    [InlineData("قدم لي بلاغ")]
+    [InlineData("قدملي بلاغ")]
+    [InlineData("ارفع لي بلاغ")]
+    [InlineData("سجل لي بلاغ")]
+    [InlineData("اعمل لي بلاغ")]
     public async Task GuardedAssistant_ExplicitReportRequestAfterDetails_BuildsDraftCardWithoutAskingToRepeatStory(
         string reportRequestPhrase)
     {
@@ -1187,6 +1192,84 @@ public sealed class SecurityHardeningTests
         Assert.Contains("واتساب", draft.Summary);
         Assert.Contains("مستمرًا", draft.Summary);
         Assert.Contains("مكان آمن", draft.Summary);
+    }
+
+    [Fact]
+    public async Task GuardedAssistant_MinorAiFacebookLiveTranscript_TracksOngoingThreatDoesNotRepeatAndBuildsDraftOnQaddemLiBalagh()
+    {
+        var guarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ => new IntakeAssistantReply("غير مستخدم")),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var conversation = new List<IntakeChatMessage>();
+        async Task<string> SendAsync(string userText)
+        {
+            conversation.Add(new IntakeChatMessage(IntakeChatRole.User, userText));
+            var reply = await guarded.ReplyAsync(conversation);
+            conversation.Add(new IntakeChatMessage(IntakeChatRole.Assistant, reply.Message));
+            return reply.Message;
+        }
+
+        // Turn 1: Minor (15) + Facebook + AI-modified explicit photos + publishing threat
+        var r1 = await SendAsync("مرحبا انا عمري 15 سنه و في شب اخذ صوري من حسابي الفيسبوك و عدلهم بالذكاء الاصطناعي وخلاهم صور اباحيه و بهددني بالنشر");
+        Assert.Contains("15", r1);
+        Assert.Contains("بمكان آمن", r1);
+
+        // Turn 2: Safe + saved screenshots
+        var r2 = await SendAsync("نعم انا بمكان امن و حفظت سكرينات لكل شي");
+        Assert.Contains("بمكان آمن", r2);
+
+        // Turn 3: Financial demand with stray punctuation
+        var r3 = await SendAsync("طلب مني مصاري \\");
+        Assert.Contains("مالي", r3);
+        Assert.Contains("مستمر", r3);
+
+        // Turn 4: Recent contact ("قبل خمس دقائق بعتلي بدو مصاري عشان ما ينشر") -> MUST recognize ongoing threat & NOT repeat Turn 3's financial opener!
+        var r4 = await SendAsync("قبل خمس دقائق بعتلي بدو مصاري عشان ما ينشر");
+        Assert.Contains("مستمر", r4);
+        Assert.DoesNotContain("وصلتني، الطلب مالي", r4);
+
+        var stateAfter4 = IntakeConversationState.Extract(conversation);
+        Assert.True(stateAfter4.IsThreatOngoing == true, "Expected 'قبل خمس دقائق بعتلي' to set IsThreatOngoing = true.");
+        Assert.True(stateAfter4.IsReadyForReportPreparation, "All core facts were provided by Turn 4.");
+
+        // Turn 5: Simple acknowledgment ("حاضر")
+        var r5 = await SendAsync("حاضر");
+        Assert.DoesNotContain("وصلتني، الطلب مالي", r5);
+
+        // Turn 6: Wrap-up phrase ("مافي شي احكيه هذا الي صار") -> MUST be recognized as no-more-details, NOT generic fallback
+        var r6 = await SendAsync("مافي شي احكيه هذا الي صار");
+        var stateAfter6 = IntakeConversationState.Extract(conversation);
+        Assert.True(stateAfter6.LatestTurnDeclinesMoreDetails, "Expected 'مافي شي احكيه هذا الي صار' to be detected as NoMoreDetails.");
+        Assert.NotEqual(r5, r6);
+
+        // Turn 7: Explicit report request ("قدم لي بلاغ") -> MUST build formal report draft card immediately!
+        var r7 = await SendAsync("قدم لي بلاغ");
+        Assert.Contains("مسودة أولية", r7);
+        Assert.Contains("بطاقة المراجعة", r7);
+        Assert.DoesNotContain("وصلني تحديثك", r7);
+
+        var stateAfter7 = IntakeConversationState.Extract(conversation);
+        Assert.True(stateAfter7.HasExplicitReportRequest);
+        Assert.Equal(IntakeUserIntent.RequestFormalReport, stateAfter7.LatestIntent);
+        Assert.True(stateAfter7.CanBuildRequestedReportDraft);
+
+        var draft = stateAfter7.BuildRequestedReportDraft();
+        Assert.NotNull(draft);
+        Assert.Contains("15", draft!.Summary);
+        Assert.Contains("فيسبوك", draft.Summary);
+        Assert.Contains("مستمرًا", draft.Summary);
+        Assert.Contains("مكان آمن", draft.Summary);
+        Assert.Contains("الذكاء الاصطناعي", draft.Summary);
+
+        // Guardrail check: asking HOW to file a report ("كيف أقدم بلاغ؟") must NOT open a formal report request!
+        var howToState = IntakeConversationState.Extract([
+            new(IntakeChatRole.User, "شخص ببتزني على واتساب"),
+            new(IntakeChatRole.Assistant, "هل دفعت له أي مبلغ؟"),
+            new(IntakeChatRole.User, "كيف أقدم بلاغ؟")
+        ]);
+        Assert.False(howToState.HasExplicitReportRequest);
     }
 
     [Fact]

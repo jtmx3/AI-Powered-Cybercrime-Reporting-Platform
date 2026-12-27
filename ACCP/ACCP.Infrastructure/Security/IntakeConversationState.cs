@@ -133,7 +133,11 @@ public sealed partial class IntakeConversationState
         "مستمر", "لسه بهدد", "لسا بهدد", "ما زال", "بعده بهدد", "بعدو بهدد",
         "رجع تواصل", "قاعد بهدد", "لسه قائم", "تهديد قائم", "كل يوم بهدد",
         "ببعتلي", "يبعتلي", "هيو ببعتلي", "هيو يبعتلي", "بتواصل معي", "يتواصل معي",
-        "بعده ببعت", "بعدو ببعت", "لسه ببعت", "لسا ببعت", "التواصل مستمر"
+        "بعده ببعت", "بعدو ببعت", "لسه ببعت", "لسا ببعت", "التواصل مستمر",
+        "بعتلي", "بعثلي", "ارسل لي", "تواصل معي", "راسلني", "اتصل علي", "اتصل فيني",
+        "قبل شوي", "قبل شوية", "قبل شويه", "قبل دقائق", "قبل دقايق", "قبل خمس دقائق",
+        "قبل عشر دقائق", "قبل ساعة", "قبل ساعه", "هسا بعت", "توه بعت", "تو بعت",
+        "اليوم بعت", "رجع بعت", "رجع بعث"
     ];
 
     private static readonly string[] OngoingThreatNegativeMarkers =
@@ -254,22 +258,45 @@ public sealed partial class IntakeConversationState
         "لا شي", "لا شيء", "لا ما في", "لا مافي", "بس هيك", "هيك بس", "خلص ما في", "خلص", "خلصت", "خلاص", "لا شكرا"
     ];
 
+    private static readonly string[] NoMoreDetailsContainsPhrases =
+    [
+        "مافي شي احكيه", "ما في شي احكيه", "مافي اشي احكيه", "ما في اشي احكيه",
+        "هذا الي صار", "هاد الي صار", "هذا اللي صار", "هاد اللي صار", "بس هذا الي صار",
+        "مافي غير هيك", "ما في غير هيك", "ما عندي غير هيك",
+        "ما عندي شي ثاني", "ما عندي اشي ثاني", "ما عندي شي تاني", "ما عندي اشي تاني",
+        "مافي شي ثاني", "ما في شي ثاني", "مافي اشي ثاني", "ما في اشي ثاني",
+        "هذا كل شي", "هذا كل اشي", "هاد كل شي", "هاد كل اشي"
+    ];
+
+    private static readonly string[] HowToReportQuestionMarkers =
+    [
+        "كيف اقدم", "كيف بقدم", "كيف ارفع", "كيف برفع", "كيف اعمل", "كيف بعمل",
+        "شلون اقدم", "شلون ارفع", "طريقة تقديم", "طريقه تقديم", "خطوات تقديم", "وين اقدم"
+    ];
+
     private static readonly string[] ExplicitReportRequestMarkers =
     [
-        "ارفع بلاغ", "رفع بلاغ", "رفع البلاغ", "قدم البلاغ", "تقديم البلاغ", "تقديم بلاغ",
-        "بدي اشتكي", "اريد تقديم شكوى", "تقديم شكوى", "بدي اقدم شكوى", "ابغى اقدم بلاغ", "بدي اقدم بلاغ",
+        "ارفع بلاغ", "ارفع لي بلاغ", "ارفعلي بلاغ", "ارفع لي البلاغ", "ارفعلي البلاغ",
+        "رفع بلاغ", "رفع البلاغ", "قدم البلاغ", "قدم لي بلاغ", "قدملي بلاغ", "قدم لي البلاغ", "قدملي البلاغ",
+        "تقديم البلاغ", "تقديم بلاغ", "اريد تقديم بلاغ", "اريد تقديم البلاغ",
+        "بدي اشتكي", "اريد تقديم شكوى", "تقديم شكوى", "بدي اقدم شكوى", "ابغى اقدم بلاغ", "ابغا اقدم بلاغ",
+        "بدي اقدم بلاغ", "بدي اقدم البلاغ",
         "بدي اقدم بلاغ رسمي", "بدي بلاغ رسمي", "بلاغ رسمي", "بدي بلاغ", "بدي شكوى",
         "بدي تعمل بلاغ", "بدي تعمللي بلاغ", "بدي تعملي بلاغ", "بدي ترفع بلاغ", "بدي نرفع بلاغ",
-        "بدي نعمل بلاغ", "بدي اسوي بلاغ", "بدي تسوي بلاغ", "بدي تسويلي بلاغ",
-        "اعملي بلاغ", "تعملي بلاغ", "افتح بلاغ", "بدي افتح بلاغ",
+        "بدي نعمل بلاغ", "بدي اسوي بلاغ", "بدي تسوي بلاغ", "بدي تسويلي بلاغ", "بدي تسجل بلاغ", "بدي تسجلي بلاغ",
+        "اعملي بلاغ", "اعمل لي بلاغ", "اعمللي بلاغ", "اعملي البلاغ", "تعملي بلاغ",
+        "سوي لي بلاغ", "سويلي بلاغ", "افتح بلاغ", "افتح لي بلاغ", "افتحلي بلاغ", "بدي افتح بلاغ",
+        "سجل بلاغ", "سجل لي بلاغ", "سجلي بلاغ", "سجل البلاغ", "انشئ بلاغ", "اكتب لي بلاغ", "اكتبلي بلاغ",
         "بدي ارفع بلاغ", "بدي اعمل بلاغ", "اعمل البلاغ", "اعمل بلاغ", "سوي البلاغ", "سوي بلاغ",
         "بدي بلاغ للشرطة", "بلاغ للشرطة", "بلاغ للشرطه", "بلاغ للبوليس", "اعمل بلاغ للشرطة",
-        "اعمل بلاغ للشرطه", "بدي اروح للشرطة", "بدي اروح للشرطه", "جهز البلاغ", "جهز بلاغ", "جهزلي البلاغ", "جهزلي بلاغ", "قدم بلاغ",
+        "اعمل بلاغ للشرطه", "بدي اروح للشرطة", "بدي اروح للشرطه", "جهز البلاغ", "جهز بلاغ",
+        "جهز لي بلاغ", "جهز لي البلاغ", "جهزلي البلاغ", "جهزلي بلاغ", "قدم بلاغ",
         "مسودة بلاغ", "مسوده بلاغ", "مسودة البلاغ", "مسوده البلاغ",
-        "جهزلي مسودة", "جهزلي مسوده", "جهز مسودة", "جهز مسوده",
+        "جهزلي مسودة", "جهزلي مسوده", "جهز لي مسودة", "جهز لي مسوده", "جهز مسودة", "جهز مسوده",
         "اجهز مسودة", "اجهز مسوده", "تجهزلي مسودة", "تجهزلي مسوده", "تجهز مسودة", "تجهز مسوده",
-        "اعمل مسودة", "اعمل مسوده", "سوي مسودة", "سوي مسوده", "تعملي مسودة", "تعملي مسوده",
-        "بدي مسودة", "بدي مسوده", "اجهز بلاغ", "تجهزلي بلاغ", "تجهز بلاغ"
+        "اعمل مسودة", "اعمل مسوده", "اعمل لي مسودة", "اعمل لي مسوده", "سوي مسودة", "سوي مسوده",
+        "تعملي مسودة", "تعملي مسوده", "بدي مسودة", "بدي مسوده", "اجهز بلاغ", "تجهزلي بلاغ", "تجهز بلاغ",
+        "ممكن تقدم لي بلاغ", "ممكن تعمل بلاغ", "ممكن ترفع بلاغ", "ممكن تجهز بلاغ"
     ];
 
     private static readonly string[] NegatedReportRequestMarkers =
@@ -716,7 +743,7 @@ public sealed partial class IntakeConversationState
                     state.LatestConfirmedSafety = true;
             }
 
-            // 6. Ongoing threat (supports updates like "التهديد توقف")
+            // 6. Ongoing threat (supports updates like "التهديد توقف" and recent-contact answers like "قبل خمس دقائق بعتلي")
             if (ContainsAny(normalized, OngoingThreatNegativeMarkers))
             {
                 if (state.IsThreatOngoing == true && isLatest)
@@ -725,7 +752,9 @@ public sealed partial class IntakeConversationState
                 if (isLatest)
                     state.LatestConfirmedThreatStopped = true;
             }
-            else if (ContainsAny(normalized, OngoingThreatPositiveMarkers))
+            else if (ContainsAny(normalized, OngoingThreatPositiveMarkers) ||
+                     (lastAssistantTopic == QuestionTopic.OngoingThreat &&
+                      ContainsAny(normalized, "دقائق", "دقايق", "ساعة", "ساعه", "اليوم", "هسا", "بعت", "بعث", "ارسل", "تواصل")))
             {
                 state.IsThreatOngoing = true;
                 if (isLatest)
@@ -1341,10 +1370,12 @@ public sealed partial class IntakeConversationState
 
     private static bool IsExplicitReportRequest(string normalized)
     {
-        if (ContainsAny(normalized, NegatedReportRequestMarkers))
+        if (ContainsAny(normalized, NegatedReportRequestMarkers) ||
+            ContainsAny(normalized, HowToReportQuestionMarkers))
             return false;
 
-        if (ContainsAny(normalized, ExplicitReportRequestMarkers))
+        if (ContainsAny(normalized, ExplicitReportRequestMarkers) ||
+            ExplicitReportRequestRegex().IsMatch(normalized))
             return true;
 
         // Arabic chat commonly elongates letters for emphasis/typos (e.g. «بددي تعمل بلااغ», «بددي تعمللي بلااغ»).
@@ -1352,7 +1383,9 @@ public sealed partial class IntakeConversationState
         var compact = CollapseRepeatedLetters(normalized);
         return !string.Equals(compact, normalized, StringComparison.Ordinal) &&
                !ContainsAny(compact, NegatedReportRequestMarkers) &&
-               ContainsAny(compact, CompactedExplicitReportRequestMarkers);
+               !ContainsAny(compact, HowToReportQuestionMarkers) &&
+               (ContainsAny(compact, CompactedExplicitReportRequestMarkers) ||
+                ExplicitReportRequestRegex().IsMatch(compact));
     }
 
     private static string CollapseRepeatedLetters(string value)
@@ -1374,13 +1407,17 @@ public sealed partial class IntakeConversationState
     private static bool IsNoMoreDetailsTurn(string normalized, QuestionTopic lastAssistantTopic)
     {
         var trimmed = normalized.Trim(' ', '.', '،', ',', '!', '؟', '?');
-        if (trimmed.Length == 0 || trimmed.Length > 40)
+        if (trimmed.Length == 0 || trimmed.Length > 80)
             return false;
 
         if (NoMoreDetailsPhrases.Any(phrase => string.Equals(trimmed, phrase, StringComparison.Ordinal)))
             return true;
 
+        if (NoMoreDetailsContainsPhrases.Any(phrase => trimmed.Contains(phrase, StringComparison.Ordinal)))
+            return true;
+
         if (lastAssistantTopic == QuestionTopic.AdditionalDetails &&
+            trimmed.Length <= 40 &&
             ShortNegativeTokens.Any(tok => string.Equals(trimmed, tok, StringComparison.Ordinal)))
             return true;
 
@@ -1744,4 +1781,7 @@ public sealed partial class IntakeConversationState
 
     [GeneratedRegex(@"(?<!\w)(?:\+962|00962|0)7[789]\d{7}(?!\w)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex PhoneNumberRegex();
+
+    [GeneratedRegex(@"(?:قدم|قدمل|ارفع|اعمل|تعمل|سوي|تسوي|جهز|تجهز|افتح|تفتح|سجل|تسجل|انشئ|اكتب|حضر|حرر)\s*(?:لي|لنا|لها|له)?\s*(?:ال)?(?:بلاغ|شكوى|مسود[ةه])", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    private static partial Regex ExplicitReportRequestRegex();
 }
