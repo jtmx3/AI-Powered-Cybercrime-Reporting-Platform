@@ -70,7 +70,9 @@ public sealed class ForgotPasswordModel : PageModel
         {
             Input = new InputModel();
             ModelState.Clear();
-            var remainingMs = 650 - (int)stopwatch.ElapsedMilliseconds;
+            // Reset delivery is enqueued asynchronously onto a bounded background channel,
+            // so a compact constant floor masks minor DB lookup variance without SMTP stalls.
+            var remainingMs = 150 - (int)stopwatch.ElapsedMilliseconds;
             if (remainingMs > 0 && !HttpContext.RequestAborted.IsCancellationRequested)
             {
                 try

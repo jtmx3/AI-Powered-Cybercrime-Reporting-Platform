@@ -26,6 +26,9 @@ namespace ACCP.Web.Pages.Account;
 [RequestSizeLimit(16 * 1024)]
 public class LoginModel : PageModel
 {
+    public const string InvalidCredentialsMessage =
+        "البريد الإلكتروني أو كلمة المرور غير صحيحة.";
+
     private readonly SignInManager<ApplicationUser> _signInManager;
     private readonly UserManager<ApplicationUser> _userManager;
     private readonly IAuditService _auditService;
@@ -103,7 +106,7 @@ public class LoginModel : PageModel
 
             ModelState.AddModelError(
                 string.Empty,
-                "البريد الإلكتروني أو كلمة المرور غير صحيحة.");
+                InvalidCredentialsMessage);
 
             return LoginPage();
         }
@@ -126,7 +129,7 @@ public class LoginModel : PageModel
 
             ModelState.AddModelError(
                 string.Empty,
-                "البريد الإلكتروني أو كلمة المرور غير صحيحة.");
+                InvalidCredentialsMessage);
 
             return LoginPage();
         }
@@ -317,6 +320,10 @@ public class LoginModel : PageModel
 
         if (result.IsLockedOut)
         {
+            // موازنة زمن التحقق وإرجاع نفس الرسالة الموحّدة لمنع كشف الحسابات المقفلة (M-10).
+            _dummyHash ??= _userManager.PasswordHasher.HashPassword(DummyUser, "Dummy!Timing#Guard2026");
+            _ = _userManager.PasswordHasher.VerifyHashedPassword(DummyUser, _dummyHash, Input.Password);
+
             await WriteLoginAuditAsync(
                 AuditAction.UserLoginFailed,
                 user,
@@ -327,8 +334,7 @@ public class LoginModel : PageModel
 
             ModelState.AddModelError(
                 string.Empty,
-                "تم إيقاف تسجيل الدخول مؤقتًا " +
-                "بسبب تكرار المحاولات الخاطئة.");
+                InvalidCredentialsMessage);
 
             return LoginPage();
         }
@@ -359,7 +365,7 @@ public class LoginModel : PageModel
 
         ModelState.AddModelError(
             string.Empty,
-            "البريد الإلكتروني أو كلمة المرور غير صحيحة.");
+            InvalidCredentialsMessage);
 
         return LoginPage();
     }

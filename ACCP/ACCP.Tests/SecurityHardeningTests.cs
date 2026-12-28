@@ -15,13 +15,18 @@ using ACCP.Infrastructure.Data;
 using ACCP.Infrastructure.Identity;
 using ACCP.Infrastructure.Security;
 using ACCP.Infrastructure.Services;
+using ACCP.Web.Pages.Account;
 using ACCP.Web.Security;
+using ACCP.Web.Services;
 using ACCP.Web.Services.Chat;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.XmlEncryption;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -3318,6 +3323,254 @@ public sealed class SecurityHardeningTests
         Assert.Equal(1, integrity.VerifiedSealedCount);
     }
 
+    // --- Batch 5 Security Hardening: M-05 & M-10 ---
+
+    [Fact]
+    public void EvidenceMetadataSanitizer_HardensPdfActiveContentCompressedStreamsTrailingBytesAndAudio()
+    {
+        // 1. Hex-escaped dangerous PDF name tokens (/J#61vaScript, /Open#41ction) are rejected.
+        var hexJsPdf = Encoding.Latin1.GetBytes("%PDF-1.7\n1 0 obj << /S /J#61vaScript /#4AS (alert(1)) >> endobj\n%%EOF\n");
+        Assert.Throws<InvalidOperationException>(() => EvidenceMetadataSanitizer.ValidatePdf(hexJsPdf));
+
+        var hexOpenActionPdf = Encoding.Latin1.GetBytes("%PDF-1.7\n1 0 obj << /Open#41ction << >> >> endobj\n%%EOF\n");
+        Assert.Throws<InvalidOperationException>(() => EvidenceMetadataSanitizer.ValidatePdf(hexOpenActionPdf));
+
+        // 2. /FlateDecode compressed stream containing /JavaScript or /OpenAction is rejected.
+        byte[] compressedPayload;
+        using (var compressedMs = new MemoryStream())
+        {
+            using (var zlib = new ZLibStream(compressedMs, CompressionLevel.Fastest, leaveOpen: true))
+            {
+                var hidden = Encoding.ASCII.GetBytes("2 0 obj << /S /JavaScript /JS (app.alert(1)) >> endobj");
+                zlib.Write(hidden, 0, hidden.Length);
+            }
+            compressedPayload = compressedMs.ToArray();
+        }
+
+        byte[] flateMaliciousPdf;
+        using (var pdfMs = new MemoryStream())
+        {
+            pdfMs.Write(Encoding.Latin1.GetBytes("%PDF-1.7\n1 0 obj << /Filter /FlateDecode /Length " + compressedPayload.Length + " >>\nstream\n"));
+            pdfMs.Write(compressedPayload);
+            pdfMs.Write(Encoding.Latin1.GetBytes("\nendstream\nendobj\n%%EOF\n"));
+            flateMaliciousPdf = pdfMs.ToArray();
+        }
+        Assert.Throws<InvalidOperationException>(() => EvidenceMetadataSanitizer.ValidatePdf(flateMaliciousPdf));
+
+        // 3. Benign /FlateDecode stream passes cleanly.
+        byte[] benignCompressed;
+        using (var compressedMs = new MemoryStream())
+        {
+            using (var zlib = new ZLibStream(compressedMs, CompressionLevel.Fastest, leaveOpen: true))
+            {
+                var harmless = Encoding.ASCII.GetBytes("BT /F1 12 Tf (Safe cybercrime receipt text) Tj ET");
+                zlib.Write(harmless, 0, harmless.Length);
+            }
+            benignCompressed = compressedMs.ToArray();
+        }
+        byte[] cleanFlatePdf;
+        using (var pdfMs = new MemoryStream())
+        {
+            pdfMs.Write(Encoding.Latin1.GetBytes("%PDF-1.7\n1 0 obj << /Filter /FlateDecode /Length " + benignCompressed.Length + " >>\nstream\n"));
+            pdfMs.Write(benignCompressed);
+            pdfMs.Write(Encoding.Latin1.GetBytes("\nendstream\nendobj\n%%EOF\n"));
+            cleanFlatePdf = pdfMs.ToArray();
+        }
+        Assert.Equal(cleanFlatePdf, EvidenceMetadataSanitizer.ValidatePdf(cleanFlatePdf));
+
+        // 4. Unexpected non-whitespace trailing payload after %%EOF is rejected.
+        var trailingPayloadPdf = Encoding.Latin1.GetBytes("%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\nTRAILING_POLYGLOT");
+        Assert.Throws<InvalidOperationException>(() => EvidenceMetadataSanitizer.ValidatePdf(trailingPayloadPdf));
+
+        // 5. Spoofed .m4a with non-audio ftyp brands (heic / qt  ) is rejected; valid M4A passes.
+        var heicAsM4a = BuildFtypBox("heic", "mif1");
+        Assert.Throws<InvalidOperationException>(() => EvidenceMetadataSanitizer.SanitizeAndValidate(heicAsM4a, ".m4a"));
+
+        var qtAsM4a = BuildFtypBox("qt  ", "isom");
+        Assert.Throws<InvalidOperationException>(() => EvidenceMetadataSanitizer.SanitizeAndValidate(qtAsM4a, ".m4a"));
+
+        var validM4a = BuildFtypBox("M4A ", "isom", "mp42");
+        Assert.Equal(validM4a, EvidenceMetadataSanitizer.SanitizeAndValidate(validM4a, ".m4a"));
+
+        // 6. Bare 2-byte MP3 sync is rejected; MP3 with ID3v2 + ID3v1 metadata is stripped cleanly while keeping MPEG frames.
+        Assert.Throws<InvalidOperationException>(() =>
+            EvidenceMetadataSanitizer.SanitizeAndValidate([0xFF, 0xE0], ".mp3"));
+        Assert.Throws<InvalidOperationException>(() =>
+            EvidenceMetadataSanitizer.SanitizeAndValidate([0xFF, 0xFF, 0xFF, 0xFF], ".mp3"));
+
+        var mp3WithMetadata = BuildSyntheticMp3WithId3("VICTIM_PHONE_MODEL_SECRET", "ID3V1_SECRET_TAG");
+        var cleanMp3 = EvidenceMetadataSanitizer.SanitizeAndValidate(mp3WithMetadata, ".mp3");
+        var cleanMp3Ascii = Encoding.Latin1.GetString(cleanMp3);
+        Assert.DoesNotContain("VICTIM_PHONE_MODEL_SECRET", cleanMp3Ascii);
+        Assert.DoesNotContain("ID3V1_SECRET_TAG", cleanMp3Ascii);
+        Assert.Equal(0xFF, cleanMp3[0]);
+        Assert.Equal(0xFB, cleanMp3[1]);
+
+        // 7. WAV with LIST/INFO and id3 metadata chunks is stripped while preserving fmt + data and updating RIFF size.
+        var wavWithMetadata = BuildSyntheticWavWithMetadata("SECRET_RECORDER_DEVICE", "SECRET_ID3_CHUNK");
+        var cleanWav = EvidenceMetadataSanitizer.SanitizeAndValidate(wavWithMetadata, ".wav");
+        var cleanWavAscii = Encoding.Latin1.GetString(cleanWav);
+        Assert.DoesNotContain("SECRET_RECORDER_DEVICE", cleanWavAscii);
+        Assert.DoesNotContain("SECRET_ID3_CHUNK", cleanWavAscii);
+        Assert.DoesNotContain("LIST", cleanWavAscii);
+        Assert.Contains("fmt ", cleanWavAscii);
+        Assert.Contains("data", cleanWavAscii);
+        Assert.Equal((uint)(cleanWav.Length - 8), BinaryPrimitives.ReadUInt32LittleEndian(cleanWav.AsSpan(4, 4)));
+    }
+
+    [Fact]
+    public async Task LoginModel_LockedOutAccount_ReturnsIdenticalGenericInvalidCredentialsError()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddDataProtection();
+        services.AddHttpContextAccessor();
+        services.AddSingleton<IAuthenticationService, NoOpAuthService>();
+        services.AddDbContext<AccpDbContext>(options => options.UseSqlite(connection));
+        services.AddScoped<IAuditService, AuditService>();
+        services.AddScoped<IPasswordHasher<ApplicationUser>, Argon2idPasswordHasher>();
+        services.AddIdentity<ApplicationUser, IdentityRole<Guid>>(options =>
+                AccpIdentitySecurityPolicy.ConfigureIdentityOptions(options, new ConfigurationBuilder().Build()))
+            .AddEntityFrameworkStores<AccpDbContext>()
+            .AddDefaultTokenProviders();
+
+        await using var provider = services.BuildServiceProvider();
+
+        await using (var seedScope = provider.CreateAsyncScope())
+        {
+            var db = seedScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+            await db.Database.EnsureCreatedAsync();
+
+            var roleManager = seedScope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
+            await roleManager.CreateAsync(new IdentityRole<Guid>(IdentityRoles.User));
+
+            var userManager = seedScope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            var lockedUser = new ApplicationUser
+            {
+                Id = Guid.NewGuid(),
+                FullName = "Locked User",
+                UserName = "locked@test.local",
+                Email = "locked@test.local",
+                IsActive = true,
+                LockoutEnabled = true,
+                LockoutEnd = DateTimeOffset.UtcNow.AddMinutes(15)
+            };
+            Assert.True((await userManager.CreateAsync(lockedUser, "Str0ng!Locked#2026")).Succeeded);
+            Assert.True((await userManager.AddToRoleAsync(lockedUser, IdentityRoles.User)).Succeeded);
+
+            var activeUser = new ApplicationUser
+            {
+                Id = Guid.NewGuid(),
+                FullName = "Active User",
+                UserName = "active@test.local",
+                Email = "active@test.local",
+                IsActive = true
+            };
+            Assert.True((await userManager.CreateAsync(activeUser, "Str0ng!Active#2026")).Succeeded);
+            Assert.True((await userManager.AddToRoleAsync(activeUser, IdentityRoles.User)).Succeeded);
+        }
+
+        async Task<string> AttemptLoginAsync(string email, string password)
+        {
+            await using var scope = provider.CreateAsyncScope();
+            var sp = scope.ServiceProvider;
+            var http = new DefaultHttpContext { RequestServices = sp };
+            sp.GetRequiredService<IHttpContextAccessor>().HttpContext = http;
+
+            var model = new LoginModel(
+                sp.GetRequiredService<SignInManager<ApplicationUser>>(),
+                sp.GetRequiredService<UserManager<ApplicationUser>>(),
+                sp.GetRequiredService<IAuditService>(),
+                sp.GetRequiredService<AccpDbContext>(),
+                new FakeWebHostEnvironment())
+            {
+                PageContext = new PageContext { HttpContext = http },
+                Input = new LoginModel.InputModel { Email = email, Password = password }
+            };
+
+            var result = await model.OnPostAsync();
+            Assert.IsType<PageResult>(result);
+            var errors = model.ModelState.Values.SelectMany(v => v.Errors).Select(e => e.ErrorMessage).ToArray();
+            return Assert.Single(errors);
+        }
+
+        var unknownError = await AttemptLoginAsync("nobody@test.local", "Wrong!Pass#2026!!");
+        var wrongPasswordError = await AttemptLoginAsync("active@test.local", "Wrong!Pass#2026!!");
+        var lockedOutError = await AttemptLoginAsync("locked@test.local", "Str0ng!Locked#2026");
+
+        Assert.Equal(LoginModel.InvalidCredentialsMessage, unknownError);
+        Assert.Equal(unknownError, wrongPasswordError);
+        Assert.Equal(unknownError, lockedOutError);
+    }
+
+    [Fact]
+    public async Task PasswordResetEmailQueue_EnqueuesNonBlockingAndDispatchesInBackground()
+    {
+        var delivered = new TaskCompletionSource<(string Email, Uri Link)>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var spySender = new DelayedSpyPasswordResetSender(delivered);
+
+        var services = new ServiceCollection();
+        services.AddSingleton<IPasswordResetEmailSender>(spySender);
+        await using var provider = services.BuildServiceProvider();
+
+        var queue = new PasswordResetEmailQueue(capacity: 16);
+        var queuedSender = new QueuedPasswordResetEmailSender(queue);
+
+        var expectedUri = new Uri("https://wathiq.example.test/reset-password?token=abc123");
+
+        // Enqueue returns immediately without awaiting background SMTP dispatch.
+        await queuedSender.SendPasswordResetLinkAsync("victim@example.test", expectedUri);
+        Assert.False(delivered.Task.IsCompleted);
+
+        using var worker = new PasswordResetEmailBackgroundService(
+            queue,
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<PasswordResetEmailBackgroundService>.Instance,
+            sp => sp.GetRequiredService<IPasswordResetEmailSender>());
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await worker.StartAsync(cts.Token);
+        try
+        {
+            var result = await delivered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal("victim@example.test", result.Email);
+            Assert.Equal(expectedUri, result.Link);
+        }
+        finally
+        {
+            await worker.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public void IdentitySecurityPolicy_RequiresMinimumTwelveCharacterPassword()
+    {
+        var defaultOptions = new IdentityOptions();
+        AccpIdentitySecurityPolicy.ConfigureIdentityOptions(defaultOptions, new ConfigurationBuilder().Build());
+
+        Assert.True(defaultOptions.Password.RequiredLength >= 12);
+        Assert.True(defaultOptions.Password.RequireDigit);
+        Assert.True(defaultOptions.Password.RequireLowercase);
+        Assert.True(defaultOptions.Password.RequireUppercase);
+        Assert.True(defaultOptions.Password.RequireNonAlphanumeric);
+        Assert.True(defaultOptions.User.RequireUniqueEmail);
+        Assert.False(defaultOptions.SignIn.RequireConfirmedEmail);
+
+        var confirmedConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Security:Auth:RequireConfirmedReporterEmail"] = "true"
+            })
+            .Build();
+        var strictOptions = new IdentityOptions();
+        AccpIdentitySecurityPolicy.ConfigureIdentityOptions(strictOptions, confirmedConfig);
+        Assert.True(strictOptions.SignIn.RequireConfirmedEmail);
+    }
+
     [Fact]
     public async Task ClamAvScanner_StreamsInstreamProtocolAndDetectsInfectedPayload()
     {
@@ -3911,6 +4164,104 @@ public sealed class SecurityHardeningTests
             Task.FromResult(false);
         public Task<EvidenceRevision> UploadRevisionAsync(EvidenceRevisionUploadRequest request, Guid reporterId) =>
             throw new NotSupportedException();
+    }
+
+    private static byte[] BuildFtypBox(string majorBrand, params string[] compatibleBrands)
+    {
+        var boxSize = (uint)(16 + (compatibleBrands.Length * 4));
+        using var ms = new MemoryStream();
+        Span<byte> sizeBytes = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(sizeBytes, boxSize);
+        ms.Write(sizeBytes);
+        ms.Write(Encoding.ASCII.GetBytes("ftyp"));
+        ms.Write(Encoding.ASCII.GetBytes(majorBrand));
+        ms.Write([0, 0, 0, 0]); // minor version
+        foreach (var brand in compatibleBrands)
+        {
+            ms.Write(Encoding.ASCII.GetBytes(brand));
+        }
+
+        // Minimal trailing mdat box
+        ms.Write([0, 0, 0, 8]);
+        ms.Write(Encoding.ASCII.GetBytes("mdat"));
+        return ms.ToArray();
+    }
+
+    private static byte[] BuildSyntheticMp3WithId3(string id3v2Text, string id3v1Title)
+    {
+        using var ms = new MemoryStream();
+        var tagPayload = Encoding.ASCII.GetBytes(id3v2Text);
+        // ID3v2.3 header (10 bytes, syncsafe size)
+        ms.Write(Encoding.ASCII.GetBytes("ID3"));
+        ms.Write([0x03, 0x00, 0x00]);
+        var len = tagPayload.Length;
+        ms.Write([
+            (byte)((len >> 21) & 0x7F),
+            (byte)((len >> 14) & 0x7F),
+            (byte)((len >> 7) & 0x7F),
+            (byte)(len & 0x7F)
+        ]);
+        ms.Write(tagPayload);
+
+        // Valid MPEG-1 Layer III frame header: 0xFF 0xFB 0x90 0x00 (128kbps, 44.1kHz) + frame bytes
+        ms.Write([0xFF, 0xFB, 0x90, 0x00, 0x11, 0x22, 0x33, 0x44]);
+
+        // Trailing ID3v1 tag (128 bytes starting with "TAG")
+        var id3v1 = new byte[128];
+        Encoding.ASCII.GetBytes("TAG").CopyTo(id3v1, 0);
+        Encoding.ASCII.GetBytes(id3v1Title).CopyTo(id3v1, 3);
+        ms.Write(id3v1);
+
+        return ms.ToArray();
+    }
+
+    private static byte[] BuildSyntheticWavWithMetadata(string infoText, string id3Text)
+    {
+        using var ms = new MemoryStream();
+        ms.Write(Encoding.ASCII.GetBytes("RIFF"));
+        ms.Write([0, 0, 0, 0]); // placeholder RIFF size
+        ms.Write(Encoding.ASCII.GetBytes("WAVE"));
+
+        // Minimal PCM fmt chunk (16 bytes)
+        WriteWebpChunk(ms, "fmt ", [1, 0, 1, 0, 0x44, 0xAC, 0, 0, 0x88, 0x58, 1, 0, 2, 0, 16, 0]);
+        // Metadata LIST/INFO chunk (must be stripped)
+        WriteWebpChunk(ms, "LIST", Encoding.ASCII.GetBytes("INFOINAM" + infoText));
+        // Metadata id3 chunk (must be stripped)
+        WriteWebpChunk(ms, "id3 ", Encoding.ASCII.GetBytes(id3Text));
+        // Audio data chunk (must be retained)
+        WriteWebpChunk(ms, "data", [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]);
+
+        var bytes = ms.ToArray();
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4, 4), (uint)(bytes.Length - 8));
+        return bytes;
+    }
+
+    private sealed class DelayedSpyPasswordResetSender(
+        TaskCompletionSource<(string Email, Uri Link)> delivered)
+        : IPasswordResetEmailSender
+    {
+        public async Task SendPasswordResetLinkAsync(
+            string recipientEmail,
+            Uri resetLink,
+            CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(25, cancellationToken);
+            delivered.TrySetResult((recipientEmail, resetLink));
+        }
+    }
+
+    private sealed class NoOpAuthService : IAuthenticationService
+    {
+        public Task<AuthenticateResult> AuthenticateAsync(HttpContext context, string? scheme) =>
+            Task.FromResult(AuthenticateResult.NoResult());
+        public Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) =>
+            Task.CompletedTask;
+        public Task ForbidAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) =>
+            Task.CompletedTask;
+        public Task SignInAsync(HttpContext context, string? scheme, ClaimsPrincipal principal, AuthenticationProperties? properties) =>
+            Task.CompletedTask;
+        public Task SignOutAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) =>
+            Task.CompletedTask;
     }
 
     private sealed class FakeWebHostEnvironment : IWebHostEnvironment

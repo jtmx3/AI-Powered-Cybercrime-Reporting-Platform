@@ -104,12 +104,11 @@ services:
     mem_limit: 2g
 
   # ----------------------------------------------------------------------------
-  # 4. ClamAV Antivirus Daemon (Optional Phase 3 Profile: `--profile av`)
+  # 4. ClamAV Antivirus Daemon (Phase 3 — Active by default with FailClosed=true)
   # ----------------------------------------------------------------------------
   clamav:
     image: clamav/clamav:1.4
     container_name: wathiq-clamav
-    profiles: ["av"]
     restart: unless-stopped
     networks:
       - private_backend
@@ -131,6 +130,8 @@ services:
         condition: service_completed_successfully
       sqlserver:
         condition: service_started
+      clamav:
+        condition: service_started
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       AllowedHosts: ${WATHIQ_ALLOWED_HOSTS:-localhost;127.0.0.1}
@@ -143,7 +144,7 @@ services:
       Security__KeyManagement__Vault__SecretPath: "wathiq/kms"
       Security__KeyManagement__Vault__KeyField: "master_key_base64"
       VAULT_TOKEN: ${WATHIQ_VAULT_TOKEN:?WATHIQ_VAULT_TOKEN is required}
-      Security__Antivirus__ClamAv__Enabled: ${WATHIQ_CLAMAV_ENABLED:-false}
+      Security__Antivirus__ClamAv__Enabled: "${WATHIQ_CLAMAV_ENABLED:-true}"
       Security__Antivirus__ClamAv__Host: "clamav"
       Security__Antivirus__ClamAv__Port: "3310"
       Security__Antivirus__ClamAv__FailClosed: "true"

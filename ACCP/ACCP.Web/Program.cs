@@ -19,6 +19,7 @@ using ACCP.Infrastructure.Security;
 using ACCP.Infrastructure.Services;
 using ACCP.Web.Components;
 using ACCP.Web.Security;
+using ACCP.Web.Services;
 using ACCP.Web.Services.Chat;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Components.Authorization;
@@ -237,13 +238,16 @@ else
         });
 }
 
-// استعادة كلمة المرور.
+// استعادة كلمة المرور عبر طابور خلفي غير حاجب (M-10) لمنع كشف الحسابات عبر زمن SMTP.
 builder.Services.AddOptions<SmtpPasswordResetOptions>()
     .Bind(builder.Configuration.GetSection("Email:Smtp"));
 
+builder.Services.AddScoped<SmtpPasswordResetEmailSender>();
+builder.Services.AddSingleton<IPasswordResetEmailQueue, PasswordResetEmailQueue>();
+builder.Services.AddHostedService<PasswordResetEmailBackgroundService>();
 builder.Services.AddScoped<
     IPasswordResetEmailSender,
-    SmtpPasswordResetEmailSender>();
+    QueuedPasswordResetEmailSender>();
 
 builder.Services.AddScoped<ReporterPasswordResetService>();
 
@@ -267,19 +271,7 @@ builder.Services.AddSingleton<IRegistrationRateLimiter, RegistrationRateLimiter>
 // الهوية.
 builder.Services
     .AddIdentity<ApplicationUser, IdentityRole<Guid>>(options =>
-    {
-        options.User.RequireUniqueEmail = true;
-
-        options.Password.RequiredLength = 8;
-        options.Password.RequireDigit = true;
-        options.Password.RequireLowercase = true;
-        options.Password.RequireUppercase = true;
-        options.Password.RequireNonAlphanumeric = true;
-
-        options.Lockout.MaxFailedAccessAttempts = 5;
-        options.Lockout.DefaultLockoutTimeSpan =
-            TimeSpan.FromMinutes(15);
-    })
+        AccpIdentitySecurityPolicy.ConfigureIdentityOptions(options, builder.Configuration))
     .AddEntityFrameworkStores<AccpDbContext>()
     .AddDefaultTokenProviders();
 
@@ -688,6 +680,20 @@ if (!app.Environment.IsDevelopment())
         app.Logger.LogWarning(
             "ACCP Security Warning (H-06): Both Security:ForwardedHeaders:KnownProxies and KnownNetworks are empty outside Development. " +
             "Configure trusted reverse-proxy IPs or CIDRs when deployed behind a proxy/WAF so forwarded client IPs and HTTPS scheme headers are honored safely.");
+    }
+
+    if (!app.Configuration.GetValue<bool>("Security:Antivirus:ClamAv:Enabled"))
+    {
+        app.Logger.LogWarning(
+            "ACCP Security Warning (M-05): Security:Antivirus:ClamAv:Enabled is false outside Development. " +
+            "Enable ClamAV INSTREAM scanning with FailClosed=true for production evidence and attachment uploads.");
+    }
+
+    if (!app.Configuration.GetValue<bool>("Security:Auth:RequireConfirmedReporterEmail"))
+    {
+        app.Logger.LogWarning(
+            "ACCP Security Warning (M-10): Security:Auth:RequireConfirmedReporterEmail is false outside Development. " +
+            "Enable confirmed-email enforcement once production email verification is configured.");
     }
 }
 
@@ -1546,4 +1552,31 @@ static async Task WriteEvidenceAuditAsync(
             IsSuccessful = isSuccessful,
             FailureReason = failureReason
         });
+}
+
+public static class AccpIdentitySecurityPolicy
+{
+    public const int MinimumPasswordLength = 12;
+
+    public static void ConfigureIdentityOptions(
+        IdentityOptions options,
+        IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(configuration);
+
+        options.User.RequireUniqueEmail = true;
+
+        options.Password.RequiredLength = MinimumPasswordLength;
+        options.Password.RequireDigit = true;
+        options.Password.RequireLowercase = true;
+        options.Password.RequireUppercase = true;
+        options.Password.RequireNonAlphanumeric = true;
+
+        options.Lockout.MaxFailedAccessAttempts = 5;
+        options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
+
+        options.SignIn.RequireConfirmedEmail =
+            configuration.GetValue<bool>("Security:Auth:RequireConfirmedReporterEmail");
+    }
 }

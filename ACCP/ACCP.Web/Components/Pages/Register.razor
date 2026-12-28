@@ -73,7 +73,7 @@
                                        autocomplete="new-password" aria-describedby="register-password-help register-password-error"
                                        @bind-Value="registerModel.Password" />
                             <ValidationMessage id="register-password-error" For="@(() => registerModel.Password)" />
-                            <p id="register-password-help" class="register-field-help">8 أحرف على الأقل: حرف كبير وصغير ورقم ورمز.</p>
+                            <p id="register-password-help" class="register-field-help">12 حرفًا على الأقل: حرف كبير وصغير ورقم ورمز.</p>
                         </div>
 
                         <div class="register-field">
@@ -98,6 +98,9 @@
 </main>
 
 @code {
+    private const string NeutralRegistrationOutcome =
+        "تم استلام طلب إنشاء الحساب. إذا لم يكن لديك حساب مسبق بهذا البريد، يمكنك الآن تسجيل الدخول أو استعادة كلمة المرور.";
+
     private RegisterModel registerModel = new();
     private EditContext editContext = default!;
     private readonly List<string> errorMessages = [];
@@ -166,16 +169,41 @@
                     string.Equals(error.Code, "DuplicateEmail", StringComparison.Ordinal) ||
                     string.Equals(error.Code, "DuplicateUserName", StringComparison.Ordinal));
 
+                bool hasNonDuplicateError = createResult.Errors.Any(error =>
+                    !string.Equals(error.Code, "DuplicateEmail", StringComparison.Ordinal) &&
+                    !string.Equals(error.Code, "DuplicateUserName", StringComparison.Ordinal));
+
                 if (hasDuplicateAccountError)
                 {
                     // موازنة زمن الاستجابة بتجزئة Argon2id وهمية لمنع كشف الإيميلات المسجّلة عبر Timing Attack.
                     _ = PasswordHasher.HashPassword(user, registerModel.Password);
                 }
 
+                if (hasDuplicateAccountError && !hasNonDuplicateError)
+                {
+                    // إرجاع نفس حالة الإكمال المحايدة دون كشف ما إذا كان البريد مسجلاً مسبقًا (M-10).
+                    await WriteRegistrationAuditSafelyAsync(
+                        user: null,
+                        attemptedEmail: normalizedEmail,
+                        isSuccessful: false,
+                        failureReason: GetIdentityFailureReason(createResult));
+
+                    successMessage = NeutralRegistrationOutcome;
+                    registerModel = new RegisterModel();
+                    editContext = new EditContext(registerModel);
+                    return;
+                }
+
                 HashSet<string> uniqueErrors = new(StringComparer.Ordinal);
                 foreach (IdentityError error
                     in createResult.Errors)
                 {
+                    if (string.Equals(error.Code, "DuplicateEmail", StringComparison.Ordinal) ||
+                        string.Equals(error.Code, "DuplicateUserName", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
                     string translated = TranslateIdentityError(error);
                     if (uniqueErrors.Add(translated))
                     {
@@ -212,8 +240,7 @@
                 user,
                 normalizedEmail,
                 isSuccessful: true);
-            successMessage =
-                "تم إنشاء الحساب بنجاح. يمكنك الآن تسجيل الدخول.";
+            successMessage = NeutralRegistrationOutcome;
             registerModel = new RegisterModel();
             editContext = new EditContext(registerModel);
         }
@@ -326,8 +353,8 @@
         [Required(ErrorMessage = "كلمة المرور مطلوبة.")]
         [StringLength(
             128,
-            MinimumLength = 8,
-            ErrorMessage = "كلمة المرور يجب أن تكون بين 8 و128 حرفًا.")]
+            MinimumLength = 12,
+            ErrorMessage = "كلمة المرور يجب أن تكون بين 12 و128 حرفًا.")]
         public string Password { get; set; } = string.Empty;
         [Required(ErrorMessage = "تأكيد كلمة المرور مطلوب.")]
         [Compare(
