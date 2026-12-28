@@ -589,6 +589,48 @@ app.Logger.LogInformation(
     sensitiveMediaGate.IsImageScreeningAvailable,
     activeAiProviderName);
 
+if (!app.Environment.IsDevelopment())
+{
+    var configuredAllowedHosts = (app.Configuration["AllowedHosts"] ?? string.Empty).Trim();
+    if (string.IsNullOrWhiteSpace(configuredAllowedHosts) ||
+        configuredAllowedHosts
+            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Any(host => host == "*"))
+    {
+        app.Logger.LogWarning(
+            "ACCP Security Warning (H-06): AllowedHosts is empty or contains wildcard '*' outside Development. " +
+            "Configure explicit production hostnames via AllowedHosts to prevent Host header poisoning.");
+    }
+
+    var knownProxies = app.Configuration
+        .GetSection("Security:ForwardedHeaders:KnownProxies")
+        .Get<string[]>();
+    var knownNetworks = app.Configuration
+        .GetSection("Security:ForwardedHeaders:KnownNetworks")
+        .Get<string[]>();
+
+    var hasKnownProxy = knownProxies is { Length: > 0 } &&
+        knownProxies.Any(proxy => IPAddress.TryParse(proxy?.Trim(), out _));
+    var hasKnownNetwork = knownNetworks is { Length: > 0 } &&
+        knownNetworks.Any(cidr =>
+            !string.IsNullOrWhiteSpace(cidr) &&
+            System.Net.IPNetwork.TryParse(cidr.Trim(), out _));
+
+    if (!hasKnownProxy && !hasKnownNetwork)
+    {
+        if (app.Configuration.GetValue<bool>("Security:ForwardedHeaders:RequireTrustedProxy"))
+        {
+            throw new InvalidOperationException(
+                "Security:ForwardedHeaders:RequireTrustedProxy is enabled outside Development, " +
+                "but both KnownProxies and KnownNetworks are empty.");
+        }
+
+        app.Logger.LogWarning(
+            "ACCP Security Warning (H-06): Both Security:ForwardedHeaders:KnownProxies and KnownNetworks are empty outside Development. " +
+            "Configure trusted reverse-proxy IPs or CIDRs when deployed behind a proxy/WAF so forwarded client IPs and HTTPS scheme headers are honored safely.");
+    }
+}
+
 using (var migrationScope = app.Services.CreateScope())
 {
     var migrationDb = migrationScope.ServiceProvider

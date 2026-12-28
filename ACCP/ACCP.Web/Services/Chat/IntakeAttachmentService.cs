@@ -76,39 +76,30 @@ public sealed class IntakeAttachmentService : IIntakeAttachmentService
 
         var sanitizedBytes = EvidenceMetadataSanitizer.SanitizeAndValidate(data, extension);
 
-        // بوابة فحص محلية قبل الحفظ أو التحليل: في حال الاشتباه بمحتوى حساس أو عدم اليقين،
-        // تُصفّر البايتات فورًا ولا يُحفظ المرفق ولا بصمته في قاعدة البيانات.
-        if (kind == IntakeAttachmentKind.Image)
-        {
-            var screening = await _sensitiveMediaGate.EvaluateAsync(
-                sanitizedBytes,
-                new IntakeSensitiveMediaContext(safeFileName, contentType),
-                cancellationToken);
-
-            if (screening.ShouldWithhold)
-            {
-                CryptographicOperations.ZeroMemory(sanitizedBytes);
-                throw new SensitiveMediaWithheldException(screening.ReasonCode);
-            }
-        }
-
         await using var scope = _scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
 
         var reporterId = await RequireReporterAsync(db, cancellationToken);
 
-        var messageExists = await db.IntakeConversationMessages
+        var targetMessage = await db.IntakeConversationMessages
             .AsNoTracking()
-            .AnyAsync(
+            .Where(
                 x => x.Id == messageId
                     && x.ConversationId == conversationId
                     && x.Role == IntakeMessageRole.Reporter
                     && x.AuthorUserId == reporterId
-                    && x.Conversation.ReporterId == reporterId,
-                cancellationToken);
+                    && x.Conversation.ReporterId == reporterId)
+            .Select(x => new
+            {
+                x.Id,
+                x.SequenceNumber,
+                x.Content
+            })
+            .SingleOrDefaultAsync(cancellationToken);
 
-        if (!messageExists)
+        if (targetMessage is null)
         {
+            CryptographicOperations.ZeroMemory(sanitizedBytes);
             throw new UnauthorizedAccessException("تعذر التحقق من الرسالة أو ملكية المحادثة.");
         }
 
@@ -118,7 +109,66 @@ public sealed class IntakeAttachmentService : IIntakeAttachmentService
 
         if (existingCount >= MaximumAttachmentsPerConversation)
         {
+            CryptographicOperations.ZeroMemory(sanitizedBytes);
             throw new InvalidOperationException("وصلت المحادثة للحد الأقصى من المرفقات المحفوظة.");
+        }
+
+        // بوابة فحص محلية قبل الحفظ أو التحليل مع سياق المحادثة الكامل وتقييد عدد الصور لكل رسالة:
+        // في حال تجاوز الحد أو الاشتباه بمحتوى حساس أو عدم اليقين، تُصفّر البايتات فورًا ولا يُحفظ المرفق.
+        if (kind == IntakeAttachmentKind.Image)
+        {
+            var existingMessageImageCount = await db.IntakeMessageAttachments
+                .AsNoTracking()
+                .CountAsync(
+                    x => x.ConversationId == conversationId
+                        && x.MessageId == messageId
+                        && x.ReporterId == reporterId
+                        && x.Kind == IntakeAttachmentKind.Image,
+                    cancellationToken);
+
+            if (existingMessageImageCount >= IntakeVisionImageLimits.MaximumImages)
+            {
+                CryptographicOperations.ZeroMemory(sanitizedBytes);
+                throw new InvalidOperationException(
+                    $"لا يمكن إرفاق أكثر من {IntakeVisionImageLimits.MaximumImages} صور في الرسالة الواحدة.");
+            }
+
+            var historyRows = await db.IntakeConversationMessages
+                .AsNoTracking()
+                .Where(
+                    x => x.ConversationId == conversationId
+                        && x.SequenceNumber <= targetMessage.SequenceNumber
+                        && (x.Role == IntakeMessageRole.Reporter || x.Role == IntakeMessageRole.Assistant))
+                .OrderByDescending(x => x.SequenceNumber)
+                .Take(400)
+                .Select(x => new { x.Role, x.Content })
+                .ToListAsync(cancellationToken);
+
+            historyRows.Reverse();
+
+            var history = historyRows
+                .Select(x => new IntakeChatMessage(
+                    x.Role == IntakeMessageRole.Reporter ? IntakeChatRole.User : IntakeChatRole.Assistant,
+                    x.Content))
+                .ToArray();
+
+            var conversationState = IntakeConversationState.Extract(history);
+
+            var screening = await _sensitiveMediaGate.EvaluateAsync(
+                sanitizedBytes,
+                new IntakeSensitiveMediaContext(
+                    safeFileName,
+                    contentType,
+                    targetMessage.Content,
+                    conversationState.IsMinor,
+                    conversationState.HasIntimateImageMention || conversationState.IsAiModifiedImage),
+                cancellationToken);
+
+            if (screening.ShouldWithhold)
+            {
+                CryptographicOperations.ZeroMemory(sanitizedBytes);
+                throw new SensitiveMediaWithheldException(screening.ReasonCode);
+            }
         }
 
         var hash = Convert.ToHexString(SHA256.HashData(sanitizedBytes));

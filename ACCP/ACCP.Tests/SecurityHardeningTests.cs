@@ -1,7 +1,9 @@
 using System.Buffers.Binary;
+using System.IO.Compression;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using ACCP.Application.Auditing;
 using ACCP.Application.Chat;
 using ACCP.Application.EvidenceManagement;
@@ -2626,6 +2628,248 @@ public sealed class SecurityHardeningTests
         Assert.Equal(0, integrity.LegacyUnsealedCount);
     }
 
+    // --- Batch 2 Security Hardening: H-03, H-04, H-06 ---
+
+    [Fact]
+    public async Task IntakeAttachmentService_SaveAsync_PassesFullConversationContextAndEnforcesPerMessageImageCap()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+
+        using var kms = new EnvironmentKeyManagementService(RandomNumberGenerator.GetBytes(32));
+        var crypto = new AesGcmDataEncryptionService(kms);
+
+        var dbOptions = new DbContextOptionsBuilder<AccpDbContext>()
+            .UseSqlite(connection)
+            .ReplaceService<IModelCacheKeyFactory, AccpModelCacheKeyFactory>()
+            .EnableServiceProviderCaching(false)
+            .Options;
+
+        var services = new ServiceCollection();
+        services.AddSingleton<IDataEncryptionService>(crypto);
+        services.AddScoped<AccpDbContext>(sp =>
+            new EncryptedSqliteTestContext(dbOptions, sp.GetRequiredService<IDataEncryptionService>()));
+
+        await using var provider = services.BuildServiceProvider();
+
+        var reporterId = Guid.NewGuid();
+        var convId = Guid.NewGuid();
+        var msg1Id = Guid.NewGuid();
+        var msg2Id = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+
+        await using (var seedScope = provider.CreateAsyncScope())
+        {
+            var db = seedScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+            await db.Database.EnsureCreatedAsync();
+
+            var userRole = new IdentityRole<Guid>
+            {
+                Id = Guid.NewGuid(),
+                Name = IdentityRoles.User,
+                NormalizedName = "USER"
+            };
+            db.Roles.Add(userRole);
+            db.Users.Add(new ApplicationUser
+            {
+                Id = reporterId,
+                UserName = "reporter-h03@test.local",
+                NormalizedUserName = "REPORTER-H03@TEST.LOCAL",
+                Email = "reporter-h03@test.local",
+                NormalizedEmail = "REPORTER-H03@TEST.LOCAL",
+                FullName = "مبلّغ اختبار H03",
+                IsActive = true,
+                SecurityStamp = "stamp-h03"
+            });
+            db.UserRoles.Add(new IdentityUserRole<Guid>
+            {
+                UserId = reporterId,
+                RoleId = userRole.Id
+            });
+
+            db.IntakeConversations.Add(new IntakeConversation
+            {
+                Id = convId,
+                ReporterId = reporterId,
+                Title = "تهديد بصور معدلة",
+                Status = IntakeConversationStatus.Assistant,
+                CreatedAtUtc = now,
+                UpdatedAtUtc = now,
+                RowVersion = [1, 0, 0, 0, 0, 0, 0, 1]
+            });
+
+            db.IntakeConversationMessages.AddRange(
+                new IntakeConversationMessage
+                {
+                    Id = msg1Id,
+                    ConversationId = convId,
+                    SequenceNumber = 1,
+                    Role = IntakeMessageRole.Reporter,
+                    AuthorUserId = reporterId,
+                    OperationId = Guid.NewGuid(),
+                    Content = "عمري 15 سنة وفي شخص يبتزني بصور خاصة معدلة بالذكاء الاصطناعي على واتساب.",
+                    CreatedAtUtc = now
+                },
+                new IntakeConversationMessage
+                {
+                    Id = msg2Id,
+                    ConversationId = convId,
+                    SequenceNumber = 2,
+                    Role = IntakeMessageRole.Reporter,
+                    AuthorUserId = reporterId,
+                    OperationId = Guid.NewGuid(),
+                    Content = "تفضل لقطة شاشة المحادثة كدليل",
+                    CreatedAtUtc = now.AddSeconds(1)
+                });
+            await db.SaveChangesAsync();
+        }
+
+        var identityOptions = new IdentityOptions();
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim(identityOptions.ClaimsIdentity.UserIdClaimType, reporterId.ToString("D")),
+            new Claim(identityOptions.ClaimsIdentity.SecurityStampClaimType, "stamp-h03"),
+            new Claim(ClaimTypes.Role, IdentityRoles.User)
+        ], IdentityConstants.ApplicationScheme));
+
+        var scopeFactory = provider.GetRequiredService<IServiceScopeFactory>();
+        var caseAuth = new CaseAuthorizationService(
+            new StaticAuthStateProvider(principal),
+            new HttpContextAccessor { HttpContext = new DefaultHttpContext { User = principal } },
+            scopeFactory,
+            Options.Create(identityOptions),
+            new FakeWebHostEnvironment());
+
+        var capturingGate = new CapturingSensitiveMediaGate();
+        var attachments = new IntakeAttachmentService(
+            scopeFactory,
+            caseAuth,
+            new NoOpEvidenceService(),
+            encryptionService: crypto,
+            malwareScanner: new HeuristicEvidenceMalwareScanner(),
+            sensitiveMediaGate: capturingGate);
+
+        var safePng = BuildValidRgbPng(16, 16, 236, 229, 221);
+
+        // 1st image -> allowed, and gate MUST receive full conversation context from server-side history.
+        await attachments.SaveAsync(convId, msg2Id, "chat1.png", safePng);
+        Assert.Single(capturingGate.CapturedContexts);
+        var ctx = capturingGate.CapturedContexts[0];
+        Assert.Equal("تفضل لقطة شاشة المحادثة كدليل", ctx.MessageCaption);
+        Assert.True(ctx.IsMinorConversation);
+        Assert.True(ctx.HasIntimateOrAiPhotoContext);
+
+        // 2nd image -> allowed (at IntakeVisionImageLimits.MaximumImages == 2).
+        await attachments.SaveAsync(convId, msg2Id, "chat2.png", safePng);
+        Assert.Equal(2, capturingGate.CapturedContexts.Count);
+
+        // 3rd image on the same message -> rejected BEFORE invoking gate or persisting to DB.
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            attachments.SaveAsync(convId, msg2Id, "chat3.png", safePng));
+        Assert.Equal(2, capturingGate.CapturedContexts.Count);
+
+        await using var verifyScope = provider.CreateAsyncScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+        var savedCount = await verifyDb.IntakeMessageAttachments.CountAsync(x => x.MessageId == msg2Id);
+        Assert.Equal(IntakeVisionImageLimits.MaximumImages, savedCount);
+    }
+
+    [Fact]
+    public void OnnxSensitiveMediaGate_RejectsOversizedImageDimensionsAndMismatchedModelSha256()
+    {
+        // 1. Valid small PNG header passes SKCodec dimension bounds.
+        var validSmallPng = BuildValidRgbPng(16, 16, 236, 229, 221);
+        var (w, h) = FalconsaiOnnxNsfwClassifier.ValidateImageDimensions(validSmallPng);
+        Assert.Equal(16, w);
+        Assert.Equal(16, h);
+
+        // 2. Synthetic PNG bomb header claiming 5000x5000 (> 4096 max & > 16,777,216 pixels) fails closed BEFORE bitmap allocation.
+        var oversizedPngHeader = BuildOversizedPngHeaderOnly(5000, 5000);
+        Assert.Throws<InvalidDataException>(() =>
+            FalconsaiOnnxNsfwClassifier.ValidateImageDimensions(oversizedPngHeader));
+        Assert.Throws<InvalidDataException>(() =>
+            FalconsaiOnnxNsfwClassifier.PreprocessToViTTensor(oversizedPngHeader));
+
+        // 3. ONNX model path allowlisting + SHA-256 digest verification fail-closed.
+        var tempRoot = Path.Combine(Path.GetTempPath(), "accp-onnx-h04-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var modelsDir = Path.Combine(tempRoot, "App_Data", "Models");
+            Directory.CreateDirectory(modelsDir);
+            var modelFile = Path.Combine(modelsDir, "dummy_model.onnx");
+            byte[] modelBytes = [0x08, 0x07, 0x12, 0x04, 0x74, 0x65, 0x73, 0x74];
+            File.WriteAllBytes(modelFile, modelBytes);
+
+            var actualSha256 = Convert.ToHexString(SHA256.HashData(modelBytes)).ToLowerInvariant();
+            var mismatchedSha256 = new string('0', 64);
+
+            Assert.True(FalconsaiOnnxNsfwClassifier.VerifyModelSha256(modelFile, actualSha256));
+            Assert.False(FalconsaiOnnxNsfwClassifier.VerifyModelSha256(modelFile, mismatchedSha256));
+            Assert.False(FalconsaiOnnxNsfwClassifier.VerifyModelSha256(modelFile, "not-a-valid-sha256"));
+
+            // Traversal outside allowlisted directory must be rejected.
+            Assert.Throws<InvalidOperationException>(() =>
+                OnnxSensitiveMediaOptions.ResolveEffectiveModelPath(
+                    Path.Combine("..", "outside.onnx"),
+                    tempRoot));
+
+            // Classifier constructor must fail closed (IsAvailable == false) on mismatched digest.
+            var opts = Options.Create(new OnnxSensitiveMediaOptions
+            {
+                ContentRootPath = tempRoot,
+                ModelPath = Path.Combine("App_Data", "Models", "dummy_model.onnx"),
+                ExpectedSha256 = mismatchedSha256
+            });
+            using var classifier = new FalconsaiOnnxNsfwClassifier(
+                opts,
+                NullLogger<FalconsaiOnnxNsfwClassifier>.Instance);
+            Assert.False(classifier.IsAvailable);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void AppSettings_BaseConfiguration_DoesNotAllowWildcardHostsOrTrustServerCertificate()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        string? appSettingsPath = null;
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(dir.FullName, "ACCP.Web", "appsettings.json");
+            if (File.Exists(candidate))
+            {
+                appSettingsPath = candidate;
+                break;
+            }
+            dir = dir.Parent;
+        }
+
+        Assert.NotNull(appSettingsPath);
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(appSettingsPath!));
+        var root = doc.RootElement;
+
+        var allowedHosts = root.GetProperty("AllowedHosts").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(allowedHosts));
+        Assert.NotEqual("*", allowedHosts!.Trim());
+        Assert.DoesNotContain(
+            allowedHosts.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+            host => host == "*");
+
+        var defaultConnection = root
+            .GetProperty("ConnectionStrings")
+            .GetProperty("DefaultConnection")
+            .GetString();
+        Assert.False(string.IsNullOrWhiteSpace(defaultConnection));
+        Assert.DoesNotContain("TrustServerCertificate=True", defaultConnection!, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Encrypt=True", defaultConnection!, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("TrustServerCertificate=False", defaultConnection!, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public async Task ClamAvScanner_StreamsInstreamProtocolAndDetectsInfectedPayload()
     {
@@ -3112,6 +3356,113 @@ public sealed class SecurityHardeningTests
     {
         public override Task<AuthenticationState> GetAuthenticationStateAsync() =>
             Task.FromResult(new AuthenticationState(user));
+    }
+
+    private static byte[] BuildValidRgbPng(int width, int height, byte r, byte g, byte b)
+    {
+        using var ms = new MemoryStream();
+        ms.Write([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+
+        var ihdr = new byte[13];
+        BinaryPrimitives.WriteUInt32BigEndian(ihdr.AsSpan(0, 4), (uint)width);
+        BinaryPrimitives.WriteUInt32BigEndian(ihdr.AsSpan(4, 4), (uint)height);
+        ihdr[8] = 8; // bit depth
+        ihdr[9] = 2; // RGB
+        WriteValidCrcPngChunk(ms, "IHDR", ihdr);
+
+        using var rawStream = new MemoryStream();
+        for (int y = 0; y < height; y++)
+        {
+            rawStream.WriteByte(0); // filter None
+            for (int x = 0; x < width; x++)
+            {
+                rawStream.WriteByte(r);
+                rawStream.WriteByte(g);
+                rawStream.WriteByte(b);
+            }
+        }
+
+        using var compressed = new MemoryStream();
+        using (var zlib = new ZLibStream(compressed, CompressionLevel.Fastest, leaveOpen: true))
+        {
+            rawStream.Position = 0;
+            rawStream.CopyTo(zlib);
+        }
+
+        WriteValidCrcPngChunk(ms, "IDAT", compressed.ToArray());
+        WriteValidCrcPngChunk(ms, "IEND", []);
+        return ms.ToArray();
+    }
+
+    private static byte[] BuildOversizedPngHeaderOnly(int width, int height)
+    {
+        using var ms = new MemoryStream();
+        ms.Write([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+
+        var ihdr = new byte[13];
+        BinaryPrimitives.WriteUInt32BigEndian(ihdr.AsSpan(0, 4), (uint)width);
+        BinaryPrimitives.WriteUInt32BigEndian(ihdr.AsSpan(4, 4), (uint)height);
+        ihdr[8] = 8; // bit depth
+        ihdr[9] = 2; // RGB
+        WriteValidCrcPngChunk(ms, "IHDR", ihdr);
+        WriteValidCrcPngChunk(ms, "IDAT", [0x78, 0x9C, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01]);
+        WriteValidCrcPngChunk(ms, "IEND", []);
+        return ms.ToArray();
+    }
+
+    private static void WriteValidCrcPngChunk(Stream s, string type, byte[] data)
+    {
+        Span<byte> len = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(len, (uint)data.Length);
+        s.Write(len);
+        var typeBytes = Encoding.ASCII.GetBytes(type);
+        s.Write(typeBytes);
+        s.Write(data);
+
+        uint crc = 0xFFFFFFFFu;
+        foreach (var b in typeBytes) crc = UpdatePngCrc(crc, b);
+        foreach (var b in data) crc = UpdatePngCrc(crc, b);
+        crc ^= 0xFFFFFFFFu;
+
+        Span<byte> crcBytes = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(crcBytes, crc);
+        s.Write(crcBytes);
+    }
+
+    private static uint UpdatePngCrc(uint crc, byte b)
+    {
+        crc ^= b;
+        for (int i = 0; i < 8; i++)
+            crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
+        return crc;
+    }
+
+    private sealed class CapturingSensitiveMediaGate : IIntakeSensitiveMediaGate
+    {
+        public List<IntakeSensitiveMediaContext> CapturedContexts { get; } = [];
+
+        public Task<IntakeSensitiveMediaAssessment> EvaluateAsync(
+            ReadOnlyMemory<byte> imageBytes,
+            IntakeSensitiveMediaContext context,
+            CancellationToken cancellationToken = default)
+        {
+            CapturedContexts.Add(context);
+            return Task.FromResult(new IntakeSensitiveMediaAssessment(
+                SensitiveMediaDecision.SafeForTextAnalysis,
+                "captured_safe"));
+        }
+    }
+
+    private sealed class NoOpEvidenceService : IEvidenceService
+    {
+        public Task<Evidence> UploadAsync(EvidenceUploadRequest request, Guid reporterId) =>
+            throw new NotSupportedException();
+        public Task<List<Evidence>> GetByCaseIdAsync(Guid cyberCaseId, Guid reporterId) =>
+            Task.FromResult(new List<Evidence>());
+        public Task<bool> DiscloseToOfficerAsync(Guid evidenceId, Guid reporterId) =>
+            Task.FromResult(false);
+        public Task<EvidenceRevision> UploadRevisionAsync(EvidenceRevisionUploadRequest request, Guid reporterId) =>
+            throw new NotSupportedException();
     }
 
     private sealed class FakeWebHostEnvironment : IWebHostEnvironment
