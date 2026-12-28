@@ -2,6 +2,7 @@ using ACCP.Application.Auditing;
 using ACCP.Domain.Enums;
 using ACCP.Infrastructure.Data;
 using ACCP.Infrastructure.Identity;
+using ACCP.Web.Security;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
@@ -23,8 +24,8 @@ namespace ACCP.Web.Pages.Account;
 [RequestSizeLimit(16 * 1024)]
 public sealed class LoginTwoFactorModel : PageModel
 {
-    private const string PendingCookieName = "ACCP.PendingTwoFactor";
     private const string PendingPurpose = "ACCP.Login.PendingTwoFactor.v1";
+    private static readonly TimeSpan PendingLifetime = TimeSpan.FromMinutes(5);
     private readonly SignInManager<ApplicationUser> _signInManager;
     private readonly UserManager<ApplicationUser> _userManager;
     private readonly AccpDbContext _db;
@@ -61,8 +62,11 @@ public sealed class LoginTwoFactorModel : PageModel
         var protector = context.RequestServices.GetRequiredService<IDataProtectionProvider>()
             .CreateProtector(PendingPurpose).ToTimeLimitedDataProtector();
         var payload = JsonSerializer.Serialize(new PendingLogin(user.Id, user.SecurityStamp, rememberMe));
-        context.Response.Cookies.Append(PendingCookieName, protector.Protect(payload, TimeSpan.FromMinutes(5)),
-            PendingCookieOptions(context));
+        StaffTwoFactorFlow.AppendHelperCookie(
+            context,
+            StaffTwoFactorFlow.PendingTwoFactorCookieBaseName,
+            protector.Protect(payload, PendingLifetime),
+            PendingLifetime);
     }
 
     public async Task<IActionResult> OnGetAsync(string? returnUrl = null)
@@ -215,7 +219,11 @@ public sealed class LoginTwoFactorModel : PageModel
             return null;
         }
         PendingLogin? pending = null;
-        if (Request.Cookies.TryGetValue(PendingCookieName, out var protectedState))
+        if (StaffTwoFactorFlow.TryGetHelperCookie(
+                HttpContext,
+                StaffTwoFactorFlow.PendingTwoFactorCookieBaseName,
+                out var protectedState) &&
+            !string.IsNullOrWhiteSpace(protectedState))
         {
             try
             {
@@ -269,18 +277,10 @@ public sealed class LoginTwoFactorModel : PageModel
         await HttpContext.SignOutAsync(IdentityConstants.TwoFactorUserIdScheme);
     }
 
-    private void DeleteBoundCookie()
-    {
-        var options = PendingCookieOptions(HttpContext);
-        options.MaxAge = TimeSpan.Zero;
-        Response.Cookies.Delete(PendingCookieName, options);
-    }
-
-    private static CookieOptions PendingCookieOptions(HttpContext context) => new()
-    {
-        HttpOnly = true, Secure = context.Request.IsHttps, SameSite = SameSiteMode.Strict,
-        Path = "/", IsEssential = true, MaxAge = TimeSpan.FromMinutes(5)
-    };
+    private void DeleteBoundCookie() =>
+        StaffTwoFactorFlow.DeleteHelperCookie(
+            HttpContext,
+            StaffTwoFactorFlow.PendingTwoFactorCookieBaseName);
 
     private sealed record PendingLogin(Guid UserId, string SecurityStamp, bool RememberMe);
 

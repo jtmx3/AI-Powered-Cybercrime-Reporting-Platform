@@ -4,6 +4,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Xml.Linq;
 using ACCP.Application.Auditing;
 using ACCP.Application.Chat;
 using ACCP.Application.EvidenceManagement;
@@ -17,6 +18,7 @@ using ACCP.Infrastructure.Services;
 using ACCP.Web.Security;
 using ACCP.Web.Services.Chat;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.DataProtection.XmlEncryption;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
@@ -109,7 +111,11 @@ public sealed class SecurityHardeningTests
         Assert.True(crypto.IsEncryptedString(encrypted));
         Assert.DoesNotContain("ابتزازي", encrypted);
         Assert.Equal(message, crypto.DecryptString(encrypted, AesGcmDataEncryptionService.DatabaseFieldPurpose));
-        Assert.Equal("legacy-row", crypto.DecryptString("legacy-row", AesGcmDataEncryptionService.DatabaseFieldPurpose));
+        Assert.Throws<CryptographicException>(() =>
+            crypto.DecryptString("legacy-row", AesGcmDataEncryptionService.DatabaseFieldPurpose));
+
+        var legacyCrypto = new AesGcmDataEncryptionService(kms, allowLegacyPlaintextRead: true);
+        Assert.Equal("legacy-row", legacyCrypto.DecryptString("legacy-row", AesGcmDataEncryptionService.DatabaseFieldPurpose));
     }
 
     [Fact]
@@ -2868,6 +2874,195 @@ public sealed class SecurityHardeningTests
         Assert.DoesNotContain("TrustServerCertificate=True", defaultConnection!, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Encrypt=True", defaultConnection!, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("TrustServerCertificate=False", defaultConnection!, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // --- Batch 3 Security Hardening: M-07, M-08, M-04, M-06 ---
+
+    [Fact]
+    public void StaffTwoFactorFlow_HelperCookies_EnforceHostPrefixAndSecureOutsideDevelopment()
+    {
+        var prodServices = new ServiceCollection()
+            .AddSingleton<IWebHostEnvironment>(new FakeWebHostEnvironment { EnvironmentName = Environments.Production })
+            .BuildServiceProvider();
+
+        var prodHttp = new DefaultHttpContext { RequestServices = prodServices };
+        prodHttp.Request.Scheme = "http"; // Request.IsHttps == false
+
+        foreach (var baseName in new[]
+        {
+            StaffTwoFactorFlow.StaffEnrollmentCookieBaseName,
+            StaffTwoFactorFlow.PendingTwoFactorCookieBaseName,
+            StaffTwoFactorFlow.TwoFactorEnrollmentCookieBaseName
+        })
+        {
+            var cookieName = StaffTwoFactorFlow.GetHelperCookieName(prodHttp, baseName);
+            Assert.Equal("__Host-" + baseName, cookieName);
+
+            var options = StaffTwoFactorFlow.CreateHelperCookieOptions(prodHttp, TimeSpan.FromMinutes(5));
+            Assert.True(options.Secure);
+            Assert.True(options.HttpOnly);
+            Assert.Equal(SameSiteMode.Strict, options.SameSite);
+            Assert.Equal("/", options.Path);
+            Assert.Null(options.Domain);
+            Assert.True(options.IsEssential);
+        }
+
+        // Verify Development allows non-__Host- names and honors Request.IsHttps for local HTTP development.
+        var devServices = new ServiceCollection()
+            .AddSingleton<IWebHostEnvironment>(new FakeWebHostEnvironment { EnvironmentName = Environments.Development })
+            .BuildServiceProvider();
+
+        var devHttp = new DefaultHttpContext { RequestServices = devServices };
+        devHttp.Request.Scheme = "http";
+
+        Assert.Equal(
+            StaffTwoFactorFlow.PendingTwoFactorCookieBaseName,
+            StaffTwoFactorFlow.GetHelperCookieName(devHttp, StaffTwoFactorFlow.PendingTwoFactorCookieBaseName));
+        var devOptions = StaffTwoFactorFlow.CreateHelperCookieOptions(devHttp, TimeSpan.FromMinutes(5));
+        Assert.False(devOptions.Secure);
+        Assert.True(devOptions.HttpOnly);
+        Assert.Equal(SameSiteMode.Strict, devOptions.SameSite);
+    }
+
+    [Fact]
+    public void KmsDataProtectionXmlEncryptor_EncryptsKeyElementAsCiphertextAndRoundTrips()
+    {
+        using var kms = new EnvironmentKeyManagementService(RandomNumberGenerator.GetBytes(32));
+        var services = new ServiceCollection()
+            .AddSingleton<ISecretKeyProvider>(kms)
+            .BuildServiceProvider();
+
+        var plaintextDescriptor = new XElement(
+            "descriptor",
+            new XElement("encryption", new XAttribute("algorithm", "AES_256_CBC")),
+            new XElement("validation", new XAttribute("algorithm", "HMACSHA256")),
+            new XElement("masterKey",
+                new XElement("value", "SUPER_SECRET_DATAPROTECTION_KEY_MATERIAL_999")));
+
+        var encryptor = new KmsDataProtectionXmlEncryptor(kms);
+        var encryptedInfo = encryptor.Encrypt(plaintextDescriptor);
+
+        Assert.Equal(typeof(KmsDataProtectionXmlDecryptor), encryptedInfo.DecryptorType);
+
+        var encryptedXml = encryptedInfo.EncryptedElement.ToString();
+        Assert.DoesNotContain("masterKey", encryptedXml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("SUPER_SECRET_DATAPROTECTION_KEY_MATERIAL_999", encryptedXml, StringComparison.Ordinal);
+        Assert.Contains("enc:v1:", encryptedXml, StringComparison.Ordinal);
+
+        // Instantiate via ActivatorUtilities the same way ASP.NET Core DataProtection activates IXmlDecryptor.
+        var decryptor = (IXmlDecryptor)ActivatorUtilities.CreateInstance(services, encryptedInfo.DecryptorType);
+        var decryptedDescriptor = decryptor.Decrypt(encryptedInfo.EncryptedElement);
+
+        Assert.True(XNode.DeepEquals(plaintextDescriptor, decryptedDescriptor));
+    }
+
+    [Fact]
+    public void AesGcmDataEncryptionService_FailsClosedOnUnprefixedPlaintextUnlessOptedIn()
+    {
+        using var kms = new EnvironmentKeyManagementService(RandomNumberGenerator.GetBytes(32));
+
+        var defaultStrict = new AesGcmDataEncryptionService(kms);
+        Assert.False(defaultStrict.AllowLegacyPlaintextRead);
+
+        var emptyConfig = new ConfigurationBuilder().Build();
+        Assert.False(new AesGcmDataEncryptionService(kms, emptyConfig).AllowLegacyPlaintextRead);
+
+        var optInConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [AesGcmDataEncryptionService.AllowLegacyPlaintextReadConfigKey] = "true"
+            })
+            .Build();
+        Assert.True(new AesGcmDataEncryptionService(kms, optInConfig).AllowLegacyPlaintextRead);
+
+        // Default fail-closed: unprefixed plaintext throws CryptographicException.
+        Assert.Throws<CryptographicException>(() =>
+            defaultStrict.DecryptString("unencrypted-legacy-text", AesGcmDataEncryptionService.DatabaseFieldPurpose));
+
+        var rawBytes = Encoding.UTF8.GetBytes("unencrypted-legacy-file-bytes");
+        Assert.Throws<CryptographicException>(() =>
+            defaultStrict.DecryptBytes(rawBytes, AesGcmDataEncryptionService.EvidenceFilePurpose));
+
+        // Empty inputs remain safe empty outputs.
+        Assert.Equal(string.Empty, defaultStrict.DecryptString(string.Empty, AesGcmDataEncryptionService.DatabaseFieldPurpose));
+        Assert.Empty(defaultStrict.DecryptBytes(ReadOnlySpan<byte>.Empty, AesGcmDataEncryptionService.EvidenceFilePurpose));
+
+        // Explicit opt-in allows reading legacy unprefixed plaintext.
+        var legacyOptIn = new AesGcmDataEncryptionService(kms, allowLegacyPlaintextRead: true);
+        Assert.Equal(
+            "unencrypted-legacy-text",
+            legacyOptIn.DecryptString("unencrypted-legacy-text", AesGcmDataEncryptionService.DatabaseFieldPurpose));
+        Assert.Equal(
+            rawBytes,
+            legacyOptIn.DecryptBytes(rawBytes, AesGcmDataEncryptionService.EvidenceFilePurpose));
+    }
+
+    [Fact]
+    public async Task AuditService_ConcurrentSqliteWritesRemainIntact_AndSqlServerAppLockCodesValidated()
+    {
+        // 1. Verify SQL Server sp_getapplock return-code validation semantics.
+        AuditService.ValidateSqlServerAppLockResult(0); // granted synchronously
+        AuditService.ValidateSqlServerAppLockResult(1); // granted after wait
+
+        Assert.Throws<InvalidOperationException>(() => AuditService.ValidateSqlServerAppLockResult(-1));   // timeout
+        Assert.Throws<InvalidOperationException>(() => AuditService.ValidateSqlServerAppLockResult(-2));   // canceled
+        Assert.Throws<InvalidOperationException>(() => AuditService.ValidateSqlServerAppLockResult(-3));   // deadlock victim
+        Assert.Throws<InvalidOperationException>(() => AuditService.ValidateSqlServerAppLockResult(-999)); // parameter/call error
+
+        // 2. Verify concurrent SQLite audit writes serialize cleanly via fallback lock and produce an intact chain.
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+
+        using var kms = new EnvironmentKeyManagementService(RandomNumberGenerator.GetBytes(32));
+        var crypto = new AesGcmDataEncryptionService(kms);
+        var dbOptions = new DbContextOptionsBuilder<AccpDbContext>()
+            .UseSqlite(connection)
+            .ReplaceService<IModelCacheKeyFactory, AccpModelCacheKeyFactory>()
+            .EnableServiceProviderCaching(false)
+            .Options;
+
+        var services = new ServiceCollection();
+        services.AddSingleton<ISecretKeyProvider>(kms);
+        services.AddSingleton<IDataEncryptionService>(crypto);
+        services.AddSingleton<IPiiMaskingService, PiiMaskingService>();
+        services.AddScoped<AccpDbContext>(sp =>
+            new EncryptedSqliteTestContext(dbOptions, sp.GetRequiredService<IDataEncryptionService>()));
+        services.AddScoped<IAuditService, AuditService>();
+
+        await using var provider = services.BuildServiceProvider();
+
+        await using (var initScope = provider.CreateAsyncScope())
+        {
+            await initScope.ServiceProvider.GetRequiredService<AccpDbContext>().Database.EnsureCreatedAsync();
+        }
+
+        const int concurrentWrites = 8;
+        var tasks = Enumerable.Range(0, concurrentWrites).Select(async index =>
+        {
+            await using var scope = provider.CreateAsyncScope();
+            var audit = scope.ServiceProvider.GetRequiredService<IAuditService>();
+            return await audit.WriteAsync(new AuditLogRequest
+            {
+                Action = AuditAction.EvidenceViewed,
+                ActorRole = IdentityRoles.Officer,
+                EntityType = nameof(Evidence),
+                EntityId = Guid.NewGuid(),
+                Description = $"عملية تدقيق متزامنة رقم {index}",
+                CorrelationId = $"conc-{index}",
+                IsSuccessful = true
+            });
+        });
+
+        var written = await Task.WhenAll(tasks);
+        Assert.Equal(concurrentWrites, written.Length);
+        Assert.All(written, entry => Assert.StartsWith(AuditHashChain.SealPrefix, entry.CorrelationId));
+
+        await using var verifyScope = provider.CreateAsyncScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+        var integrity = await new AuditIntegrityService(verifyDb, kms).VerifyChainAsync();
+        Assert.True(integrity.IsIntact);
+        Assert.Equal(concurrentWrites, integrity.VerifiedSealedCount);
+        Assert.Equal(0, integrity.LegacyUnsealedCount);
     }
 
     [Fact]

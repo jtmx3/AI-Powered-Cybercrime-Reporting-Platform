@@ -3,6 +3,7 @@ using System.Net;
 using System.Security.Authentication;
 using System.Security.Claims;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading.RateLimiting;
 using ACCP.Application.Auditing;
@@ -22,6 +23,7 @@ using ACCP.Web.Services.Chat;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
@@ -198,14 +200,42 @@ builder.Services.AddScoped<
     INotificationService,
     ACCP.Web.Security.AuthorizedNotificationService>();
 
-// حفظ مفاتيح DataProtection خارج wwwroot مع عزل اسم التطبيق.
+// حفظ مفاتيح DataProtection خارج wwwroot مع عزل اسم التطبيق وتشفير المفاتيح المخزنة على القرص (M-08).
 var dataProtectionKeysDir = new DirectoryInfo(
     Path.Combine(builder.Environment.ContentRootPath, "App_Data", "DataProtectionKeys"));
 dataProtectionKeysDir.Create();
 
-builder.Services.AddDataProtection()
+var dataProtectionBuilder = builder.Services.AddDataProtection()
     .SetApplicationName("WATHIQ.ACCP")
     .PersistKeysToFileSystem(dataProtectionKeysDir);
+
+var dpCertPath = (builder.Configuration["Security:DataProtection:CertificatePath"] ?? string.Empty).Trim();
+var dpUseDpapi = builder.Configuration.GetValue<bool>("Security:DataProtection:UseDpapi");
+if (!string.IsNullOrWhiteSpace(dpCertPath))
+{
+    var dpCertPassword = Environment.GetEnvironmentVariable("ACCP_DATAPROTECTION_CERT_PASSWORD")
+        ?? builder.Configuration["Security:DataProtection:CertificatePassword"];
+    var dpCertificate = X509CertificateLoader.LoadPkcs12FromFile(dpCertPath, dpCertPassword);
+    dataProtectionBuilder.ProtectKeysWithCertificate(dpCertificate);
+}
+else if (dpUseDpapi)
+{
+    if (!OperatingSystem.IsWindows())
+    {
+        throw new PlatformNotSupportedException(
+            "Security:DataProtection:UseDpapi is only supported on Windows. Configure KMS or an X.509 certificate on Linux.");
+    }
+
+    dataProtectionBuilder.ProtectKeysWithDpapi();
+}
+else
+{
+    builder.Services.AddOptions<KeyManagementOptions>()
+        .Configure<ISecretKeyProvider>((options, keyProvider) =>
+        {
+            options.XmlEncryptor = new KmsDataProtectionXmlEncryptor(keyProvider);
+        });
+}
 
 // استعادة كلمة المرور.
 builder.Services.AddOptions<SmtpPasswordResetOptions>()
@@ -591,6 +621,36 @@ app.Logger.LogInformation(
 
 if (!app.Environment.IsDevelopment())
 {
+    // M-04 & M-08: Fail fast at startup outside Development if KMS, AES-256-GCM encryption,
+    // audit sealing, or DataProtection key-at-rest encryption is not active.
+    var keyProvider = app.Services.GetRequiredService<ISecretKeyProvider>();
+    if (!keyProvider.IsProductionKeyConfigured)
+    {
+        throw new InvalidOperationException(
+            "Production KMS key provider (ISecretKeyProvider) must be configured outside Development.");
+    }
+
+    var encryptionService = app.Services.GetRequiredService<IDataEncryptionService>();
+    if (encryptionService is AesGcmDataEncryptionService aesEncryption &&
+        aesEncryption.AllowLegacyPlaintextRead)
+    {
+        app.Logger.LogWarning(
+            "ACCP Security Warning (M-04): Security:Encryption:AllowLegacyPlaintextRead is enabled outside Development. " +
+            "Disable it as soon as legacy plaintext migration completes.");
+    }
+
+    var keyManagementOptions = app.Services.GetRequiredService<IOptions<KeyManagementOptions>>().Value;
+    if (keyManagementOptions.XmlEncryptor is null)
+    {
+        throw new InvalidOperationException(
+            "DataProtection key encryption at rest (XmlEncryptor) must be configured outside Development.");
+    }
+
+    using (var diVerifyScope = app.Services.CreateScope())
+    {
+        _ = diVerifyScope.ServiceProvider.GetRequiredService<IAuditService>();
+    }
+
     var configuredAllowedHosts = (app.Configuration["AllowedHosts"] ?? string.Empty).Trim();
     if (string.IsNullOrWhiteSpace(configuredAllowedHosts) ||
         configuredAllowedHosts

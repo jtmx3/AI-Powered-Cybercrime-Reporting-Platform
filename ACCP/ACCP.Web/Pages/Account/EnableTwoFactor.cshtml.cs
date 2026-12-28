@@ -29,7 +29,6 @@ namespace ACCP.Web.Pages.Account;
 [RequestSizeLimit(16 * 1024)]
 public sealed class EnableTwoFactorModel : PageModel
 {
-    private const string EnrollmentCookie = "ACCP.TwoFactorEnrollment";
     private const string EnrollmentPurpose = "ACCP.Account.TwoFactorEnrollment.v1";
     private readonly CaseAuthorizationService _authorization;
     private readonly SignInManager<ApplicationUser> _signInManager;
@@ -364,14 +363,22 @@ public sealed class EnableTwoFactorModel : PageModel
     private void StartEnrollment(ApplicationUser user)
     {
         var enrollment = new Enrollment(user.Id, user.SecurityStamp!, _users.GenerateNewAuthenticatorKey());
-        Response.Cookies.Append(EnrollmentCookie,
-            Protector().Protect(JsonSerializer.Serialize(enrollment), StaffTwoFactorFlow.EnrollmentLifetime), CookieOptions());
+        StaffTwoFactorFlow.AppendHelperCookie(
+            HttpContext,
+            StaffTwoFactorFlow.TwoFactorEnrollmentCookieBaseName,
+            Protector().Protect(JsonSerializer.Serialize(enrollment), StaffTwoFactorFlow.EnrollmentLifetime),
+            StaffTwoFactorFlow.EnrollmentLifetime);
         ShowEnrollment(user, enrollment);
     }
 
     private Enrollment? ReadEnrollment(ApplicationUser user)
     {
-        if (!Request.Cookies.TryGetValue(EnrollmentCookie, out var value)) return null;
+        if (!StaffTwoFactorFlow.TryGetHelperCookie(
+                HttpContext,
+                StaffTwoFactorFlow.TwoFactorEnrollmentCookieBaseName,
+                out var value) ||
+            string.IsNullOrWhiteSpace(value))
+            return null;
         try
         {
             var enrollment = JsonSerializer.Deserialize<Enrollment>(Protector().Unprotect(value));
@@ -423,18 +430,10 @@ public sealed class EnableTwoFactorModel : PageModel
         HttpContext.RequestServices.GetRequiredService<IDataProtectionProvider>()
             .CreateProtector(EnrollmentPurpose).ToTimeLimitedDataProtector();
 
-    private CookieOptions CookieOptions() => new()
-    {
-        HttpOnly = true, Secure = Request.IsHttps, SameSite = SameSiteMode.Strict,
-        Path = "/", IsEssential = true, MaxAge = StaffTwoFactorFlow.EnrollmentLifetime
-    };
-
-    private void DeleteEnrollment()
-    {
-        var options = CookieOptions();
-        options.MaxAge = TimeSpan.Zero;
-        Response.Cookies.Delete(EnrollmentCookie, options);
-    }
+    private void DeleteEnrollment() =>
+        StaffTwoFactorFlow.DeleteHelperCookie(
+            HttpContext,
+            StaffTwoFactorFlow.TwoFactorEnrollmentCookieBaseName);
 
     private void PrepareResponse()
     {

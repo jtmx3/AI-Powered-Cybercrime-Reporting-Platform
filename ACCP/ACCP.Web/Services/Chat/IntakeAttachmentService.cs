@@ -263,8 +263,7 @@ public sealed class IntakeAttachmentService : IIntakeAttachmentService
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var plainBytes = _encryptionService is not null &&
-                             _encryptionService.IsEncryptedPayload(attachment.Data)
+            var plainBytes = _encryptionService is not null
                 ? _encryptionService.DecryptBytes(
                     attachment.Data,
                     AesGcmDataEncryptionService.IntakeAttachmentPurpose)
@@ -390,7 +389,7 @@ public sealed class IntakeAttachmentService : IIntakeAttachmentService
         {
             try
             {
-                var plainBytes = _encryptionService is not null && _encryptionService.IsEncryptedPayload(item.Data)
+                var plainBytes = _encryptionService is not null
                     ? _encryptionService.DecryptBytes(item.Data, AesGcmDataEncryptionService.IntakeAttachmentPurpose)
                     : item.Data;
 

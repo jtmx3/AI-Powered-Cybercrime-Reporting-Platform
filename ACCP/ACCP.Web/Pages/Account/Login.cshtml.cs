@@ -73,15 +73,9 @@ public class LoginModel : PageModel
         await ClearPendingLoginAsync();
         StaffTwoFactorFlow.ClearEnrollment(HttpContext);
 
-        Response.Cookies.Delete(
-            "ACCP.TwoFactorEnrollment",
-            new CookieOptions
-            {
-                Path = "/",
-                HttpOnly = true,
-                Secure = Request.IsHttps,
-                SameSite = SameSiteMode.Strict
-            });
+        StaffTwoFactorFlow.DeleteHelperCookie(
+            HttpContext,
+            StaffTwoFactorFlow.TwoFactorEnrollmentCookieBaseName);
 
         if (!ModelState.IsValid)
         {
@@ -417,15 +411,9 @@ public class LoginModel : PageModel
 
     private async Task ClearPendingLoginAsync()
     {
-        Response.Cookies.Delete(
-            "ACCP.PendingTwoFactor",
-            new CookieOptions
-            {
-                Path = "/",
-                HttpOnly = true,
-                Secure = Request.IsHttps,
-                SameSite = SameSiteMode.Strict
-            });
+        StaffTwoFactorFlow.DeleteHelperCookie(
+            HttpContext,
+            StaffTwoFactorFlow.PendingTwoFactorCookieBaseName);
 
         await HttpContext.SignOutAsync(
             IdentityConstants.TwoFactorUserIdScheme);
