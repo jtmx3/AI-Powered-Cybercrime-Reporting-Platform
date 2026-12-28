@@ -179,7 +179,8 @@ public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             }
         }
 
-        // 3. Inspect assistant output for prompt leakage or unauthorized legal advice.
+        // 3. Inspect assistant output for prompt leakage, unauthorized legal advice,
+        //    Markdown image exfiltration, external URLs, and accidentally echoed PII.
         var outputCheck = _guard.InspectAssistantReply(reply);
         if (!outputCheck.IsAllowed)
         {
@@ -190,6 +191,12 @@ public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
 
             throw new InvalidOperationException(
                 outputCheck.UserFacingMessage ?? "تم إيقاف رد المساعد لمخالفته سياسات الأمان.");
+        }
+
+        if (outputCheck.SanitizedMessage is not null &&
+            !string.Equals(outputCheck.SanitizedMessage, reply.Message, StringComparison.Ordinal))
+        {
+            reply = reply with { Message = outputCheck.SanitizedMessage };
         }
 
         return reply;

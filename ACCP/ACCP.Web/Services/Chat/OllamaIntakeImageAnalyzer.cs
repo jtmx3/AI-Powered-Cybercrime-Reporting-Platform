@@ -3,8 +3,9 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Text.RegularExpressions;
 using ACCP.Application.Chat;
+using ACCP.Application.Security;
+using ACCP.Infrastructure.Security;
 using Microsoft.Extensions.Options;
 
 namespace ACCP.Web.Services.Chat;
@@ -35,15 +36,18 @@ public sealed partial class OllamaIntakeImageAnalyzer : IIntakeImageAnalyzer
     private readonly HttpClient _httpClient;
     private readonly OllamaAssistantOptions _options;
     private readonly ILogger<OllamaIntakeImageAnalyzer> _logger;
+    private readonly IPiiMaskingService _piiMasking;
 
     public OllamaIntakeImageAnalyzer(
         HttpClient httpClient,
         IOptions<OllamaAssistantOptions> options,
-        ILogger<OllamaIntakeImageAnalyzer> logger)
+        ILogger<OllamaIntakeImageAnalyzer> logger,
+        IPiiMaskingService? piiMasking = null)
     {
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _piiMasking = piiMasking ?? new PiiMaskingService();
     }
 
     public async Task<string?> AnalyzeAsync(
@@ -180,7 +184,7 @@ public sealed partial class OllamaIntakeImageAnalyzer : IIntakeImageAnalyzer
                 if (IsSensitiveContentRefusal(result))
                     return IntakeSensitiveMediaConstants.VisionRefusalSentinel;
 
-                result = RedactSensitiveVisionOutput(result);
+                result = _piiMasking.MaskSensitiveText(result);
                 return result.Length > MaximumAnalysisCharacters
                     ? result[..MaximumAnalysisCharacters]
                     : result;
@@ -214,25 +218,6 @@ public sealed partial class OllamaIntakeImageAnalyzer : IIntakeImageAnalyzer
 
         return refusalMarkers.Any(marker => text.Contains(marker, StringComparison.OrdinalIgnoreCase));
     }
-
-    private static string RedactSensitiveVisionOutput(string text)
-    {
-        // Deterministically redact OTP / verification codes, card numbers, and explicit passwords
-        // even if the vision model echoed them from a screenshot.
-        var redacted = OtpCodeRegex().Replace(text, "$1 [رمز تحقق محجوب]");
-        redacted = CardNumberRegex().Replace(redacted, "[رقم بطاقة محجوب]");
-        redacted = ExplicitPasswordRegex().Replace(redacted, "$1: [محجوب]");
-        return redacted;
-    }
-
-    [GeneratedRegex(@"(?i)((?:رمز\s*(?:التحقق|التفعيل|التأكيد|الدخول|سري|PIN|OTP)|كود\s*(?:التحقق|التفعيل)|الرقم\s*السري|الرمز|رمز|الكود|كود|OTP|PIN|verification\s*code|passcode)(?:[\s:=()\[\]«»""'\-]|(?:هو|مخفي|محجوب|سري|مؤقت|OTP|PIN)){1,20})([0-9٠-٩]{4,8})(?!\d)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
-    private static partial Regex OtpCodeRegex();
-
-    [GeneratedRegex(@"(?<!\d)(?:\d[ -]?){13,19}(?!\d)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
-    private static partial Regex CardNumberRegex();
-
-    [GeneratedRegex(@"(?i)(كلمة\s*المرور|الرقم\s*السري|password|passwd)\s*[:=]\s*\S+", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
-    private static partial Regex ExplicitPasswordRegex();
 
     private static async Task<string> ReadBoundedResponseTextAsync(
         HttpContent content,

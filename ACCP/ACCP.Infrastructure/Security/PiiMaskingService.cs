@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 using ACCP.Application.Security;
 
@@ -6,9 +7,13 @@ namespace ACCP.Infrastructure.Security;
 /// <summary>
 /// Redacts high-risk PII and credentials (emails, phone numbers, national IDs,
 /// payment card numbers, IBANs, bearer/API tokens, and OTPs) before logging or AI processing.
+/// Supports ASCII, Arabic-Indic (٠-٩), and Extended Arabic-Indic (۰-۹) numerals,
+/// Arabic-adjacent emails, spaced/hyphenated IBANs, and fail-closed timeout handling.
 /// </summary>
 public sealed partial class PiiMaskingService : IPiiMaskingService
 {
+    public const string TimeoutFallbackRedaction = "[REDACTED_TEXT]";
+
     public string MaskSensitiveText(string? input)
     {
         if (string.IsNullOrEmpty(input))
@@ -16,37 +21,53 @@ public sealed partial class PiiMaskingService : IPiiMaskingService
             return string.Empty;
         }
 
-        var text = input;
-
-        // 1. Bearer tokens / Brevo / OpenAI / generic API keys.
-        text = SecretTokenRegex().Replace(text, "[REDACTED_TOKEN]");
-
-        // 2. Payment card numbers (13-19 digits, optional spaces/hyphens, Luhn verified).
-        text = CardCandidateRegex().Replace(text, match =>
+        try
         {
-            var digits = new string(match.Value.Where(char.IsDigit).ToArray());
-            return digits.Length is >= 13 and <= 19 && PassesLuhn(digits)
-                ? "[REDACTED_CARD]"
-                : match.Value;
-        });
+            var text = input;
 
-        // 3. IBAN numbers (including Jordan JOxx...).
-        text = IbanRegex().Replace(text, "[REDACTED_IBAN]");
+            // 1. Bearer tokens / Brevo / OpenAI / generic API keys.
+            text = SecretTokenRegex().Replace(text, "[REDACTED_TOKEN]");
 
-        // 4. Email addresses.
-        text = EmailRegex().Replace(text, match => MaskEmail(match.Value) ?? "[REDACTED_EMAIL]");
+            // 2. IBAN numbers (including Jordan JOxx..., compact or space/hyphen-grouped)
+            //    run BEFORE card-number scanning so digit groups inside spaced IBANs are not partially eaten.
+            text = IbanRegex().Replace(text, match =>
+                IsPlausibleIban(match.Value) ? "[REDACTED_IBAN]" : match.Value);
 
-        // 5. Jordanian & international phone numbers (preserving GUIDs and case numbers).
-        text = PhoneRegex().Replace(text, "[REDACTED_PHONE]");
+            // 3. Payment card numbers (13-19 ASCII or Arabic-Indic digits, optional spaces/hyphens, Luhn verified),
+            //    excluding ISO date-time stamps such as "2026-12-23 162243" in screenshot filenames.
+            text = CardCandidateRegex().Replace(text, match =>
+            {
+                if (LooksLikeIsoDateTimeStamp(match.Value))
+                {
+                    return match.Value;
+                }
 
-        // 6. Explicit password / OTP / PIN disclosures in text (with or without ':'/'=').
-        text = SecretFieldRegex().Replace(text, "$1: [REDACTED_SECRET]");
-        text = OtpWhitespaceRegex().Replace(text, "$1[REDACTED_SECRET]");
+                var digits = ExtractAsciiDigits(match.Value);
+                return digits.Length is >= 13 and <= 19 && PassesLuhn(digits)
+                    ? "[REDACTED_CARD]"
+                    : match.Value;
+            });
 
-        // 7. 10-digit national IDs when not part of a case number or GUID.
-        text = NationalIdRegex().Replace(text, "[REDACTED_ID]");
+            // 4. Email addresses (including emails directly adjacent to Arabic text).
+            text = EmailRegex().Replace(text, match => MaskEmail(match.Value) ?? "[REDACTED_EMAIL]");
 
-        return text;
+            // 5. Jordanian & international phone numbers (ASCII & Arabic-Indic digits).
+            text = PhoneRegex().Replace(text, "[REDACTED_PHONE]");
+
+            // 6. Explicit password / OTP / PIN disclosures in text (with or without ':'/'=').
+            text = SecretFieldRegex().Replace(text, "$1: [REDACTED_SECRET]");
+            text = OtpWhitespaceRegex().Replace(text, "$1[REDACTED_SECRET]");
+
+            // 7. 10-digit national IDs (ASCII & Arabic-Indic digits) when not part of a case number or GUID.
+            text = NationalIdRegex().Replace(text, "[REDACTED_ID]");
+
+            return text;
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            // Fail closed on regex timeout rather than crashing the request or leaking unmasked PII.
+            return TimeoutFallbackRedaction;
+        }
     }
 
     public string? MaskEmail(string? email)
@@ -69,6 +90,62 @@ public sealed partial class PiiMaskingService : IPiiMaskingService
         return $"{visible}***@{domain}";
     }
 
+    private static string ExtractAsciiDigits(string value)
+    {
+        var sb = new StringBuilder(value.Length);
+        foreach (var ch in value)
+        {
+            var digit = ToAsciiDigit(ch);
+            if (digit >= 0)
+            {
+                sb.Append((char)('0' + digit));
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    private static int ToAsciiDigit(char ch) => ch switch
+    {
+        >= '0' and <= '9' => ch - '0',
+        >= '٠' and <= '٩' => ch - '٠',
+        >= '۰' and <= '۹' => ch - '۰',
+        _ => -1
+    };
+
+    private static bool LooksLikeIsoDateTimeStamp(string candidate)
+    {
+        var normalized = new StringBuilder(candidate.Length);
+        foreach (var ch in candidate)
+        {
+            var digit = ToAsciiDigit(ch);
+            normalized.Append(digit >= 0 ? (char)('0' + digit) : ch);
+        }
+
+        return IsoDateTimeStampRegex().IsMatch(normalized.ToString().Trim());
+    }
+
+    private static bool IsPlausibleIban(string candidate)
+    {
+        var alnumCount = 0;
+        var digitCount = 0;
+        foreach (var ch in candidate)
+        {
+            if (ch is ' ' or '-')
+            {
+                continue;
+            }
+
+            alnumCount++;
+            if (ToAsciiDigit(ch) >= 0)
+            {
+                digitCount++;
+            }
+        }
+
+        return alnumCount is >= 15 and <= 34 && digitCount >= 6;
+    }
+
     private static bool PassesLuhn(string digits)
     {
         var sum = 0;
@@ -87,27 +164,30 @@ public sealed partial class PiiMaskingService : IPiiMaskingService
         return sum % 10 == 0;
     }
 
+    [GeneratedRegex(@"^(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])[ T]\d{4,6}$", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    private static partial Regex IsoDateTimeStampRegex();
+
     [GeneratedRegex(@"(?i)\b(?:bearer\s+[A-Za-z0-9\-._~+/]+=*|xkeysib-[A-Za-z0-9\-]+|xsmtpsib-[A-Za-z0-9\-]+|sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,})\b", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex SecretTokenRegex();
 
-    [GeneratedRegex(@"(?<!\w)(?:\d[ -]?){13,19}(?!\w)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    [GeneratedRegex(@"(?<![A-Za-z0-9٠-٩۰-۹])(?:[0-9٠-٩۰-۹][ -]?){13,19}(?![A-Za-z0-9٠-٩۰-۹])", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex CardCandidateRegex();
 
-    [GeneratedRegex(@"(?i)\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    [GeneratedRegex(@"(?i)(?<![A-Za-z0-9])[A-Z]{2}[0-9٠-٩۰-۹]{2}(?:[A-Z0-9٠-٩۰-۹]{11,30}|(?:[ \-][A-Z0-9٠-٩۰-۹]{2,6}){2,8})(?![A-Za-z0-9])", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex IbanRegex();
 
-    [GeneratedRegex(@"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    [GeneratedRegex(@"(?<![A-Za-z0-9._%+\-*])[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}(?![A-Za-z0-9])", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex EmailRegex();
 
-    [GeneratedRegex(@"(?<!\w)(?:\+962|00962|0)7[789]\d{7}(?!\w)|(?<!\w)\+\d{1,3}[\s\-]?\d{7,12}(?!\w)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    [GeneratedRegex(@"(?<![A-Za-z0-9٠-٩۰-۹])(?:\+[9٩۹][6٦۶][2٢۲]|[0٠۰]{2}[9٩۹][6٦۶][2٢۲]|[0٠۰])[7٧۷][789٧٨٩۷۸۹][0-9٠-٩۰-۹]{7}(?![A-Za-z0-9٠-٩۰-۹])|(?<![A-Za-z0-9٠-٩۰-۹])\+[0-9٠-٩۰-۹]{1,3}[ \-]?[0-9٠-٩۰-۹]{7,12}(?![A-Za-z0-9٠-٩۰-۹])", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex PhoneRegex();
 
     [GeneratedRegex(@"(?i)\b(password|passwd|otp|pin|كلمة\s*المرور|الرقم\s*السري|رمز\s*التحقق)\s*[:=]\s*\S+", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex SecretFieldRegex();
 
-    [GeneratedRegex(@"(?i)((?:رمز\s*(?:التحقق|التفعيل|التأكيد|الدخول|سري|PIN|OTP)|كود\s*(?:التحقق|التفعيل)|الرقم\s*السري|الرمز|رمز|الكود|كود|OTP|PIN|verification\s*code|passcode)(?:[\s:=()\[\]«»""'\-]|(?:هو|مخفي|محجوب|سري|مؤقت|OTP|PIN)){1,20})(?:[0-9٠-٩]{4,8})(?!\d)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    [GeneratedRegex(@"(?i)((?:رمز\s*(?:التحقق|التفعيل|التأكيد|الدخول|سري|PIN|OTP)|كود\s*(?:التحقق|التفعيل)|الرقم\s*السري|الرمز|رمز|الكود|كود|OTP|PIN|verification\s*code|passcode)(?:[\s:=()\[\]«»""'\-]|(?:هو|مخفي|محجوب|سري|مؤقت|OTP|PIN)){1,20})(?:[0-9٠-٩۰-۹]{4,8})(?![0-9٠-٩۰-۹])", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex OtpWhitespaceRegex();
 
-    [GeneratedRegex(@"(?<![A-Za-z0-9\-])\d{10}(?![A-Za-z0-9\-])", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    [GeneratedRegex(@"(?<![A-Za-z0-9٠-٩۰-۹\-])[0-9٠-٩۰-۹]{10}(?![A-Za-z0-9٠-٩۰-۹\-])", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex NationalIdRegex();
 }

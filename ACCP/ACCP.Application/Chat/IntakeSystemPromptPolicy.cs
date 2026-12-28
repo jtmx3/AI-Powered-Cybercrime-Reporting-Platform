@@ -34,7 +34,12 @@ public sealed record PromptGuardInspectionResult(
     string? MatchedRule = null,
     string? UserFacingMessage = null)
 {
+    public string? SanitizedMessage { get; init; }
+
     public static PromptGuardInspectionResult Allowed() => new(true);
+
+    public static PromptGuardInspectionResult Allowed(string sanitizedMessage) =>
+        new(true) { SanitizedMessage = sanitizedMessage };
 
     public static PromptGuardInspectionResult Blocked(string rule, string message) =>
         new(false, rule, message);

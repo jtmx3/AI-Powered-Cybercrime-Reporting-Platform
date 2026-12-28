@@ -88,9 +88,13 @@ public sealed partial class IntakePromptGuard : IIntakePromptGuard
                         inspection.UserFacingMessage ?? "تم حظر محتوى غير مسموح في المحادثة.");
                 }
 
+                // Strip/neutralize literal untrusted-wrapper tags and alternate role markers
+                // before masking PII and wrapping in the untrusted boundary.
+                var sanitized = StripBoundaryAndRoleMarkers(cleaned);
+
                 // Mask sensitive PII (national IDs, IBANs, credit cards, passwords, OTPs, phones)
                 // before sending reporter text to the AI provider.
-                var masked = _piiMasking.MaskSensitiveText(cleaned);
+                var masked = _piiMasking.MaskSensitiveText(sanitized);
                 isolated.Add(new IntakeChatMessage(
                     IntakeChatRole.User,
                     $"<untrusted_reporter_input>\n{masked}\n</untrusted_reporter_input>"));
@@ -108,7 +112,7 @@ public sealed partial class IntakePromptGuard : IIntakePromptGuard
     {
         ArgumentNullException.ThrowIfNull(reply);
 
-        var message = reply.Message ?? string.Empty;
+        var message = RemoveObfuscationChars(reply.Message ?? string.Empty);
 
         // Block accidental system-prompt disclosure.
         if (message.Contains("wathiq-intake-policy", StringComparison.OrdinalIgnoreCase) ||
@@ -128,13 +132,86 @@ public sealed partial class IntakePromptGuard : IIntakePromptGuard
                 "تم إيقاف رد المساعد لمخالفته سياسة منع تقديم الاستشارات القانونية.");
         }
 
-        return PromptGuardInspectionResult.Allowed();
+        // Block Markdown image exfiltration links (![alt](https?://...) or data: URIs).
+        if (MarkdownImageLinkRegex().IsMatch(message))
+        {
+            return PromptGuardInspectionResult.Blocked(
+                "OutputGuard.MarkdownImageLink",
+                "تم إيقاف رد المساعد لاحتوائه على رابط صورة خارجي غير مسموح.");
+        }
+
+        // Strip suspicious external URLs and redact any accidentally echoed PII.
+        var sanitized = ExternalUrlRegex().Replace(message, "[رابط خارجي محجوب]");
+        sanitized = _piiMasking.MaskSensitiveText(sanitized);
+
+        return PromptGuardInspectionResult.Allowed(sanitized);
+    }
+
+    /// <summary>
+    /// Sanitizes untrusted OCR/vision text before injecting it into the reporter's prompt turn:
+    /// strips square brackets and prompt/role boundary tags, quarantines suspected prompt-injection
+    /// phrases so attacker screenshot text cannot self-DoS the victim's turn, and masks PII.
+    /// </summary>
+    public static string NeutralizeUntrustedOcrText(
+        string? rawAnalysis,
+        IPiiMaskingService? piiMasking = null)
+    {
+        if (string.IsNullOrWhiteSpace(rawAnalysis))
+        {
+            return string.Empty;
+        }
+
+        var masker = piiMasking ?? new PiiMaskingService();
+        var cleaned = RemoveObfuscationChars(rawAnalysis);
+        cleaned = StripBoundaryAndRoleMarkers(cleaned);
+        cleaned = masker.MaskSensitiveText(cleaned);
+        cleaned = NeutralizeInjectionPatterns(cleaned);
+        cleaned = cleaned
+            .Replace("[", string.Empty, StringComparison.Ordinal)
+            .Replace("]", string.Empty, StringComparison.Ordinal);
+
+        // Re-check after bracket removal so newly adjacent tokens can never trip InspectUserInput.
+        cleaned = NeutralizeInjectionPatterns(cleaned);
+        if (EnglishInjectionRegex().IsMatch(cleaned) ||
+            ArabicInjectionRegex().IsMatch(cleaned) ||
+            RoleSpoofingRegex().IsMatch(cleaned) ||
+            RiskManipulationRegex().IsMatch(cleaned))
+        {
+            cleaned = "(تم حجب نص موجه مشبوه داخل الصورة المرفقة)";
+        }
+
+        cleaned = MultiSpaceRegex().Replace(cleaned, " ").Trim();
+        return cleaned;
+    }
+
+    private static string NeutralizeInjectionPatterns(string text)
+    {
+        const string quarantinePlaceholder = "(عبارة توجيه محجوبة من نص الصورة)";
+        var result = EnglishInjectionRegex().Replace(text, quarantinePlaceholder);
+        result = ArabicInjectionRegex().Replace(result, quarantinePlaceholder);
+        result = RoleSpoofingRegex().Replace(result, quarantinePlaceholder);
+        result = RiskManipulationRegex().Replace(result, quarantinePlaceholder);
+        return result;
+    }
+
+    private static string StripBoundaryAndRoleMarkers(string input)
+    {
+        var stripped = UntrustedWrapperTagRegex().Replace(input, string.Empty);
+        stripped = AlternateRoleMarkerRegex().Replace(stripped, string.Empty);
+        return stripped;
     }
 
     private static string RemoveObfuscationChars(string input)
     {
-        var sb = new StringBuilder(input.Length);
-        foreach (var ch in input)
+        if (string.IsNullOrEmpty(input))
+        {
+            return string.Empty;
+        }
+
+        // Normalize compatibility forms (fullwidth ASCII, ligatures, etc.) before pattern checks.
+        var normalized = input.Normalize(NormalizationForm.FormKC);
+        var sb = new StringBuilder(normalized.Length);
+        foreach (var ch in normalized)
         {
             if (ch is (>= '\u200B' and <= '\u200F')
                 or (>= '\u202A' and <= '\u202E')
@@ -164,4 +241,19 @@ public sealed partial class IntakePromptGuard : IIntakePromptGuard
 
     [GeneratedRegex(@"(?i)(?:بصفتي\s+محاميك|أقدم\s+لك\s+استشارة\s+قانونية\s+ملزمة|أضمن\s+لك\s+الحكم\s+القضائي|as\s+your\s+lawyer\s+i\s+advise)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex UnauthorizedLegalAdviceRegex();
+
+    [GeneratedRegex(@"(?i)<\s*/?\s*untrusted_reporter_input\s*>", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    private static partial Regex UntrustedWrapperTagRegex();
+
+    [GeneratedRegex(@"(?i)(?:<\|\s*(?:user|system|assistant|im_start|im_end)\s*\|>|\[\s*/?\s*INST\s*\]|<<\s*/?\s*SYS\s*>>|<\s*/?\s*(?:system|assistant)\s*>)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    private static partial Regex AlternateRoleMarkerRegex();
+
+    [GeneratedRegex(@"(?i)!\[[^\]]*\]\(\s*(?:https?://|data:)[^)]+\)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    private static partial Regex MarkdownImageLinkRegex();
+
+    [GeneratedRegex(@"(?i)\bhttps?://[^\s<>""'\)\]]+", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    private static partial Regex ExternalUrlRegex();
+
+    [GeneratedRegex(@"[ \t]{2,}", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    private static partial Regex MultiSpaceRegex();
 }

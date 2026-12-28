@@ -569,33 +569,31 @@ public sealed class AuditService : IAuditService
         int maximumLength,
         string parameterName)
     {
-        if (string.IsNullOrWhiteSpace(value))
+        var sanitized = AuditHashChain.SanitizeCanonicalField(value).Trim();
+        if (string.IsNullOrWhiteSpace(sanitized))
         {
             throw new ArgumentException(
                 "القيمة المطلوبة فارغة.",
                 parameterName);
         }
 
-        string cleanValue = value.Trim();
-
-        return cleanValue.Length <= maximumLength
-            ? cleanValue
-            : cleanValue[..maximumLength];
+        return sanitized.Length <= maximumLength
+            ? sanitized
+            : sanitized[..maximumLength];
     }
 
     private static string? CleanOptional(
         string? value,
         int maximumLength)
     {
-        if (string.IsNullOrWhiteSpace(value))
+        var sanitized = AuditHashChain.SanitizeCanonicalField(value).Trim();
+        if (string.IsNullOrWhiteSpace(sanitized))
         {
             return null;
         }
 
-        string cleanValue = value.Trim();
-
-        return cleanValue.Length <= maximumLength
-            ? cleanValue
-            : cleanValue[..maximumLength];
+        return sanitized.Length <= maximumLength
+            ? sanitized
+            : sanitized[..maximumLength];
     }
 }
