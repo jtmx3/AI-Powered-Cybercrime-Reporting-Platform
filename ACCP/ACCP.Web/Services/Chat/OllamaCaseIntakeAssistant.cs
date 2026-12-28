@@ -16,8 +16,9 @@ public sealed class OllamaAssistantOptions
     public string Model { get; set; } = "qwen3.5:4b-q4_K_M";
     public string VisionModel { get; set; } = "qwen3.5:4b-q4_K_M";
     public string ApiKey { get; set; } = string.Empty;
-    // The assistant applies a shorter hard cap so a slow local model cannot stall intake.
-    public int TimeoutSeconds { get; set; } = 10;
+    // The assistant applies a bounded cap so a slow local model (e.g. cold 4B on GTX 1650)
+    // can complete without stalling intake indefinitely.
+    public int TimeoutSeconds { get; set; } = 30;
     public int VisionTimeoutSeconds { get; set; } = 45;
 
     public bool HasSecureEndpoint
@@ -101,7 +102,7 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
 {
     private const int MaxResponseCharacters = 256 * 1024;
     private const int MaxResponseBytes = 256 * 1024;
-    private const int MaxInferenceSeconds = 10;
+    private const int MaxInferenceSeconds = 45;
     private const int MaxModelHistoryMessages = 24;
     private const int MaxModelHistoryCharacters = 6_000;
     private static readonly JsonSerializerOptions JsonOptions = new()

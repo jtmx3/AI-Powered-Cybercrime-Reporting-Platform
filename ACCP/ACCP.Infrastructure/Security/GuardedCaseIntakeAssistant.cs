@@ -134,8 +134,11 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
         {
             reply = CreateStateAwareFallbackReply(state);
         }
-        else if (isolatedConversation.Count == 1 ||
-            (state.UserTurnCount == 1 && IsSimpleGreeting(state.LatestUserMessageRaw)))
+        else if ((state.UserTurnCount == 1 && IsSimpleGreeting(state.LatestUserMessageRaw)) ||
+            (isolatedConversation.Count == 1 &&
+             (state.HasExtractedFacts || state.IsFraudContext || state.IsImpersonationContext ||
+              state.IsHackingContext || state.IsGeneralBlackmailContext || state.IsGeneralThreatContext ||
+              state.IsHarassmentContext)))
         {
             reply = CreateStateAwareFallbackReply(state);
         }

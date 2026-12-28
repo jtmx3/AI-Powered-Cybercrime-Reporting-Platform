@@ -1333,6 +1333,28 @@ public sealed class SecurityHardeningTests
     }
 
     [Fact]
+    public async Task GuardedAssistant_FreeFormUnrecognizedTurnOne_DelegatesToInnerLlmInsteadOfGenericGreeting()
+    {
+        var llmCalls = 0;
+        var guarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ =>
+            {
+                llmCalls++;
+                return new IntakeAssistantReply("فهمت عليك، ممكن توضحلي شو طبيعة الحساب أو الصفحة اللي صارت عليها المشكلة؟");
+            }),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var reply = await guarded.ReplyAsync([
+            new IntakeChatMessage(IntakeChatRole.User, "صاحبي نشر رقم سيارتي ومكان شغلي على جروب عام بدون إذني")
+        ]);
+
+        Assert.Equal(1, llmCalls);
+        Assert.Contains("توضحلي", reply.Message);
+        Assert.DoesNotContain("أهلًا، احكيلي شو صار باختصار", reply.Message);
+    }
+
+    [Fact]
     public async Task GuardedAssistant_SanitizesCasualNicknameAndFallsBackOnUnsafeModelOutput()
     {
         var conversation = new List<IntakeChatMessage>

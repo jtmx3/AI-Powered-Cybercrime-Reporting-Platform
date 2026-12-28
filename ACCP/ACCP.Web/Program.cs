@@ -572,12 +572,22 @@ var staffHistoryRegistered = app.Services
 
 var sensitiveMediaGate = app.Services
     .GetRequiredService<ACCP.Application.Chat.IIntakeSensitiveMediaGate>();
+var startupOllamaOptions = app.Services
+    .GetRequiredService<IOptions<OllamaAssistantOptions>>()
+    .Value;
+var ollamaSafeForEnv = app.Environment.IsDevelopment()
+    ? startupOllamaOptions.HasSecureLocalEndpoint || startupOllamaOptions.HasSecureRemoteEndpoint
+    : startupOllamaOptions.HasSecureRemoteEndpoint;
+var activeAiProviderName = startupOllamaOptions.Enabled && ollamaSafeForEnv
+    ? $"OllamaCaseIntakeAssistant (model={startupOllamaOptions.Model}, timeout={startupOllamaOptions.TimeoutSeconds}s)"
+    : "UnavailableCaseIntakeAssistant (deterministic fallback only)";
 
 app.Logger.LogInformation(
-    "ACCP startup PID {ProcessId}: StaffIntakeHistoryService registered = {Registered}; LocalSensitiveMediaClassifier available = {MediaClassifierAvailable}",
+    "ACCP startup PID {ProcessId}: StaffIntakeHistoryService registered = {Registered}; LocalSensitiveMediaClassifier available = {MediaClassifierAvailable}; IntakeAI = {IntakeAiProvider}",
     Environment.ProcessId,
     staffHistoryRegistered,
-    sensitiveMediaGate.IsImageScreeningAvailable);
+    sensitiveMediaGate.IsImageScreeningAvailable,
+    activeAiProviderName);
 
 using (var migrationScope = app.Services.CreateScope())
 {
