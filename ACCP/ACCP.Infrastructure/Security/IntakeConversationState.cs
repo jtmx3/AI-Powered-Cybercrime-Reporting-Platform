@@ -147,10 +147,14 @@ public sealed partial class IntakeConversationState
         "رجع تواصل", "قاعد بهدد", "لسه قائم", "تهديد قائم", "كل يوم بهدد",
         "ببعتلي", "يبعتلي", "هيو ببعتلي", "هيو يبعتلي", "بتواصل معي", "يتواصل معي",
         "بعده ببعت", "بعدو ببعت", "لسه ببعت", "لسا ببعت", "التواصل مستمر",
-        "بعتلي", "بعثلي", "ارسل لي", "تواصل معي", "راسلني", "اتصل علي", "اتصل فيني",
         "قبل شوي", "قبل شوية", "قبل شويه", "قبل دقائق", "قبل دقايق", "قبل خمس دقائق",
         "قبل عشر دقائق", "قبل ساعة", "قبل ساعه", "هسا بعت", "توه بعت", "تو بعت",
-        "اليوم بعت", "رجع بعت", "رجع بعث"
+        "رجع بعت", "رجع بعث"
+    ];
+
+    private static readonly string[] ContextualOngoingContactMarkers =
+    [
+        "بعتلي", "بعثلي", "ارسل لي", "تواصل معي", "راسلني", "اتصل علي", "اتصل فيني", "اليوم بعت"
     ];
 
     private static readonly string[] OngoingThreatNegativeMarkers =
@@ -240,7 +244,19 @@ public sealed partial class IntakeConversationState
     ];
 
     private static readonly string[] AskForStepsMarkers =
-        ["شو اعمل", "ماذا افعل", "كيف اتصرف", "شو اسوي", "شو الحل", "مش عارف", "مو عارف", "مش عارفة", "مش عارفه"];
+    [
+        "شو اعمل", "ماذا افعل", "كيف اتصرف", "شو اسوي", "شو الحل", "مش عارف", "مو عارف", "مش عارفة", "مش عارفه",
+        "شو تنصحني", "شو بتنصحني", "بشو تنصحني", "تنصحني", "نصيحتك", "شو رايك", "برايك",
+        "هل اشكي", "هل اشتكي", "هل ابلغ", "هل اقدم", "ولا شو اعمل",
+        "اكتفي بالبلوك", "اكتفي بالحظر", "اعمل بلوك", "اعمله بلوك", "اعملو بلوك", "احظره", "احظرو"
+    ];
+
+    private static readonly string[] AdviceOrDecisionQuestionMarkers =
+    [
+        "شو تنصحني", "شو بتنصحني", "بشو تنصحني", "تنصحني", "شو رايك", "برايك",
+        "هل اشكي", "هل اشتكي", "هل ابلغ", "هل اقدم بلاغ", "هل ارفع بلاغ",
+        "ولا شو اعمل", "اكتفي بالبلوك", "اكتفي بالحظر", "ولا بلوك", "ولا بس بلوك"
+    ];
 
     private static readonly string[] PaidMoneyPositiveMarkers =
         ["دفعت", "حولت", "بعتتلو فلوس", "بعتله مصاري", "دفعتلو", "دفعتله"];
@@ -786,7 +802,8 @@ public sealed partial class IntakeConversationState
             }
             else if (ContainsAny(normalized, OngoingThreatPositiveMarkers) ||
                      (lastAssistantTopic == QuestionTopic.OngoingThreat &&
-                      ContainsAny(normalized, "دقائق", "دقايق", "ساعة", "ساعه", "اليوم", "هسا", "بعت", "بعث", "ارسل", "تواصل")))
+                      (ContainsAny(normalized, ContextualOngoingContactMarkers) ||
+                       ContainsAny(normalized, "دقائق", "دقايق", "ساعة", "ساعه", "اليوم", "هسا", "بعت", "بعث", "ارسل", "تواصل"))))
             {
                 state.IsThreatOngoing = true;
                 if (isLatest)
@@ -1448,7 +1465,8 @@ public sealed partial class IntakeConversationState
     private static bool IsExplicitReportRequest(string normalized)
     {
         if (ContainsAny(normalized, NegatedReportRequestMarkers) ||
-            ContainsAny(normalized, HowToReportQuestionMarkers))
+            ContainsAny(normalized, HowToReportQuestionMarkers) ||
+            ContainsAny(normalized, AdviceOrDecisionQuestionMarkers))
             return false;
 
         if (ContainsAny(normalized, ExplicitReportRequestMarkers) ||

@@ -127,6 +127,10 @@ public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             // and image-aware (never misclassified as image blackmail).
             reply = CreateBankOtpFraudReply(state);
         }
+        else if (state.LatestIntent == IntakeUserIntent.RequestGuidance)
+        {
+            reply = CreateContextualGuidanceReply(state);
+        }
         else if (state.HasExplicitReportRequest && state.IsHarassmentContext && state.LatestProvidedPlatformOrContact)
         {
             reply = CreateStateAwareFallbackReply(state);
@@ -866,7 +870,11 @@ public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
         }
 
         if (state.IsThreatOngoing == true)
-            items.Add("التهديد مستمر");
+        {
+            var hasThreat = state.HasThreatMention || state.HasSexualImageThreat ||
+                            state.IsGeneralBlackmailContext || state.IsGeneralThreatContext;
+            items.Add(hasThreat ? "التهديد مستمر" : "التواصل ما زال مستمرًا");
+        }
 
         if (state.Platforms.Count > 0)
             items.Add($"عبر {string.Join(" و", state.Platforms)}");
@@ -1200,6 +1208,49 @@ public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             state.UserTurnCount <= 1
                 ? "أهلًا، احكيلي شو صار باختصار وعلى أي تطبيق؟"
                 : "تمام، شو أهم تفصيل لسه ما حكيناه عن اللي صار؟");
+    }
+
+    private static IntakeAssistantReply CreateContextualGuidanceReply(IntakeConversationState state)
+    {
+        var hasDraftReady = state.CanBuildRequestedReportDraft;
+        var reportChoiceClause = hasDraftReady
+            ? "أما بالنسبة لتقديم الشكوى الرسمية فالقرار إلك بالكامل: إذا بدك توثّق المحاولة رسميًا لحماية نفسك والعمل خصوصًا إن معك الأدلة، المسودة جاهزة تحت المحادثة تراجعها وتؤكدها؛ وإذا قررت تكتفي بالخطوات الوقائية والحظر بدون بلاغ رسمي فما رح ينرسل إشي بدون موافقتك."
+            : "أما تقديم بلاغ رسمي فالقرار إلك بالكامل: إذا حبيت توثّقها رسميًا اكتبلي «بدي بلاغ» وأنا بجهزلك مسودة للمراجعة، وما رح ينرسل إشي بدون موافقتك الصريحة.";
+
+        if (state.IsImpersonationContext && state.MentionsCredentialRequest)
+        {
+            var evidenceKeep = state.HasSavedMessagesOrEvidence == true
+                ? "ممتاز إنك محتفظ بلقطات الشاشة ورقم الحساب — خليهم محفوظين عندك قبل ما تعمل حظر."
+                : "قبل ما تعمل حظر، خذ لقطات شاشة للمحادثة واحتفظ برقم/بيانات الحساب.";
+            return AvoidExactDuplicate(
+                state,
+                $"الحظر (البلوك) لحاله مش كافي هون لأنه المنتحل ممكن يتواصل مع موظف ثاني بالشركة بنفس الأسلوب. الأفضل تعمل خطوتين فورًا: أولًا بلّغ المدير الحقيقي أو قسم تقنية المعلومات (IT) بالشركة وما تشارك أي كلمة مرور؛ ثانيًا {evidenceKeep} {reportChoiceClause}");
+        }
+
+        if (state.IsImpersonationContext)
+        {
+            return AvoidExactDuplicate(
+                state,
+                $"الحظر لوحده بوقف التواصل معك بس ما بوقف الحساب المزيف عن خداع غيرك. الأفضل تحتفظ بلقطات الشاشة ورابط/رقم الحساب، تبلّغ عن الحساب داخل التطبيق وتنبّه الجهة أو الأشخاص المعنيين، وبعدها تعمل حظر. {reportChoiceClause}");
+        }
+
+        if (state.IsHarassmentContext)
+        {
+            return AvoidExactDuplicate(
+                state,
+                $"الأفضل ما ترد على صاحب الحساب وتحتفظ بلقطات شاشة واضحة للتعليق أو الرسائل مع اسم الحساب قبل ما تعمل حظر أو تبليغ داخل التطبيق. {reportChoiceClause}");
+        }
+
+        if (state.IsFraudContext || state.IsHackingContext)
+        {
+            return AvoidExactDuplicate(
+                state,
+                $"الأهم هسا تأمّن حسابك (تغيير كلمة المرور وتفعيل التحقق الثنائي أو إبلاغ البنك إذا فيه تعامل مالي)، وتحتفظ بلقطات الشاشة وإشعارات التواصل قبل الحظر. {reportChoiceClause}");
+        }
+
+        return AvoidExactDuplicate(
+            state,
+            $"الأفضل تحتفظ بأي محادثات أو لقطات شاشة وبيانات الحساب قبل ما تعمل حظر، وتتجنب التفاعل مع الشخص أو مشاركة أي بيانات حساسة. {reportChoiceClause}");
     }
 
     private static IntakeAssistantReply AvoidExactDuplicate(

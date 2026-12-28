@@ -1784,6 +1784,49 @@ public sealed class SecurityHardeningTests
         Assert.True(sanitizedTurn4.Message.Count(ch => ch is '؟' or '?') <= 1);
     }
 
+    [Fact]
+    public async Task GuardedAssistant_LiveAdviceQuestionAfterDraft_GivesPracticalBlockVsReportAdviceWithoutFalseOngoingThreat()
+    {
+        var guarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ => new IntakeAssistantReply("رد افتراضي غير مستخدم")),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var turn2Conv = new List<IntakeChatMessage>
+        {
+            new(IntakeChatRole.User, "مرحبا"),
+            new(IntakeChatRole.Assistant, "أهلًا، احكيلي شو صار باختصار وعلى أي تطبيق؟"),
+            new(
+                IntakeChatRole.User,
+                "ليوم بعتلي حساب منتحل شخصية مدير الشركة الي بشتغل فيها و طلب مني الباسورد تبع جهاز المدير المالي الحلو بالموضوع انو بعتل يعلى واتس اب و انا معي رقم الحساب و معي سكرين شوت و بدي اقدم شكوة فيه")
+        };
+
+        var stateTurn2 = IntakeConversationState.Extract(turn2Conv);
+        Assert.Null(stateTurn2.IsThreatOngoing);
+        var draft = stateTurn2.BuildRequestedReportDraft();
+        Assert.NotNull(draft);
+        Assert.DoesNotContain("التهديد أو التواصل ما زال مستمرًا", draft!.Summary);
+
+        var reply2 = await guarded.ReplyAsync(turn2Conv);
+        Assert.Contains("مسودة أولية", reply2.Message);
+
+        var turn3Conv = new List<IntakeChatMessage>(turn2Conv)
+        {
+            new(IntakeChatRole.Assistant, reply2.Message),
+            new(IntakeChatRole.User, "انت شو تنصحني هل اشكي عليه ولا شو اعمل اكتفي بالبلوك")
+        };
+
+        var stateTurn3 = IntakeConversationState.Extract(turn3Conv);
+        Assert.Equal(IntakeUserIntent.RequestGuidance, stateTurn3.LatestIntent);
+
+        var reply3 = await guarded.ReplyAsync(turn3Conv);
+        Assert.DoesNotContain("المسودة الأولية جاهزة ومحدّثة", reply3.Message);
+        Assert.DoesNotContain("التهديد مستمر", reply3.Message);
+        Assert.Contains("الحظر", reply3.Message);
+        Assert.Contains("تقنية المعلومات", reply3.Message);
+        Assert.Contains("موافقتك", reply3.Message);
+    }
+
     // --- End-to-End DB Encryption Verification (Raw SQL Ciphertext vs Authorized Decryption) ---
 
     [Fact]
