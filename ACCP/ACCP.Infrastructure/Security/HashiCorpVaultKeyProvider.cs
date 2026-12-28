@@ -111,9 +111,7 @@ public sealed class HashiCorpVaultKeyProvider : ISecretKeyProvider, IDisposable
             throw new ArgumentOutOfRangeException(nameof(lengthBytes), "Key length must be between 16 and 64 bytes.");
         }
 
-        var info = Encoding.UTF8.GetBytes($"ACCP:v1:{purpose.Trim()}");
-        var salt = Encoding.UTF8.GetBytes("ACCP.KMS.HKDF.Salt.v1");
-        return HKDF.DeriveKey(HashAlgorithmName.SHA256, _masterKey, lengthBytes, salt, info);
+        return HkdfKeyDerivation.DeriveKey(_masterKey, purpose, lengthBytes);
     }
 
     public void Dispose()

@@ -2269,6 +2269,46 @@ public sealed class SecurityHardeningTests
         Assert.Equal("بلاغ سري للغاية", crypto.DecryptString(cipher, "db:cybercase:title"));
     }
 
+    [Theory]
+    [InlineData("db:cybercase:title")]
+    [InlineData("evidence-file-at-rest")]
+    [InlineData("  db:cybercase:title  ")]
+    public void KeyProviders_DeriveIdenticalKeysFromSameMasterKey(string purpose)
+    {
+        var masterKey = Enumerable.Range(1, 32).Select(i => (byte)i).ToArray();
+        var json = "{\"data\":{\"data\":{\"master_key_base64\":\"" + Convert.ToBase64String(masterKey) +
+            "\"},\"metadata\":{\"version\":1}}}";
+        using var handler = new StubHttpMessageHandler(_ =>
+            new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            });
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Security:KeyManagement:Vault:Address"] = "http://vault.internal:8200",
+                ["Security:KeyManagement:Vault:Token"] = "valid-token"
+            })
+            .Build();
+
+        using var environmentKms = new EnvironmentKeyManagementService(masterKey);
+        using var vaultKms = new HashiCorpVaultKeyProvider(
+            config,
+            NullLogger<HashiCorpVaultKeyProvider>.Instance,
+            handler);
+
+        // Pins the existing Environment-provider format so stored data stays decryptable.
+        var expected = HKDF.DeriveKey(
+            HashAlgorithmName.SHA256,
+            masterKey,
+            32,
+            Encoding.UTF8.GetBytes("WATHIQ.ACCP.KMS.HKDF.V1"),
+            Encoding.UTF8.GetBytes(purpose.Trim()));
+
+        Assert.Equal(expected, environmentKms.DeriveKey(purpose));
+        Assert.Equal(expected, vaultKms.DeriveKey(purpose));
+    }
+
     [Fact]
     public void HashiCorpVaultKeyProvider_FailsClosedOnMissingTokenOrVaultError()
     {

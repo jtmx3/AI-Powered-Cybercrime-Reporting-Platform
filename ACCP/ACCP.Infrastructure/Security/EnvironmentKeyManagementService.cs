@@ -87,9 +87,7 @@ public sealed class EnvironmentKeyManagementService : ISecretKeyProvider, IDispo
             throw new ArgumentOutOfRangeException(nameof(lengthBytes), "Derived key length must be between 16 and 64 bytes.");
         }
 
-        var salt = Encoding.UTF8.GetBytes("WATHIQ.ACCP.KMS.HKDF.V1");
-        var info = Encoding.UTF8.GetBytes(purpose.Trim());
-        return HKDF.DeriveKey(HashAlgorithmName.SHA256, _masterKey, lengthBytes, salt, info);
+        return HkdfKeyDerivation.DeriveKey(_masterKey, purpose, lengthBytes);
     }
 
     private static byte[] DecodeAndValidateMasterKey(string base64Key)
