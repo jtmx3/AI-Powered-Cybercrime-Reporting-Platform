@@ -38,13 +38,27 @@ services:
   # ----------------------------------------------------------------------------
   # 2. HashiCorp Vault KMS (Phase 2 — Isolated Key Vault on private_backend ONLY)
   # ----------------------------------------------------------------------------
+  # PRODUCTION REQUIREMENTS (fail-closed):
+  #   - Never run Vault in `-dev` mode in production (dev mode is in-memory,
+  #     unsealed, uses plaintext HTTP, and exposes a static root token).
+  #   - Mount a production HCL config at ./vault/config with TLS enabled
+  #     (tls_cert_file / tls_key_file from a trusted CA in ./vault/certs) and
+  #     persistent sealed storage (e.g., Raft or encrypted file backend on
+  #     wathiq_vault_data).
+  #   - Initialize and unseal Vault (`vault operator init` / `unseal` or
+  #     KMS auto-unseal) and issue a least-privilege read-only token or AppRole
+  #     scoped strictly to `secret/data/wathiq/kms` via WATHIQ_VAULT_TOKEN.
   vault:
     image: hashicorp/vault:1.18
     container_name: wathiq-vault-kms
     restart: unless-stopped
+    command: ["server", "-config=/vault/config"]
     environment:
-      VAULT_DEV_ROOT_TOKEN_ID: ${WATHIQ_VAULT_TOKEN:-wathiq-local-kms-token-change-me}
-      VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+      VAULT_ADDR: https://vault:8200
+    volumes:
+      - ./vault/config:/vault/config:ro
+      - ./vault/certs:/vault/certs:ro
+      - wathiq_vault_data:/vault/file
     cap_add:
       - IPC_LOCK
     networks:
@@ -59,11 +73,12 @@ services:
     depends_on:
       - vault
     environment:
-      VAULT_ADDR: http://vault:8200
-      VAULT_TOKEN: ${WATHIQ_VAULT_TOKEN:-wathiq-local-kms-token-change-me}
+      VAULT_ADDR: https://vault:8200
+      VAULT_TOKEN: ${WATHIQ_VAULT_TOKEN:?WATHIQ_VAULT_TOKEN is required}
       WATHIQ_MASTER_KEY_B64: ${ACCP_DATA_ENCRYPTION_KEY:-}
     volumes:
       - ./vault/init-vault.sh:/init-vault.sh:ro
+      - ./vault/certs:/vault/certs:ro
     entrypoint: ["/bin/sh", "/init-vault.sh"]
     networks:
       - private_backend
@@ -79,7 +94,7 @@ services:
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_PID: "Express"
-      MSSQL_SA_PASSWORD: ${WATHIQ_SQL_PASSWORD:-Wathiq!StrongDbPass#2026}
+      MSSQL_SA_PASSWORD: ${WATHIQ_SQL_SA_PASSWORD:?WATHIQ_SQL_SA_PASSWORD is required}
     volumes:
       - wathiq_sql_data:/var/opt/mssql
     networks:
@@ -119,14 +134,15 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       AllowedHosts: ${WATHIQ_ALLOWED_HOSTS:-localhost;127.0.0.1}
-      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=ACCP_DB;User Id=sa;Password=${WATHIQ_SQL_PASSWORD:-Wathiq!StrongDbPass#2026};Encrypt=True;TrustServerCertificate=True;MultipleActiveResultSets=True"
+      # Least-privilege SQL login (provisioned separately from `sa`) with strict TLS validation.
+      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=ACCP_DB;User Id=wathiq_app_login;Password=${WATHIQ_APP_DB_PASSWORD:?WATHIQ_APP_DB_PASSWORD is required};Encrypt=True;TrustServerCertificate=False;MultipleActiveResultSets=True"
       Security__ForwardedHeaders__KnownNetworks__0: "172.28.0.0/24"
       Security__KeyManagement__Provider: "HashiCorpVault"
-      Security__KeyManagement__Vault__Address: "http://vault:8200"
+      Security__KeyManagement__Vault__Address: "https://vault:8200"
       Security__KeyManagement__Vault__Mount: "secret"
       Security__KeyManagement__Vault__SecretPath: "wathiq/kms"
       Security__KeyManagement__Vault__KeyField: "master_key_base64"
-      VAULT_TOKEN: ${WATHIQ_VAULT_TOKEN:-wathiq-local-kms-token-change-me}
+      VAULT_TOKEN: ${WATHIQ_VAULT_TOKEN:?WATHIQ_VAULT_TOKEN is required}
       Security__Antivirus__ClamAv__Enabled: ${WATHIQ_CLAMAV_ENABLED:-false}
       Security__Antivirus__ClamAv__Host: "clamav"
       Security__Antivirus__ClamAv__Port: "3310"
@@ -155,6 +171,7 @@ networks:
         - subnet: 172.28.0.0/24
 
 volumes:
+  wathiq_vault_data:
   wathiq_sql_data:
   wathiq_evidence_data:
   wathiq_dp_keys:

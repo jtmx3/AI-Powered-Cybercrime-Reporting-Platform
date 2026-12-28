@@ -178,47 +178,6 @@
         </div>
     </footer>
 
-    <script>
-        (() => {
-            const keyButton = document.getElementById('copy-key');
-            if (keyButton) {
-                keyButton.hidden = false;
-                keyButton.addEventListener('click', async () => {
-                    const field = document.getElementById('setup-key');
-                    const status = document.getElementById('copy-status');
-                    try {
-                        await navigator.clipboard.writeText(field.value);
-                        status.textContent = 'تم النسخ.';
-                    } catch {
-                        field.focus();
-                        field.select();
-                        status.textContent = 'المفتاح محدد؛ انسخه يدويًا.';
-                    }
-                });
-            }
-            @if (Model.EnrollmentCompleted && Model.RecoveryCodes.Count > 0)
-            {
-            <text>
-            const downloadButton = document.getElementById('download-recovery');
-            if (downloadButton) {
-                downloadButton.hidden = false;
-                downloadButton.addEventListener('click', () => {
-                    const codes = Array.from(document.querySelectorAll('#recovery-codes code'), item => item.textContent.trim());
-                    const text = 'WATHIQ - Two-factor recovery codes\nKeep private. Each code can be used once.\n\n' + codes.join('\n') + '\n';
-                    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
-                    const link = document.createElement('a');
-                    link.href = url;
-                    link.download = 'WATHIQ-recovery-codes.txt';
-                    document.body.appendChild(link);
-                    link.click();
-                    link.remove();
-                    setTimeout(() => URL.revokeObjectURL(url), 1000);
-                    document.getElementById('download-status').textContent = 'بدأ تنزيل الملف.';
-                });
-            }
-            </text>
-            }
-        })();
-    </script>
+    <script src="/js/wathiq-two-factor.js" defer></script>
 </body>
 </html>

@@ -9,7 +9,7 @@ namespace ACCP.Infrastructure.Security;
 
 /// <summary>
 /// Phase 2 (KMS): Production Key Management Service provider backed by HashiCorp Vault (KV v2).
-/// Fetches the 256-bit master encryption key over Vault's HTTP API using an authentication token
+/// Fetches the 256-bit master encryption key over Vault's HTTPS API using an authentication token
 /// supplied outside source control, keeps it strictly in memory, and derives purpose-isolated
 /// subkeys via HKDF-SHA256. Strictly fail-closed if Vault is unavailable or misconfigured.
 /// </summary>
@@ -46,10 +46,19 @@ public sealed class HashiCorpVaultKeyProvider : ISecretKeyProvider, IDisposable
 
         if (string.IsNullOrWhiteSpace(address) ||
             !Uri.TryCreate(address, UriKind.Absolute, out var baseUri) ||
-            (baseUri.Scheme != Uri.UriSchemeHttps && baseUri.Scheme != Uri.UriSchemeHttp))
+            baseUri.Scheme != Uri.UriSchemeHttps)
         {
             throw new InvalidOperationException(
-                "HashiCorp Vault KMS requires a valid Security:KeyManagement:Vault:Address or VAULT_ADDR.");
+                "HashiCorp Vault KMS requires a valid HTTPS Security:KeyManagement:Vault:Address or VAULT_ADDR.");
+        }
+
+        ValidateVaultPath(mount, "Security:KeyManagement:Vault:Mount");
+        ValidateVaultPath(secretPath, "Security:KeyManagement:Vault:SecretPath");
+
+        if (string.IsNullOrWhiteSpace(keyField))
+        {
+            throw new InvalidOperationException(
+                "HashiCorp Vault KMS requires a non-empty Security:KeyManagement:Vault:KeyField.");
         }
 
         if (string.IsNullOrWhiteSpace(token))
@@ -119,6 +128,19 @@ public sealed class HashiCorpVaultKeyProvider : ISecretKeyProvider, IDisposable
         if (Interlocked.Exchange(ref _disposed, 1) == 0)
         {
             CryptographicOperations.ZeroMemory(_masterKey);
+        }
+    }
+
+    private static void ValidateVaultPath(string value, string settingName)
+    {
+        if (string.IsNullOrWhiteSpace(value) ||
+            value.Contains("..", StringComparison.Ordinal) ||
+            value.IndexOfAny(['?', '#', '\\', '%']) >= 0 ||
+            value.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch)) ||
+            value.Split('/').Any(segment => segment.Length == 0 || segment == "."))
+        {
+            throw new InvalidOperationException(
+                $"HashiCorp Vault KMS rejected invalid {settingName} value.");
         }
     }
 

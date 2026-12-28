@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using ACCP.Application.Auditing;
@@ -11,14 +12,21 @@ using ACCP.Infrastructure.Data;
 using ACCP.Infrastructure.Identity;
 using ACCP.Infrastructure.Security;
 using ACCP.Infrastructure.Services;
+using ACCP.Web.Security;
+using ACCP.Web.Services.Chat;
+using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace ACCP.Tests;
 
@@ -1841,6 +1849,7 @@ public sealed class SecurityHardeningTests
         var options = new DbContextOptionsBuilder<AccpDbContext>()
             .UseSqlite(connection)
             .ReplaceService<IModelCacheKeyFactory, AccpModelCacheKeyFactory>()
+            .EnableServiceProviderCaching(false)
             .Options;
 
         await using var db = new EncryptedSqliteTestContext(options, crypto);
@@ -1956,6 +1965,7 @@ public sealed class SecurityHardeningTests
             var options = new DbContextOptionsBuilder<AccpDbContext>()
                 .UseSqlite(connection)
                 .ReplaceService<IModelCacheKeyFactory, AccpModelCacheKeyFactory>()
+                .EnableServiceProviderCaching(false)
                 .Options;
 
             await using var db = new EncryptedSqliteTestContext(options, crypto);
@@ -2198,6 +2208,9 @@ public sealed class SecurityHardeningTests
         Assert.Contains("script-src 'self'", upgraded);
         Assert.Contains("frame-ancestors 'none'", upgraded);
         Assert.Contains("media-src 'self' blob: data:", upgraded);
+        Assert.Contains("connect-src 'self';", upgraded);
+        Assert.DoesNotContain("ws:", upgraded);
+        Assert.DoesNotContain("wss:", upgraded);
 
         // Missing header -> full Zero-Trust CSP.
         var fromEmpty = ACCP.Web.Security.SecurityHeadersMiddleware.ResolveEffectiveCsp(null);
@@ -2241,7 +2254,7 @@ public sealed class SecurityHardeningTests
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Security:KeyManagement:Vault:Address"] = "http://vault.internal:8200",
+                ["Security:KeyManagement:Vault:Address"] = "https://vault.internal:8200",
                 ["Security:KeyManagement:Vault:Token"] = "test-vault-token-xyz",
                 ["Security:KeyManagement:Vault:Mount"] = "secret",
                 ["Security:KeyManagement:Vault:SecretPath"] = "wathiq/kms"
@@ -2255,7 +2268,7 @@ public sealed class SecurityHardeningTests
 
         Assert.Equal("vault-v4", vaultKms.KeyVersion);
         Assert.Equal("test-vault-token-xyz", capturedToken);
-        Assert.Equal("http://vault.internal:8200/v1/secret/data/wathiq/kms", capturedUri?.ToString());
+        Assert.Equal("https://vault.internal:8200/v1/secret/data/wathiq/kms", capturedUri?.ToString());
 
         var keyA = vaultKms.DeriveKey("db:cybercase:title", 32);
         var keyB = vaultKms.DeriveKey("evidence-file-at-rest", 32);
@@ -2286,7 +2299,7 @@ public sealed class SecurityHardeningTests
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Security:KeyManagement:Vault:Address"] = "http://vault.internal:8200",
+                ["Security:KeyManagement:Vault:Address"] = "https://vault.internal:8200",
                 ["Security:KeyManagement:Vault:Token"] = "valid-token"
             })
             .Build();
@@ -2315,7 +2328,7 @@ public sealed class SecurityHardeningTests
         var missingTokenConfig = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Security:KeyManagement:Vault:Address"] = "http://vault.internal:8200"
+                ["Security:KeyManagement:Vault:Address"] = "https://vault.internal:8200"
             })
             .Build();
 
@@ -2330,7 +2343,7 @@ public sealed class SecurityHardeningTests
         var validConfig = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Security:KeyManagement:Vault:Address"] = "http://vault.internal:8200",
+                ["Security:KeyManagement:Vault:Address"] = "https://vault.internal:8200",
                 ["Security:KeyManagement:Vault:Token"] = "revoked-token"
             })
             .Build();
@@ -2355,7 +2368,7 @@ public sealed class SecurityHardeningTests
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Security:KeyManagement:Vault:Address"] = "http://vault.internal:8200",
+                ["Security:KeyManagement:Vault:Address"] = "https://vault.internal:8200",
                 ["Security:KeyManagement:Vault:Token"] = "valid-token"
             })
             .Build();
@@ -2365,6 +2378,252 @@ public sealed class SecurityHardeningTests
                 config,
                 NullLogger<HashiCorpVaultKeyProvider>.Instance,
                 weakHandler));
+    }
+
+    [Fact]
+    public void HashiCorpVaultKeyProvider_RejectsPlaintextHttpAndInvalidSecretPaths()
+    {
+        var handlerCalled = false;
+        using var handler = new StubHttpMessageHandler(_ =>
+        {
+            handlerCalled = true;
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK);
+        });
+
+        var httpConfigs = new[]
+        {
+            "http://vault.internal:8200",
+            "http://127.0.0.1:8200"
+        };
+
+        foreach (var address in httpConfigs)
+        {
+            var config = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Security:KeyManagement:Vault:Address"] = address,
+                    ["Security:KeyManagement:Vault:Token"] = "valid-token"
+                })
+                .Build();
+
+            Assert.Throws<InvalidOperationException>(() =>
+                new HashiCorpVaultKeyProvider(
+                    config,
+                    NullLogger<HashiCorpVaultKeyProvider>.Instance,
+                    handler));
+        }
+
+        var invalidMountAndPaths = new (string Mount, string SecretPath)[]
+        {
+            ("../sys", "wathiq/kms"),
+            ("secret?raw=1", "wathiq/kms"),
+            ("secret#frag", "wathiq/kms"),
+            ("secret\\kms", "wathiq/kms"),
+            ("secret", "wathiq/../admin"),
+            ("secret", "../other"),
+            ("secret", "wathiq/kms?version=1"),
+            ("secret", "wathiq/kms#anchor"),
+            ("secret", "wathiq\\kms")
+        };
+
+        foreach (var (mount, secretPath) in invalidMountAndPaths)
+        {
+            var config = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Security:KeyManagement:Vault:Address"] = "https://vault.internal:8200",
+                    ["Security:KeyManagement:Vault:Token"] = "valid-token",
+                    ["Security:KeyManagement:Vault:Mount"] = mount,
+                    ["Security:KeyManagement:Vault:SecretPath"] = secretPath
+                })
+                .Build();
+
+            Assert.Throws<InvalidOperationException>(() =>
+                new HashiCorpVaultKeyProvider(
+                    config,
+                    NullLogger<HashiCorpVaultKeyProvider>.Instance,
+                    handler));
+        }
+
+        Assert.False(handlerCalled);
+    }
+
+    [Fact]
+    public void EnvironmentKeyManagementService_DeriveKey_ThrowsObjectDisposedExceptionAfterDispose()
+    {
+        var kms = new EnvironmentKeyManagementService(RandomNumberGenerator.GetBytes(32));
+        var derivedBeforeDispose = kms.DeriveKey("db:cybercase:title", 32);
+        Assert.Equal(32, derivedBeforeDispose.Length);
+
+        kms.Dispose();
+        kms.Dispose(); // Idempotent dispose.
+
+        Assert.Throws<ObjectDisposedException>(() => kms.DeriveKey("db:cybercase:title", 32));
+    }
+
+    [Fact]
+    public async Task IntakeFormalReportService_WithKmsEnabled_SealsAuditEntryAndPreservesHashChain()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+
+        using var kms = new EnvironmentKeyManagementService(RandomNumberGenerator.GetBytes(32));
+        var crypto = new AesGcmDataEncryptionService(kms);
+
+        var dbOptions = new DbContextOptionsBuilder<AccpDbContext>()
+            .UseSqlite(connection)
+            .ReplaceService<IModelCacheKeyFactory, AccpModelCacheKeyFactory>()
+            .EnableServiceProviderCaching(false)
+            .Options;
+
+        var services = new ServiceCollection();
+        services.AddSingleton<ISecretKeyProvider>(kms);
+        services.AddSingleton<IDataEncryptionService>(crypto);
+        services.AddSingleton<IPiiMaskingService, PiiMaskingService>();
+        services.AddScoped<AccpDbContext>(sp =>
+            new EncryptedSqliteTestContext(dbOptions, sp.GetRequiredService<IDataEncryptionService>()));
+        services.AddScoped<AuditService>();
+        services.AddScoped<IAuditService>(sp => sp.GetRequiredService<AuditService>());
+
+        await using var provider = services.BuildServiceProvider();
+
+        var reporterId = Guid.NewGuid();
+        var convId = Guid.NewGuid();
+        var opId = Guid.NewGuid();
+        var assistantMsgId = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+
+        Guid assessmentId;
+        await using (var seedScope = provider.CreateAsyncScope())
+        {
+            var db = seedScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+            await db.Database.EnsureCreatedAsync();
+
+            var userRole = new IdentityRole<Guid>
+            {
+                Id = Guid.NewGuid(),
+                Name = IdentityRoles.User,
+                NormalizedName = "USER"
+            };
+            db.Roles.Add(userRole);
+            db.Users.Add(new ApplicationUser
+            {
+                Id = reporterId,
+                UserName = "reporter-h01@test.local",
+                NormalizedUserName = "REPORTER-H01@TEST.LOCAL",
+                Email = "reporter-h01@test.local",
+                NormalizedEmail = "REPORTER-H01@TEST.LOCAL",
+                FullName = "مشتكي اختبار",
+                IsActive = true,
+                SecurityStamp = "stamp-h01"
+            });
+            db.UserRoles.Add(new IdentityUserRole<Guid>
+            {
+                UserId = reporterId,
+                RoleId = userRole.Id
+            });
+
+            var conversation = new IntakeConversation
+            {
+                Id = convId,
+                ReporterId = reporterId,
+                Title = "تهديد وابتزاز إلكتروني",
+                Status = IntakeConversationStatus.AwaitingReportDecision,
+                CreatedAtUtc = now,
+                UpdatedAtUtc = now,
+                RowVersion = [1, 0, 0, 0, 0, 0, 0, 1]
+            };
+            db.IntakeConversations.Add(conversation);
+
+            db.IntakeConversationMessages.AddRange(
+                new IntakeConversationMessage
+                {
+                    Id = Guid.NewGuid(),
+                    ConversationId = convId,
+                    SequenceNumber = 1,
+                    Role = IntakeMessageRole.Reporter,
+                    AuthorUserId = reporterId,
+                    OperationId = opId,
+                    Content = "شخص يبتزني ويهدد بنشر صور خاصة عبر واتساب إذا لم أدفع له.",
+                    CreatedAtUtc = now
+                },
+                new IntakeConversationMessage
+                {
+                    Id = assistantMsgId,
+                    ConversationId = convId,
+                    SequenceNumber = 2,
+                    Role = IntakeMessageRole.Assistant,
+                    AuthorUserId = null,
+                    OperationId = opId,
+                    Content = "تم إعداد تقييم أولي للخطورة ويمكنك تقديم بلاغ رسمي بعد موافقتك.",
+                    CreatedAtUtc = now.AddSeconds(1)
+                });
+
+            var assessment = new IntakeRiskAssessment(
+                convId,
+                assistantMsgId,
+                basedOnSequenceNumber: 1,
+                title: "تهديد وابتزاز إلكتروني",
+                summary: "ابتزاز إلكتروني وتهديد بنشر صور خاصة عبر واتساب مقابل المال.",
+                incidentType: "Blackmail",
+                riskPercentage: 90m,
+                riskExplanation: "تهديد مباشر ومستمر بنشر محتوى خاص.");
+            assessmentId = assessment.Id;
+            db.IntakeRiskAssessments.Add(assessment);
+            await db.SaveChangesAsync();
+
+            // Seed a prior sealed audit log so any unsealed entry added afterwards breaks the chain.
+            var seedAudit = seedScope.ServiceProvider.GetRequiredService<IAuditService>();
+            await seedAudit.WriteAsync(new AuditLogRequest
+            {
+                Action = AuditAction.UserLoggedIn,
+                ActorRole = IdentityRoles.User,
+                EntityType = nameof(ApplicationUser),
+                Description = "تسجيل دخول سابق قبل تقديم البلاغ.",
+                IsSuccessful = true
+            });
+        }
+
+        var identityOptions = new IdentityOptions();
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim(identityOptions.ClaimsIdentity.UserIdClaimType, reporterId.ToString("D")),
+            new Claim(identityOptions.ClaimsIdentity.SecurityStampClaimType, "stamp-h01"),
+            new Claim(ClaimTypes.Role, IdentityRoles.User)
+        ], IdentityConstants.ApplicationScheme));
+
+        var scopeFactory = provider.GetRequiredService<IServiceScopeFactory>();
+        var caseAuth = new CaseAuthorizationService(
+            new StaticAuthStateProvider(principal),
+            new HttpContextAccessor { HttpContext = new DefaultHttpContext { User = principal } },
+            scopeFactory,
+            Options.Create(identityOptions),
+            new FakeWebHostEnvironment());
+
+        var reportService = new IntakeFormalReportService(scopeFactory, caseAuth);
+        var submitted = await reportService.SubmitAsync(convId, assessmentId, consent: true);
+
+        Assert.False(submitted.AlreadySubmitted);
+
+        await using var verifyScope = provider.CreateAsyncScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+
+        var createdLog = await verifyDb.AuditLogs
+            .AsNoTracking()
+            .SingleAsync(x => x.Action == AuditAction.CaseCreated && x.CyberCaseId == submitted.CaseId);
+
+        Assert.Null(createdLog.ActorUserId);
+        Assert.Null(createdLog.ActorEmail);
+        Assert.Equal(IdentityRoles.User, createdLog.ActorRole);
+        Assert.Equal(nameof(CyberCase), createdLog.EntityType);
+        Assert.Equal(submitted.CaseId, createdLog.EntityId);
+        Assert.True(createdLog.IsSuccessful);
+        Assert.StartsWith(AuditHashChain.SealPrefix, createdLog.CorrelationId);
+
+        var integrity = await new AuditIntegrityService(verifyDb, kms).VerifyChainAsync();
+        Assert.True(integrity.IsIntact);
+        Assert.Equal(2, integrity.VerifiedSealedCount);
+        Assert.Equal(0, integrity.LegacyUnsealedCount);
     }
 
     [Fact]
@@ -2777,6 +3036,7 @@ public sealed class SecurityHardeningTests
             base.OnModelCreating(builder);
             builder.Entity<CaseCollaborator>().Property(item => item.RowVersion).ValueGeneratedNever();
             builder.Entity<IntakeConversation>().Property(item => item.RowVersion).ValueGeneratedNever();
+            builder.Entity<IntakeRiskAssessment>().Property(item => item.RiskPercentage).HasConversion<double>();
         }
     }
 
@@ -2844,6 +3104,22 @@ public sealed class SecurityHardeningTests
     {
         public string EnvironmentName { get; set; } = Environments.Development;
         public string ApplicationName { get; set; } = "ACCP.Tests";
+        public string ContentRootPath { get; set; } = Path.GetTempPath();
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+    }
+
+    private sealed class StaticAuthStateProvider(ClaimsPrincipal user) : AuthenticationStateProvider
+    {
+        public override Task<AuthenticationState> GetAuthenticationStateAsync() =>
+            Task.FromResult(new AuthenticationState(user));
+    }
+
+    private sealed class FakeWebHostEnvironment : IWebHostEnvironment
+    {
+        public string ApplicationName { get; set; } = "ACCP.Web";
+        public IFileProvider WebRootFileProvider { get; set; } = new NullFileProvider();
+        public string WebRootPath { get; set; } = string.Empty;
+        public string EnvironmentName { get; set; } = Environments.Production;
         public string ContentRootPath { get; set; } = Path.GetTempPath();
         public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
     }
