@@ -1663,6 +1663,127 @@ public sealed class SecurityHardeningTests
         Assert.Equal(16, minorStudentState.ReporterAge);
     }
 
+    [Fact]
+    public async Task GuardedAssistant_LiveManagerImpersonationAndShakwaVariants_BuildsDraftWithoutFalseFinancialDemand()
+    {
+        // Regression for real live transcript where "بدي اقدم شكوة فيه" missed ExplicitReportRequest
+        // (NormalizeArabic converts ى->ي so neither شكوى nor شكوة matched), "رقم الحساب" missed perpetrator account,
+        // and "المدير المالي" falsely substring-matched "مال" as a financial money demand.
+        var guarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ => new IntakeAssistantReply("أه، هيا إيه اللي طلبوه بالضبط؟")),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var conversation = new List<IntakeChatMessage>
+        {
+            new(IntakeChatRole.User, "مرحبا"),
+            new(IntakeChatRole.Assistant, "أهلًا، احكيلي شو صار باختصار وعلى أي تطبيق؟"),
+            new(
+                IntakeChatRole.User,
+                "اليوم بعتلي حساب منتحل شخصية مدير الشركة الي بشتغل فيها و طلب مني الباسورد تبع جهاز المدير المالي الحلو بالموضوع انو بعتل يعلى واتس اب و انا معي رقم الحساب و معي سكرين شوت و بدي اقدم شكوة فيه")
+        };
+
+        var state = IntakeConversationState.Extract(conversation);
+        Assert.True(state.HasExplicitReportRequest);
+        Assert.Equal(IntakeUserIntent.RequestFormalReport, state.LatestIntent);
+        Assert.True(state.IsImpersonationContext);
+        Assert.Contains("واتساب", state.Platforms);
+        Assert.True(state.HasPerpetratorAccount);
+        Assert.Equal(true, state.HasSavedMessagesOrEvidence);
+        Assert.False(state.MentionsFinancialDemand);
+        Assert.True(state.CanBuildRequestedReportDraft);
+
+        var draft = state.BuildRequestedReportDraft();
+        Assert.NotNull(draft);
+        Assert.Contains("انتحال", draft!.IncidentType);
+        Assert.Contains("واتساب", draft.Summary);
+        Assert.Contains("كلمة مرور", draft.Summary);
+        Assert.DoesNotContain("طلب مالي", draft.Summary);
+
+        var reply = await guarded.ReplyAsync(conversation);
+        Assert.Contains("مسودة أولية", reply.Message);
+        Assert.DoesNotContain("هيا إيه", reply.Message);
+
+        // Also verify "شكوى" (alif maqsura normalized to ي) and "شكوه" trigger explicit report request.
+        foreach (var variant in new[] { "بدي اقدم شكوى على حساب منتحل", "بدي اقدم شكوه على حساب منتحل", "تقديم شكوى رسمية ضد منتحل" })
+        {
+            var variantState = IntakeConversationState.Extract([new(IntakeChatRole.User, variant)]);
+            Assert.True(variantState.HasExplicitReportRequest, $"Failed to detect explicit report request in: {variant}");
+        }
+    }
+
+    [Fact]
+    public async Task GuardedAssistant_SanitizeModelReply_RejectsEgyptianArtifactsNearDuplicatesAndRedundantQuestions()
+    {
+        // Case A: LLM emits broken Egyptian phrasing ("هيا إيه", "ضغطوك") on an impersonation + password phishing turn.
+        var egyptianGuarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ => new IntakeAssistantReply("أه، هيا إيه اللي طلبوه بالضبط؟ هل ضغطوك على أي رابط أو رسالة تهديد؟")),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var impersonationConv = new List<IntakeChatMessage>
+        {
+            new(IntakeChatRole.User, "مرحبا"),
+            new(IntakeChatRole.Assistant, "أهلًا، احكيلي شو صار باختصار وعلى أي تطبيق؟"),
+            new(IntakeChatRole.User, "اليوم بعتلي حساب منتحل شخصية مدير الشركة على واتس اب وطلب مني الباسورد تبع جهاز المدير المالي ومعي رقم الحساب وسكرين شوت")
+        };
+
+        var cleanReply = await egyptianGuarded.ReplyAsync(impersonationConv);
+        Assert.DoesNotContain("هيا إيه", cleanReply.Message);
+        Assert.DoesNotContain("ضغطوك", cleanReply.Message);
+        Assert.DoesNotContain("إيه اللي", cleanReply.Message);
+        Assert.Contains("كلمة مرور", cleanReply.Message);
+
+        // Case B: LLM repeats an earlier assistant question with one extra filler word ("يعني").
+        var repeatingGuarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ => new IntakeAssistantReply("أه، يعني هل ضغطت على أي رابط أو وصلتك رسالة تهديد؟")),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var repeatConv = new List<IntakeChatMessage>
+        {
+            new(IntakeChatRole.User, "مرحبا"),
+            new(IntakeChatRole.Assistant, "أهلًا، احكيلي شو صار باختصار وعلى أي تطبيق؟"),
+            new(IntakeChatRole.User, "شخص انتحل شخصية مدير الشركة على واتس اب وطلب مني الباسورد تبع جهاز المدير المالي"),
+            new(IntakeChatRole.Assistant, "هل ضغطت على أي رابط أو وصلتك رسالة تهديد؟"),
+            new(IntakeChatRole.User, "لا بس بعتلي مسجات شات مافيها روابط وحكالي أنا المدير وبحكي معك من رقم ابني")
+        };
+
+        var nonRepeatedReply = await repeatingGuarded.ReplyAsync(repeatConv);
+        Assert.DoesNotContain("هل ضغطت على أي رابط", nonRepeatedReply.Message);
+
+        // Case C: LLM asks "على أي تطبيق؟" even though the reporter ALREADY stated WhatsApp.
+        var redundantPlatformGuarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ => new IntakeAssistantReply("فهمت عليك، على أي تطبيق أو منصة تواصل معك هذا الشخص؟")),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var redundantReply = await redundantPlatformGuarded.ReplyAsync(impersonationConv);
+        Assert.DoesNotContain("على أي تطبيق", redundantReply.Message);
+        Assert.DoesNotContain("على أي منصة", redundantReply.Message);
+
+        // Case D: LLM gets confused by quoted impersonator speech ("انا المدير"), uses Egyptian ("ده", "هتأكد"),
+        // stutters ("لو انت أنت"), and asks 2 questions at once — observed verbatim from live qwen3.5:4b-q4_K_M!
+        var confusedGuarded = new GuardedCaseIntakeAssistant(
+            new StubIntakeAssistant(_ => new IntakeAssistantReply(
+                "أهلاً بك يا مدير، هتأكد إنك أنت اللي بتمسك الرقم ده؟ لو انت أنت، مش لازم تشاركني كلمة مرور جهازك أو أي بيانات حساسة معي. ما بدك أجهزلك مسودة بلاغ عن محاولة الاختراق والانتحال؟")),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var quotedImpersonatorConv = new List<IntakeChatMessage>(repeatConv)
+        {
+            new(IntakeChatRole.Assistant, "وصلني تحديثك ضمن المحادثة، وما رح أعيد السؤال السابق."),
+            new(IntakeChatRole.User, "نعم حكالي بالحرف الواحد انا المدير و بدي تجيب لي باسورد جهاز المدير المالي و بحكي معك من رقم ابني و الغريب انو رقم ابنو معي وهو شخص منتحل شخصية المدير")
+        };
+
+        var sanitizedTurn4 = await confusedGuarded.ReplyAsync(quotedImpersonatorConv);
+        Assert.DoesNotContain("يا مدير", sanitizedTurn4.Message);
+        Assert.DoesNotContain("الرقم ده", sanitizedTurn4.Message);
+        Assert.DoesNotContain("هتأكد", sanitizedTurn4.Message);
+        Assert.DoesNotContain("لو انت أنت", sanitizedTurn4.Message);
+        Assert.True(sanitizedTurn4.Message.Count(ch => ch is '؟' or '?') <= 1);
+    }
+
     // --- End-to-End DB Encryption Verification (Raw SQL Ciphertext vs Authorized Decryption) ---
 
     [Fact]

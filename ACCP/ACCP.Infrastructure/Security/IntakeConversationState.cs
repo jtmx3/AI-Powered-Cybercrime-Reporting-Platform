@@ -104,9 +104,22 @@ public sealed partial class IntakeConversationState
 
     private static readonly string[] FinancialDemandMarkers =
     [
-        "فلوس", "مصاري", "مال", "مبلغ", "ادفع", "ادفعلو", "ادفعله", "اعطيه مصاري",
+        "فلوس", "مصاري", "مبلغ", "ادفع", "ادفعلو", "ادفعله", "اعطيه مصاري",
         "تحويل", "دينار", "دنانير", "دولار", "ريال", "جنيه", "ليرة",
         "كاش", "كليك", "cliq"
+    ];
+
+    private static readonly string[] CredentialRequestMarkers =
+    [
+        "باسورد", "الباسورد", "كلمة مرور", "كلمه مرور", "كلمة المرور", "كلمه المرور",
+        "كلمة سر", "كلمه سر", "كلمة السر", "كلمه السر", "password",
+        "بيانات الدخول", "بيانات دخول"
+    ];
+
+    private static readonly string[] NegatedCredentialRequestMarkers =
+    [
+        "نسيت كلمة سر", "نسيت كلمه سر", "نسيت كلمة المرور", "نسيت كلمه المرور",
+        "نسيت الباسورد", "نسيت باسورد", "استعادة كلمة", "استرجع كلمة"
     ];
 
     private static readonly string[] MinorMarkers =
@@ -201,7 +214,7 @@ public sealed partial class IntakeConversationState
 
     private static readonly string[] PerpetratorAccountMarkers =
     [
-        "حسابه", "حسابو", "رابط الحساب", "اسم الحساب", "يوزر", "صفحته", "صفحتو"
+        "حسابه", "حسابو", "رابط الحساب", "اسم الحساب", "رقم الحساب", "رقم حسابه", "رقم حسابو", "يوزر", "صفحته", "صفحتو"
     ];
 
     private static readonly string[] NoSupportMarkers =
@@ -282,9 +295,15 @@ public sealed partial class IntakeConversationState
         "بدي اشتكي", "بدي اشكي", "بدي اشكي عليه", "بدي اشكي عليها", "بدي اشتكي عليه", "بدي اشتكي عليها",
         "اشكي عليه", "اشكي عليها", "اشتكي عليه", "اشتكي عليها", "بدي اشكي على", "بدي اشتكي على",
         "اريد اشكي", "اريد اشتكي", "اريد ان اشتكي", "حاب اشتكي", "حاب اشكي", "ممكن اشتكي", "ممكن اشكي",
-        "اريد تقديم شكوى", "تقديم شكوى", "بدي اقدم شكوى", "ابغى اقدم بلاغ", "ابغا اقدم بلاغ",
+        "اريد تقديم شكوى", "اريد تقديم شكوي", "اريد تقديم شكوة", "اريد تقديم شكوه",
+        "تقديم شكوى", "تقديم شكوي", "تقديم شكوة", "تقديم شكوه",
+        "بدي اقدم شكوى", "بدي اقدم شكوي", "بدي اقدم شكوة", "بدي اقدم شكوه",
+        "اقدم شكوى", "اقدم شكوي", "اقدم شكوة", "اقدم شكوه",
+        "قدم شكوي", "قدم شكوة", "قدم شكوه", "قدم لي شكوي", "قدم لي شكوة", "قدم لي شكوه",
+        "ابغى اقدم بلاغ", "ابغي اقدم بلاغ", "ابغا اقدم بلاغ",
         "بدي اقدم بلاغ", "بدي اقدم البلاغ",
-        "بدي اقدم بلاغ رسمي", "بدي بلاغ رسمي", "بلاغ رسمي", "بدي بلاغ", "بدي شكوى",
+        "بدي اقدم بلاغ رسمي", "بدي بلاغ رسمي", "بلاغ رسمي", "بدي بلاغ",
+        "بدي شكوى", "بدي شكوي", "بدي شكوة", "بدي شكوه",
         "بدي تعمل بلاغ", "بدي تعمللي بلاغ", "بدي تعملي بلاغ", "بدي ترفع بلاغ", "بدي نرفع بلاغ",
         "بدي نعمل بلاغ", "بدي اسوي بلاغ", "بدي تسوي بلاغ", "بدي تسويلي بلاغ", "بدي تسجل بلاغ", "بدي تسجلي بلاغ",
         "اعملي بلاغ", "اعمل لي بلاغ", "اعمللي بلاغ", "اعملي البلاغ", "تعملي بلاغ",
@@ -375,6 +394,7 @@ public sealed partial class IntakeConversationState
     public bool MentionsMeetingDemand { get; private set; }
     public bool FirstMeetingMentionInLatestTurn { get; private set; }
     public bool MentionsFinancialDemand { get; private set; }
+    public bool MentionsCredentialRequest { get; private set; }
     public string? DemandedAmount { get; private set; }
     public string? TransferredAmount { get; private set; }
     public string? AdditionalDemandedAmount { get; private set; }
@@ -462,6 +482,7 @@ public sealed partial class IntakeConversationState
         MentionsPublishingThreat ||
         MentionsMeetingDemand ||
         MentionsFinancialDemand ||
+        MentionsCredentialRequest ||
         !string.IsNullOrEmpty(DemandedAmount) ||
         HasPaidMoney.HasValue ||
         IsInSafePlace.HasValue ||
@@ -645,7 +666,13 @@ public sealed partial class IntakeConversationState
             }
 
             var negatedFinancial = ContainsAny(normalized, "ما طلبوا مصاري", "لا ما طلبوا مصاري", "بدون مصاري");
-            var turnMentionsMoney = !negatedFinancial && ContainsAny(normalized, FinancialDemandMarkers);
+            var turnMentionsMoney = !negatedFinancial &&
+                (ContainsAny(normalized, FinancialDemandMarkers) || StandaloneMoneyWordRegex().IsMatch(normalized));
+            if (!ContainsAny(normalized, NegatedCredentialRequestMarkers) &&
+                ContainsAny(normalized, CredentialRequestMarkers))
+            {
+                state.MentionsCredentialRequest = true;
+            }
             var extractedAmounts = ExtractAllAmounts(normalized);
             if (extractedAmounts.Count > 0)
             {
@@ -930,10 +957,27 @@ public sealed partial class IntakeConversationState
             }
 
             // 11. Short-answer binding to the immediately preceding assistant question
+            // Guard against misbinding topic-explicit answers (e.g., "نعم مستمر" to SavedEvidence,
+            // platform/phone answers to ScreenRecording, or "حكتلك نعم" pushback to FormalReportOffer).
             var polarity = DetectShortAnswerPolarity(normalized);
             if (polarity is not null && lastAssistantTopic != QuestionTopic.None)
             {
-                ApplyShortAnswer(state, lastAssistantTopic, polarity.Value, isLatest);
+                var explicitlyAboutOngoingThreat = ContainsAny(normalized, OngoingThreatPositiveMarkers) ||
+                                                   ContainsAny(normalized, OngoingThreatNegativeMarkers);
+                var misboundOngoingToEvidence = explicitlyAboutOngoingThreat &&
+                    lastAssistantTopic is QuestionTopic.SavedEvidence or QuestionTopic.ScreenRecording;
+                var misboundContactToScreenRecording = providedPlatformOrContactInTurn &&
+                    lastAssistantTopic == QuestionTopic.ScreenRecording &&
+                    !ContainsAny(normalized, ScreenRecordingMarkers);
+                var pushbackToFormalOffer = turnHasAlreadyAnswered &&
+                    lastAssistantTopic == QuestionTopic.FormalReportOffer;
+
+                if (!misboundOngoingToEvidence &&
+                    !misboundContactToScreenRecording &&
+                    !pushbackToFormalOffer)
+                {
+                    ApplyShortAnswer(state, lastAssistantTopic, polarity.Value, isLatest);
+                }
             }
 
             // 12. No-more-details / wrap-up detection
@@ -1058,6 +1102,8 @@ public sealed partial class IntakeConversationState
             facts.Add("أفاد المبلّغ بأن الصور معدّلة باستخدام الذكاء الاصطناعي.");
         if (HasSharedOtp)
             facts.Add("أفاد المبلّغ بمشاركة رمز تحقق (OTP) مع جهة تنتحل صفة رسمية أو بنكية (لم يُحفظ الرمز نفسه).");
+        if (MentionsCredentialRequest)
+            facts.Add("أفاد المبلّغ بأن الطرف الآخر طلب كلمة مرور أو بيانات دخول.");
         if (!string.IsNullOrWhiteSpace(TransferredAmount))
             facts.Add($"أفاد المبلّغ بتحويل مبلغ {TransferredAmount}.");
         if (!string.IsNullOrWhiteSpace(AdditionalDemandedAmount))
@@ -1162,6 +1208,7 @@ public sealed partial class IntakeConversationState
             transferred_amount = TransferredAmount,
             additional_demanded_amount = AdditionalDemandedAmount,
             has_paid_money = HasPaidMoney,
+            credential_request_mentioned = MentionsCredentialRequest,
             shared_otp = HasSharedOtp,
             bank_account_frozen = HasBankAccountFrozen,
             platforms = _platforms,
@@ -1228,6 +1275,9 @@ public sealed partial class IntakeConversationState
 
         if (MentionsMeetingDemand)
             parts.Add("ذُكر طلب لقاء تحت التهديد");
+
+        if (MentionsCredentialRequest)
+            parts.Add("ذُكر طلب كلمة مرور أو بيانات دخول");
 
         if (HasPaidMoney == true)
             parts.Add("ذُكر أنه تم دفع مبلغ");
@@ -1789,7 +1839,9 @@ public sealed partial class IntakeConversationState
     }
 
     private static bool ContainsAny(string value, params string[] phrases) =>
-        phrases.Any(phrase => value.Contains(phrase, StringComparison.OrdinalIgnoreCase));
+        phrases.Any(phrase => value.Contains(
+            phrase.IndexOf('ى') >= 0 ? phrase.Replace('ى', 'ي') : phrase,
+            StringComparison.OrdinalIgnoreCase));
 
     [GeneratedRegex(@"(?:عمري|سني|طالب\s+عمره|طالبة\s+عمرها|طالبه\s+عمرها)\s*(?:هو\s*)?(?<!\d)(\d{1,2})(?!\d)|(?:^|\s)انا\s+(?<!\d)(\d{1,2})(?!\d)\s*(?:سنة|سنه|عام)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex ReporterAgeRegex();
@@ -1809,6 +1861,9 @@ public sealed partial class IntakeConversationState
     [GeneratedRegex(@"(?<!\w)(?:\+962|00962|0)7[789]\d{7}(?!\w)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex PhoneNumberRegex();
 
-    [GeneratedRegex(@"(?:قدم|قدمل|ارفع|اعمل|تعمل|سوي|تسوي|جهز|تجهز|افتح|تفتح|سجل|تسجل|انشئ|اكتب|حضر|حرر)\s*(?:لي|لنا|لها|له)?\s*(?:ال)?(?:بلاغ|شكوى|مسود[ةه])|(?:^|\s)(?:بدي\s+|اريد\s+|ابغى\s+|ابغا\s+|حاب\s+|ممكن\s+)?(?:ا?شتكي|اشكي)\s+(?:عليه|عليها|عليهم|على|في)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    [GeneratedRegex(@"(?:قدم|اقدم|نقدم|تقدم|قدمل|ارفع|اعمل|تعمل|سوي|تسوي|جهز|تجهز|افتح|تفتح|سجل|تسجل|انشئ|اكتب|حضر|حرر)\s*(?:لي|لنا|لها|له)?\s*(?:ال)?(?:بلاغ|شكو[ىيةه]|مسود[ةه])|(?:^|\s)(?:بدي\s+|اريد\s+|ابغ[ىي]\s+|ابغا\s+|حاب\s+|ممكن\s+)?(?:ا?شتكي|اشكي)\s+(?:عليه|عليها|عليهم|على|في)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex ExplicitReportRequestRegex();
+
+    [GeneratedRegex(@"(?<!\p{L})(?:ال)?(?:مال(?:ا|اً)?|اموال)(?!\p{L})", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    private static partial Regex StandaloneMoneyWordRegex();
 }

@@ -1,4 +1,5 @@
 using System.Net.Http;
+using System.Text.RegularExpressions;
 using ACCP.Application.Chat;
 using Microsoft.Extensions.Logging;
 
@@ -10,7 +11,7 @@ namespace ACCP.Infrastructure.Security;
 /// per-conversation state extraction, stage/intent routing, and output policy checks) before
 /// and after invoking the underlying AI model.
 /// </summary>
-public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
+public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
 {
     private readonly ICaseIntakeAssistant _inner;
     private readonly IIntakePromptGuard _guard;
@@ -279,9 +280,11 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
                     ? "ابتزاز إلكتروني"
                     : state.IsFraudContext
                         ? "احتيال إلكتروني"
-                        : state.IsHackingContext
-                            ? "اختراق حساب إلكتروني"
-                            : "واقعة جريمة إلكترونية";
+                        : state.IsImpersonationContext
+                            ? "انتحال شخصية إلكتروني"
+                            : state.IsHackingContext
+                                ? "اختراق حساب إلكتروني"
+                                : "واقعة جريمة إلكترونية";
 
         var bullets = new List<string>();
         if (state.ReporterAge.HasValue)
@@ -642,6 +645,7 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
 
         var evidence = new List<string>();
         if (state.HasSavedMessagesOrEvidence == true) evidence.Add("المحادثات وبيانات الحساب");
+        if (state.HasPerpetratorPhone) evidence.Add("رقم تلفونه");
         if (state.HasScreenRecording) evidence.Add("تسجيل شاشة");
         if (state.HasScreenshotAttachment) evidence.Add("لقطة شاشة");
         if (evidence.Count > 0)
@@ -851,6 +855,10 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
         else if (state.IsDefamationOrInsultContext)
         {
             items.Add("سب وشتم وإساءة لفظية إلكترونية");
+        }
+        else if (state.IsImpersonationContext)
+        {
+            items.Add(state.MentionsCredentialRequest ? "انتحال شخصية وطلب كلمة مرور" : "انتحال شخصية إلكتروني");
         }
         else if (state.IsHarassmentContext)
         {
@@ -1104,11 +1112,31 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
 
         if (state.IsImpersonationContext)
         {
+            if (state.MentionsCredentialRequest)
+            {
+                var platformText = state.Platforms.Count > 0 ? $" عبر {string.Join(" و", state.Platforms)}" : string.Empty;
+                var evidenceNote = state.HasSavedMessagesOrEvidence == true
+                    ? " ممتاز إنك احتفظت بلقطات الشاشة وبيانات الحساب؛ خليهم محفوظين عندك."
+                    : string.Empty;
+                var nextQuestion = state.Platforms.Count == 0 && !state.AskedPlatformOrContact
+                    ? "على أي تطبيق أو وسيلة تواصل وصلك هذا الطلب؟"
+                    : state.HasSavedMessagesOrEvidence is null && !state.AskedSavedEvidence
+                        ? "هل احتفظت بلقطات شاشة للمحادثة أو برقم/حساب الشخص؟"
+                        : !state.AskedAdditionalDetails
+                            ? "هل شاركت معه أي كلمة مرور أو بيانات، ولا ما أعطيته إشي؟ وإذا بدك أجهزلك مسودة بلاغ للمراجعة اكتبلي «بدي بلاغ»."
+                            : "إذا بدك أجهزلك مسودة بلاغ أولية للمراجعة بالتفاصيل اللي ذكرتها اكتبلي «بدي بلاغ»، وما رح ينرسل إشي قبل موافقتك الصريحة.";
+                return AvoidExactDuplicate(
+                    state,
+                    $"هذا انتحال شخصية ومحاولة للحصول على كلمة مرور{platformText}. لا تشارك أي كلمة مرور أو بيانات دخول، وبلّغ الإدارة أو قسم تقنية المعلومات بالشركة فورًا.{evidenceNote} {nextQuestion}");
+            }
+
             var question = state.Platforms.Count == 0 && !state.AskedPlatformOrContact
                 ? "على أي منصة أو خدمة انتحل الشخص هويته؟"
-                : !state.MentionsFinancialDemand && !state.AskedDemandType
-                    ? "هل استُخدم الحساب المزيف للتواصل مع أشخاص أو طلب مال؟"
-                    : "هل ما زال الحساب المزيف نشطًا؟";
+                : state.HasSavedMessagesOrEvidence is null && !state.AskedSavedEvidence
+                    ? "هل احتفظت بلقطات شاشة أو ببيانات الحساب المزيف؟"
+                    : !state.MentionsFinancialDemand && !state.AskedDemandType
+                        ? "هل استُخدم الحساب المزيف للتواصل مع أشخاص أو طلب مال أو بيانات؟"
+                        : "إذا بدك أجهزلك مسودة بلاغ للمراجعة بالتفاصيل اللي ذكرتها اكتبلي «بدي بلاغ»؟";
             return AvoidExactDuplicate(state, $"فهمت عليك. {question}");
         }
 
@@ -1179,7 +1207,8 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
         string candidate)
     {
         if (!state.PreviousAssistantMessages.Any(
-                previous => string.Equals(previous, candidate, StringComparison.Ordinal)))
+                previous => string.Equals(previous, candidate, StringComparison.Ordinal) ||
+                            IsNearDuplicateReply(previous, candidate)))
         {
             return new IntakeAssistantReply(candidate);
         }
@@ -1441,6 +1470,17 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             }
         }
 
+        // Reject broken non-Jordanian/Egyptian artifacts, role-confused salutations, multi-question walls,
+        // repeated question clauses, near-duplicate replies, or redundant questions for already-stated facts.
+        var normalizedMessage = IntakeConversationState.NormalizeArabic(message);
+        if (ContainsBrokenOrNonJordanianArtifacts(normalizedMessage) ||
+            message.Count(ch => ch is '؟' or '?') > 1 ||
+            RepeatsPreviousAssistantReplyOrQuestion(state, message) ||
+            AsksAlreadyAnsweredTopic(state, normalizedMessage))
+        {
+            return CreateStateAwareFallbackReply(state);
+        }
+
         var deduped = AvoidExactDuplicate(state, message);
         if (!string.Equals(deduped.Message, message, StringComparison.Ordinal))
             return deduped;
@@ -1448,6 +1488,193 @@ public sealed class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
         return string.Equals(message, modelReply.Message, StringComparison.Ordinal)
             ? modelReply
             : new IntakeAssistantReply(message, modelReply.Assessment);
+    }
+
+    private static bool ContainsBrokenOrNonJordanianArtifacts(string normalizedMessage)
+    {
+        string[] artifacts =
+        [
+            "هيا ايه",
+            "ايه اللي",
+            "ايه هو",
+            "ايه هي",
+            "عملت ايه",
+            "عامل ايه",
+            "بتعمل ايه",
+            "ضغطوك",
+            "عايز",
+            "ازاي",
+            "كده",
+            "لو انت انت",
+            "انت انت",
+            "يا مدير",
+            "بتمسك الرقم"
+        ];
+        return artifacts.Any(artifact => normalizedMessage.Contains(artifact, StringComparison.OrdinalIgnoreCase)) ||
+               EgyptianDialectArtifactRegex().IsMatch(normalizedMessage);
+    }
+
+    [GeneratedRegex(@"(?<!\p{L})(?:ده|دي|دول|ايه|علشان|فين|هتاكد|هعمل|هقول)(?!\p{L})", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    private static partial Regex EgyptianDialectArtifactRegex();
+
+    private static bool RepeatsPreviousAssistantReplyOrQuestion(
+        IntakeConversationState state,
+        string candidate)
+    {
+        if (state.PreviousAssistantMessages.Count == 0)
+            return false;
+
+        var candidateQuestions = ExtractNormalizedQuestionClauses(candidate);
+        foreach (var previous in state.PreviousAssistantMessages)
+        {
+            if (IsNearDuplicateReply(previous, candidate))
+                return true;
+
+            if (candidateQuestions.Count == 0)
+                continue;
+
+            var previousQuestions = ExtractNormalizedQuestionClauses(previous);
+            foreach (var cq in candidateQuestions)
+            {
+                foreach (var pq in previousQuestions)
+                {
+                    if (string.Equals(cq, pq, StringComparison.Ordinal) ||
+                        ComputeTokenJaccard(cq, pq) >= 0.60)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsNearDuplicateReply(string previous, string candidate)
+    {
+        var normPrev = IntakeConversationState.NormalizeArabic(previous);
+        var normCand = IntakeConversationState.NormalizeArabic(candidate);
+        if (string.Equals(normPrev, normCand, StringComparison.Ordinal))
+            return true;
+
+        return ComputeTokenJaccard(normPrev, normCand) >= 0.65;
+    }
+
+    private static List<string> ExtractNormalizedQuestionClauses(string text)
+    {
+        var clauses = new List<string>();
+        var normalized = IntakeConversationState.NormalizeArabic(text);
+        var parts = normalized.Split(['؟', '?'], StringSplitOptions.RemoveEmptyEntries);
+        var endsWithQuestion = normalized.TrimEnd().EndsWith('؟') || normalized.TrimEnd().EndsWith('?');
+        var questionCount = endsWithQuestion ? parts.Length : Math.Max(0, parts.Length - 1);
+
+        for (var i = 0; i < questionCount; i++)
+        {
+            var segment = parts[i];
+            var boundary = segment.LastIndexOfAny(['.', '!', '؛', '\n', '\r']);
+            var clause = boundary >= 0 ? segment[(boundary + 1)..].Trim() : segment.Trim();
+            if (clause.Length >= 6)
+                clauses.Add(clause);
+        }
+
+        return clauses;
+    }
+
+    private static double ComputeTokenJaccard(string a, string b)
+    {
+        var setA = TokenizeMeaningfulWords(a);
+        var setB = TokenizeMeaningfulWords(b);
+        if (setA.Count < 3 || setB.Count < 3)
+            return 0.0;
+
+        var intersection = 0;
+        foreach (var token in setA)
+        {
+            if (setB.Contains(token))
+                intersection++;
+        }
+
+        var union = setA.Count + setB.Count - intersection;
+        return union == 0 ? 0.0 : (double)intersection / union;
+    }
+
+    private static HashSet<string> TokenizeMeaningfulWords(string normalizedText)
+    {
+        HashSet<string> fillerWords =
+        [
+            "اه", "يعني", "تمام", "طيب", "اوك", "هلا", "بس", "و", "في", "من", "علي", "عن", "ان", "او"
+        ];
+
+        var tokens = normalizedText.Split(
+            [' ', '\t', '\r', '\n', '.', '،', ',', '!', '؟', '?', '؛', ':', '-', '"', '\'', '«', '»', '(', ')'],
+            StringSplitOptions.RemoveEmptyEntries);
+
+        var set = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var token in tokens)
+        {
+            if (token.Length >= 2 && !fillerWords.Contains(token))
+                set.Add(token);
+        }
+
+        return set;
+    }
+
+    private static bool AsksAlreadyAnsweredTopic(
+        IntakeConversationState state,
+        string normalizedMessage)
+    {
+        var questions = ExtractNormalizedQuestionClauses(normalizedMessage);
+        if (questions.Count == 0)
+            return false;
+
+        foreach (var q in questions)
+        {
+            if (state.Platforms.Count > 0 &&
+                (q.Contains("علي اي تطبيق", StringComparison.Ordinal) ||
+                 q.Contains("علي اي منصة", StringComparison.Ordinal) ||
+                 q.Contains("علي اي منصه", StringComparison.Ordinal) ||
+                 q.Contains("اي وسيلة تواصل", StringComparison.Ordinal) ||
+                 q.Contains("اي وسيله تواصل", StringComparison.Ordinal)))
+            {
+                return true;
+            }
+
+            if (state.HasSavedMessagesOrEvidence.HasValue &&
+                (q.Contains("رسائل التهديد", StringComparison.Ordinal) ||
+                 q.Contains("محفوظين عندك", StringComparison.Ordinal) ||
+                 q.Contains("محفوظة عندك", StringComparison.Ordinal) ||
+                 q.Contains("محفوظه عندك", StringComparison.Ordinal) ||
+                 q.Contains("احتفظت بلقطات", StringComparison.Ordinal)))
+            {
+                return true;
+            }
+
+            if (state.IsInSafePlace.HasValue &&
+                (q.Contains("بمكان امن", StringComparison.Ordinal) ||
+                 q.Contains("انت بامان", StringComparison.Ordinal)))
+            {
+                return true;
+            }
+
+            if (state.IsThreatOngoing.HasValue &&
+                (q.Contains("التهديد لسه مستمر", StringComparison.Ordinal) ||
+                 q.Contains("ما زال التهديد", StringComparison.Ordinal) ||
+                 q.Contains("التهديد مستمر", StringComparison.Ordinal)))
+            {
+                return true;
+            }
+
+            if ((state.MentionsCredentialRequest || state.MentionsFinancialDemand || state.MentionsMeetingDemand) &&
+                (q.Contains("شو طلبوا بالضبط", StringComparison.Ordinal) ||
+                 q.Contains("شو بالضبط اللي بطلبه", StringComparison.Ordinal) ||
+                 q.Contains("اللي طلبوه بالضبط", StringComparison.Ordinal) ||
+                 q.Contains("ماذا طلبوا بالضبط", StringComparison.Ordinal)))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool IsSimpleGreeting(string message)
