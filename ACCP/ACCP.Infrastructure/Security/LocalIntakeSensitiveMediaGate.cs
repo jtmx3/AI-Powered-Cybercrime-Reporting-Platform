@@ -41,6 +41,31 @@ public sealed class LocalIntakeSensitiveMediaGate : IIntakeSensitiveMediaGate
         "deepfake_photo", "synthetic_ai_labeled", "ai_labeled"
     ];
 
+    /// <summary>
+    /// Fast, zero-decode filename/caption self-disclosure check so callers with an active ONNX
+    /// classifier do not decode full PNG pixel buffers unless a precautionary pixel check is needed (NEW-M-09).
+    /// </summary>
+    public IntakeSensitiveMediaAssessment? EvaluateExplicitTextHints(IntakeSensitiveMediaContext context)
+    {
+        var normalizedFile = IntakeConversationState.NormalizeArabic(Path.GetFileNameWithoutExtension(context.OriginalFileName ?? string.Empty));
+        var normalizedCaption = IntakeConversationState.NormalizeArabic(context.MessageCaption ?? string.Empty);
+
+        var fileLooksLikeTextEvidence = ContainsAny(normalizedFile, ExplicitSafeTextEvidenceHints);
+        var captionLooksLikeTextEvidence = ContainsAny(normalizedCaption, ExplicitSafeTextEvidenceHints);
+        var fileLooksSensitive = ContainsAny(normalizedFile, SensitiveFilenameOrCaptionHints);
+        var captionLooksSensitive = ContainsAny(normalizedCaption, SensitiveFilenameOrCaptionHints);
+
+        if ((fileLooksSensitive && !fileLooksLikeTextEvidence) ||
+            (captionLooksSensitive && !captionLooksLikeTextEvidence && !fileLooksLikeTextEvidence))
+        {
+            return new IntakeSensitiveMediaAssessment(
+                SensitiveMediaDecision.Sensitive,
+                "explicit_sensitive_media_indicator");
+        }
+
+        return null;
+    }
+
     public Task<IntakeSensitiveMediaAssessment> EvaluateAsync(
         ReadOnlyMemory<byte> imageBytes,
         IntakeSensitiveMediaContext context,
@@ -55,22 +80,16 @@ public sealed class LocalIntakeSensitiveMediaGate : IIntakeSensitiveMediaGate
                 "empty_image_payload"));
         }
 
+        // 1. Explicit sensitive/intimate/AI-edited image indicator (unless explicitly a text-only chat/receipt screenshot)
+        if (EvaluateExplicitTextHints(context) is { } explicitHit)
+        {
+            return Task.FromResult(explicitHit);
+        }
+
         var normalizedFile = IntakeConversationState.NormalizeArabic(Path.GetFileNameWithoutExtension(context.OriginalFileName ?? string.Empty));
         var normalizedCaption = IntakeConversationState.NormalizeArabic(context.MessageCaption ?? string.Empty);
-
         var fileLooksLikeTextEvidence = ContainsAny(normalizedFile, ExplicitSafeTextEvidenceHints);
         var captionLooksLikeTextEvidence = ContainsAny(normalizedCaption, ExplicitSafeTextEvidenceHints);
-        var fileLooksSensitive = ContainsAny(normalizedFile, SensitiveFilenameOrCaptionHints);
-        var captionLooksSensitive = ContainsAny(normalizedCaption, SensitiveFilenameOrCaptionHints);
-
-        // 1. Explicit sensitive/intimate/AI-edited image indicator (unless explicitly a text-only chat/receipt screenshot)
-        if ((fileLooksSensitive && !fileLooksLikeTextEvidence) ||
-            (captionLooksSensitive && !captionLooksLikeTextEvidence && !fileLooksLikeTextEvidence))
-        {
-            return Task.FromResult(new IntakeSensitiveMediaAssessment(
-                SensitiveMediaDecision.Sensitive,
-                "explicit_sensitive_media_indicator"));
-        }
 
         // 2. Local managed PNG pixel analysis (skin-tone dominance vs uniform UI screenshot ratio)
         var span = imageBytes.Span;

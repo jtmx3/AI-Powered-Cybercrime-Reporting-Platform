@@ -365,6 +365,18 @@ public static partial class EvidenceMetadataSanitizer
             var dictSnippet = DecodePdfHexEscapedNames(
                 latin1.Substring(dictLookbackStart, streamKeywordIndex - dictLookbackStart));
 
+            // NEW-M-04: Reject non-image streams encoded with unchecked PDF filters that could
+            // conceal active content outside FlateDecode (/ASCIIHexDecode, /ASCII85Decode, /LZWDecode, etc.).
+            var isPureImageStream =
+                dictSnippet.Contains("/Subtype /Image", StringComparison.Ordinal) ||
+                dictSnippet.Contains("/Subtype/Image", StringComparison.Ordinal);
+
+            if (!isPureImageStream && UncheckedPdfStreamFilterRegex().IsMatch(dictSnippet))
+            {
+                throw new InvalidOperationException(
+                    "تم رفض ملف PDF لاحتوائه على مرشح ضغط أو ترميز غير مفحوص قد يخفي محتوى نشطًا.");
+            }
+
             var isFlateOrObjStm =
                 dictSnippet.Contains("/FlateDecode", StringComparison.Ordinal) ||
                 dictSnippet.Contains("/ObjStm", StringComparison.Ordinal);
@@ -573,14 +585,8 @@ public static partial class EvidenceMetadataSanitizer
             ".mp3" => SanitizeAndValidateMp3(data),
             ".wav" => SanitizeAndValidateWav(data),
             ".m4a" => ValidateM4a(data),
-            ".ogg" or ".oga" => data.Length >= 4
-                && data[0] == 0x4F && data[1] == 0x67 && data[2] == 0x67 && data[3] == 0x53
-                ? data
-                : throw new InvalidOperationException("الملف الصوتي غير صالح أو لا يطابق امتداده."),
-            ".webm" => data.Length >= 4
-                && data[0] == 0x1A && data[1] == 0x45 && data[2] == 0xDF && data[3] == 0xA3
-                ? data
-                : throw new InvalidOperationException("الملف الصوتي غير صالح أو لا يطابق امتداده."),
+            ".ogg" or ".oga" => ValidateOgg(data),
+            ".webm" => ValidateWebmAudio(data),
             _ => throw new InvalidOperationException("الملف الصوتي غير صالح أو لا يطابق امتداده.")
         };
     }
@@ -799,11 +805,195 @@ public static partial class EvidenceMetadataSanitizer
             throw new InvalidOperationException("ملف M4A لا يحمل علامة حاوية صوتية معتمدة.");
         }
 
+        // NEW-M-04: Strip privacy-leaking ISO BMFF metadata boxes (udta/meta/free/skip/uuid)
+        // at top level and inside moov while preserving valid audio tracks and minimal fixtures.
+        return StripIsoBmffMetadataBoxes(data);
+    }
+
+    private static readonly HashSet<string> StrippedIsoBmffMetadataBoxes = new(StringComparer.Ordinal)
+    {
+        "udta", "meta", "free", "skip", "uuid"
+    };
+
+    private static byte[] StripIsoBmffMetadataBoxes(byte[] data)
+    {
+        if (data.Length <= 16)
+        {
+            return data;
+        }
+
+        // Walk top-level ISO BMFF boxes; if structure does not fit standard 32-bit boxes cleanly,
+        // preserve audio rather than corrupting valid files, while stripping metadata whenever parsed.
+        var strippedAny = false;
+        using var output = new MemoryStream(data.Length);
+        var offset = 0;
+
+        while (offset + 8 <= data.Length)
+        {
+            var rawSize = BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(offset, 4));
+            var boxType = Encoding.ASCII.GetString(data, offset + 4, 4);
+            long boxSize = rawSize == 0 ? data.Length - offset : rawSize;
+
+            if (rawSize == 1)
+            {
+                if (offset + 16 > data.Length)
+                {
+                    return data;
+                }
+
+                var extended = BinaryPrimitives.ReadUInt64BigEndian(data.AsSpan(offset + 8, 8));
+                if (extended < 16 || extended > (ulong)(data.Length - offset))
+                {
+                    return data;
+                }
+
+                boxSize = (long)extended;
+            }
+
+            if (boxSize < 8 || offset + boxSize > data.Length)
+            {
+                return data;
+            }
+
+            if (StrippedIsoBmffMetadataBoxes.Contains(boxType))
+            {
+                strippedAny = true;
+                offset += (int)boxSize;
+                continue;
+            }
+
+            if (boxType == "moov" && rawSize >= 8)
+            {
+                var cleanedMoov = StripChildMetadataBoxes(data, offset, (int)boxSize, out var childStripped);
+                if (childStripped)
+                {
+                    strippedAny = true;
+                    output.Write(cleanedMoov, 0, cleanedMoov.Length);
+                }
+                else
+                {
+                    output.Write(data, offset, (int)boxSize);
+                }
+            }
+            else
+            {
+                output.Write(data, offset, (int)boxSize);
+            }
+
+            offset += (int)boxSize;
+        }
+
+        if (offset != data.Length || !strippedAny)
+        {
+            return data;
+        }
+
+        return output.ToArray();
+    }
+
+    private static byte[] StripChildMetadataBoxes(
+        byte[] data,
+        int parentOffset,
+        int parentLength,
+        out bool strippedAny)
+    {
+        strippedAny = false;
+        using var childBuffer = new MemoryStream(parentLength);
+        var childOffset = parentOffset + 8;
+        var parentEnd = parentOffset + parentLength;
+
+        while (childOffset + 8 <= parentEnd)
+        {
+            var rawSize = BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(childOffset, 4));
+            var boxType = Encoding.ASCII.GetString(data, childOffset + 4, 4);
+            long boxSize = rawSize == 0 ? parentEnd - childOffset : rawSize;
+            if (rawSize == 1 || boxSize < 8 || childOffset + boxSize > parentEnd)
+            {
+                strippedAny = false;
+                return [];
+            }
+
+            if (StrippedIsoBmffMetadataBoxes.Contains(boxType))
+            {
+                strippedAny = true;
+                childOffset += (int)boxSize;
+                continue;
+            }
+
+            childBuffer.Write(data, childOffset, (int)boxSize);
+            childOffset += (int)boxSize;
+        }
+
+        if (childOffset != parentEnd || !strippedAny)
+        {
+            strippedAny = false;
+            return [];
+        }
+
+        var result = new byte[8 + childBuffer.Length];
+        BinaryPrimitives.WriteUInt32BigEndian(result.AsSpan(0, 4), (uint)result.Length);
+        Buffer.BlockCopy(data, parentOffset + 4, result, 4, 4);
+        Buffer.BlockCopy(childBuffer.GetBuffer(), 0, result, 8, (int)childBuffer.Length);
+        return result;
+    }
+
+    private static byte[] ValidateOgg(byte[] data)
+    {
+        if (data.Length < 27 ||
+            data[0] != 0x4F || data[1] != 0x67 || data[2] != 0x67 || data[3] != 0x53 ||
+            data[4] != 0x00)
+        {
+            throw new InvalidOperationException("الملف الصوتي OGG غير صالح أو لا يطابق امتداده.");
+        }
+
+        var pageSegments = data[26];
+        if (27 + pageSegments > data.Length)
+        {
+            throw new InvalidOperationException("بنية صفحة OGG غير مكتملة أو غير صالحة.");
+        }
+
+        // Reject Ogg video streams (Theora / Dirac / OGM video) in audio-only uploads.
+        var latin1 = Encoding.Latin1.GetString(data, 0, Math.Min(data.Length, 4096));
+        if (latin1.Contains("theora", StringComparison.OrdinalIgnoreCase) ||
+            latin1.Contains("BBCD", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("تم رفض ملف OGG لاحتوائه على مسار فيديو غير مسموح.");
+        }
+
         return data;
     }
 
-    [GeneratedRegex(@"/(?:JavaScript|JS|Launch|OpenAction|AA|EmbeddedFile|RichMedia|XFA|SubmitForm|ImportData|GoToE|GoToR)\b", RegexOptions.Compiled, matchTimeoutMilliseconds: 1000)]
+    private static readonly string[] DisallowedWebmVideoCodecs =
+    [
+        "V_VP8", "V_VP9", "V_AV1", "V_MPEG4/ISO/AVC", "V_MPEGH/ISO/HEVC", "V_THEORA"
+    ];
+
+    private static byte[] ValidateWebmAudio(byte[] data)
+    {
+        if (data.Length < 16 ||
+            data[0] != 0x1A || data[1] != 0x45 || data[2] != 0xDF || data[3] != 0xA3)
+        {
+            throw new InvalidOperationException("الملف الصوتي WebM غير صالح أو لا يطابق امتداده.");
+        }
+
+        // Inspect header portion for Matroska/WebM video codec tracks and block video masquerading as audio.
+        var headerAscii = Encoding.Latin1.GetString(data, 0, Math.Min(data.Length, 65536));
+        foreach (var codec in DisallowedWebmVideoCodecs)
+        {
+            if (headerAscii.Contains(codec, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException("تم رفض ملف WebM لاحتوائه على مسار فيديو غير مسموح.");
+            }
+        }
+
+        return data;
+    }
+
+    [GeneratedRegex(@"/(?:JavaScript|JS|Launch|OpenAction|AA|EmbeddedFile|RichMedia|XFA|SubmitForm|ImportData|GoToE|GoToR|Encrypt|AcroForm|Rendition|Movie|Sound)\b", RegexOptions.Compiled, matchTimeoutMilliseconds: 1000)]
     private static partial Regex DangerousPdfActionRegex();
+
+    [GeneratedRegex(@"/(?:ASCIIHexDecode|ASCII85Decode|LZWDecode|RunLengthDecode|JBIG2Decode|Crypt)\b", RegexOptions.Compiled, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex UncheckedPdfStreamFilterRegex();
 
     [GeneratedRegex(@"/[^\s\(\)<>\[\]\{\}/%]+", RegexOptions.Compiled, matchTimeoutMilliseconds: 1000)]
     private static partial Regex PdfNameTokenRegex();

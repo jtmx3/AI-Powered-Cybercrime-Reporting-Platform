@@ -1,3 +1,4 @@
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -46,7 +47,10 @@ public sealed class HashiCorpVaultKeyProvider : ISecretKeyProvider, IDisposable
 
         if (string.IsNullOrWhiteSpace(address) ||
             !Uri.TryCreate(address, UriKind.Absolute, out var baseUri) ||
-            baseUri.Scheme != Uri.UriSchemeHttps)
+            baseUri.Scheme != Uri.UriSchemeHttps ||
+            !string.IsNullOrEmpty(baseUri.UserInfo) ||
+            !string.IsNullOrEmpty(baseUri.Query) ||
+            !string.IsNullOrEmpty(baseUri.Fragment))
         {
             throw new InvalidOperationException(
                 "HashiCorp Vault KMS requires a valid HTTPS Security:KeyManagement:Vault:Address or VAULT_ADDR.");
@@ -69,8 +73,20 @@ public sealed class HashiCorpVaultKeyProvider : ISecretKeyProvider, IDisposable
 
         var secretUri = new Uri(baseUri, $"/v1/{mount}/data/{secretPath}");
 
+        // Disable automatic redirects so custom X-Vault-Token headers can never be forwarded
+        // across 3xx redirects or downgraded to plaintext HTTP / non-Vault hosts (NEW-H-02).
+        using var defaultHandler = httpHandler is null
+            ? new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                SslOptions =
+                {
+                    EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
+                }
+            }
+            : null;
         using var client = httpHandler is null
-            ? new HttpClient()
+            ? new HttpClient(defaultHandler!, disposeHandler: false)
             : new HttpClient(httpHandler, disposeHandler: false);
         client.Timeout = TimeSpan.FromSeconds(timeoutSeconds);
 

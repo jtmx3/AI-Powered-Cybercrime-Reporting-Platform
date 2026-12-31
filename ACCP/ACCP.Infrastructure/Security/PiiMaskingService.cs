@@ -51,8 +51,9 @@ public sealed partial class PiiMaskingService : IPiiMaskingService
             // 4. Email addresses (including emails directly adjacent to Arabic text).
             text = EmailRegex().Replace(text, match => MaskEmail(match.Value) ?? "[REDACTED_EMAIL]");
 
-            // 5. Jordanian & international phone numbers (ASCII & Arabic-Indic digits).
-            text = PhoneRegex().Replace(text, "[REDACTED_PHONE]");
+            // 5. Jordanian & international phone numbers (ASCII & Arabic-Indic digits, compact or space/hyphen-grouped).
+            text = PhoneRegex().Replace(text, match =>
+                IsPlausiblePhoneNumber(match.Value) ? "[REDACTED_PHONE]" : match.Value);
 
             // 6. Explicit password / OTP / PIN disclosures in text (with or without ':'/'=').
             text = SecretFieldRegex().Replace(text, "$1: [REDACTED_SECRET]");
@@ -125,6 +126,17 @@ public sealed partial class PiiMaskingService : IPiiMaskingService
         return IsoDateTimeStampRegex().IsMatch(normalized.ToString().Trim());
     }
 
+    private static bool IsPlausiblePhoneNumber(string candidate)
+    {
+        if (LooksLikeIsoDateTimeStamp(candidate))
+        {
+            return false;
+        }
+
+        var digits = ExtractAsciiDigits(candidate);
+        return digits.Length is >= 8 and <= 15;
+    }
+
     private static bool IsPlausibleIban(string candidate)
     {
         var alnumCount = 0;
@@ -179,7 +191,7 @@ public sealed partial class PiiMaskingService : IPiiMaskingService
     [GeneratedRegex(@"(?<![A-Za-z0-9._%+\-*])[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}(?![A-Za-z0-9])", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex EmailRegex();
 
-    [GeneratedRegex(@"(?<![A-Za-z0-9٠-٩۰-۹])(?:\+[9٩۹][6٦۶][2٢۲]|[0٠۰]{2}[9٩۹][6٦۶][2٢۲]|[0٠۰])[7٧۷][789٧٨٩۷۸۹][0-9٠-٩۰-۹]{7}(?![A-Za-z0-9٠-٩۰-۹])|(?<![A-Za-z0-9٠-٩۰-۹])\+[0-9٠-٩۰-۹]{1,3}[ \-]?[0-9٠-٩۰-۹]{7,12}(?![A-Za-z0-9٠-٩۰-۹])", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    [GeneratedRegex(@"(?<![A-Za-z0-9٠-٩۰-۹])(?:\+[9٩۹][6٦۶][2٢۲]|[0٠۰]{2}[9٩۹][6٦۶][2٢۲]|[0٠۰])[ \-]?[7٧۷][789٧٨٩۷۸۹](?:[ \-]?[0-9٠-٩۰-۹]){7}(?![A-Za-z0-9٠-٩۰-۹])|(?<![A-Za-z0-9٠-٩۰-۹])\+[0-9٠-٩۰-۹]{1,3}(?:[ \-]?[0-9٠-٩۰-۹]){7,12}(?![A-Za-z0-9٠-٩۰-۹])", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex PhoneRegex();
 
     [GeneratedRegex(@"(?i)\b(password|passwd|otp|pin|كلمة\s*المرور|الرقم\s*السري|رمز\s*التحقق)\s*[:=]\s*\S+", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]

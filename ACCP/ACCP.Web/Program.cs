@@ -328,6 +328,32 @@ builder.Services.ConfigureApplicationCookie(options =>
     };
 });
 
+// NEW-M-03: تحصين كوكيز ASP.NET Identity المساعدة (التحقق الثنائي المؤقت، تذكر الجهاز، والمصادقة الخارجية)
+// ببادئة __Host- وSameSite=Strict وSecurePolicy=Always خارج بيئة Development.
+builder.Services.Configure<Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions>(
+    IdentityConstants.TwoFactorUserIdScheme,
+    options => AccpIdentitySecurityPolicy.ConfigureHelperIdentityCookie(
+        options,
+        "ACCP.Identity.TwoFactorUserId",
+        builder.Environment.IsDevelopment(),
+        TimeSpan.FromMinutes(5)));
+
+builder.Services.Configure<Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions>(
+    IdentityConstants.TwoFactorRememberMeScheme,
+    options => AccpIdentitySecurityPolicy.ConfigureHelperIdentityCookie(
+        options,
+        "ACCP.Identity.TwoFactorRememberMe",
+        builder.Environment.IsDevelopment(),
+        TimeSpan.FromMinutes(5)));
+
+builder.Services.Configure<Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions>(
+    IdentityConstants.ExternalScheme,
+    options => AccpIdentitySecurityPolicy.ConfigureHelperIdentityCookie(
+        options,
+        "ACCP.Identity.External",
+        builder.Environment.IsDevelopment(),
+        TimeSpan.FromMinutes(5)));
+
 builder.Services.Configure<SecurityStampValidatorOptions>(options =>
 {
     // تقليص نافذة التحقق من 30 دقيقة إلى دقيقتين لإبطال الجلسات بسرعة على مسارات HTTP والأدلة.
@@ -432,20 +458,23 @@ builder.Services.AddRateLimiter(options =>
 
     options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
     {
-        var path = context.Request.Path.Value ?? string.Empty;
-        if (path.StartsWith("/_framework/", StringComparison.OrdinalIgnoreCase) ||
-            path.StartsWith("/lib/", StringComparison.OrdinalIgnoreCase) ||
-            path.StartsWith("/js/", StringComparison.OrdinalIgnoreCase) ||
-            path.EndsWith(".css", StringComparison.OrdinalIgnoreCase) ||
-            path.EndsWith(".js", StringComparison.OrdinalIgnoreCase) ||
-            path.EndsWith(".svg", StringComparison.OrdinalIgnoreCase) ||
-            path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
-            path.EndsWith(".ico", StringComparison.OrdinalIgnoreCase))
+        var ip = GetClientIp(context);
+
+        // NEW-M-02 / L-06: Apply a higher finite static-asset quota strictly to known static prefixes
+        // and root files (never GetNoLimiter and never arbitrary *.css / *.png paths).
+        if (StaffTwoFactorFlow.IsStaticAssetRequest(context.Request.Path))
         {
-            return RateLimitPartition.GetNoLimiter("static-assets");
+            return RateLimitPartition.GetFixedWindowLimiter(
+                $"static:{ip}",
+                _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = 600,
+                    Window = TimeSpan.FromMinutes(1),
+                    QueueLimit = 0,
+                    AutoReplenishment = true
+                });
         }
 
-        var ip = GetClientIp(context);
         return RateLimitPartition.GetFixedWindowLimiter(
             $"global:{ip}",
             _ => new FixedWindowRateLimiterOptions
@@ -510,6 +539,7 @@ builder.Services.AddSingleton<IIntakePromptGuard, IntakePromptGuard>();
 builder.Services.AddScoped<UnavailableCaseIntakeAssistant>();
 builder.Services.Configure<OllamaAssistantOptions>(
     builder.Configuration.GetSection("AI:Ollama"));
+// NEW-H-02: تعطيل إعادة التوجيه التلقائي (AllowAutoRedirect = false) لمنع تجاوز قائمة AllowedRemoteHosts / HTTPS عبر ردود 3xx.
 builder.Services.AddHttpClient<OllamaCaseIntakeAssistant>((serviceProvider, client) =>
 {
     var options = serviceProvider
@@ -517,6 +547,14 @@ builder.Services.AddHttpClient<OllamaCaseIntakeAssistant>((serviceProvider, clie
         .Value;
     client.BaseAddress = options.GetValidatedEndpoint();
     client.Timeout = TimeSpan.FromSeconds(options.TimeoutSeconds);
+})
+.ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+{
+    AllowAutoRedirect = false,
+    SslOptions =
+    {
+        EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
+    }
 });
 builder.Services.AddHttpClient<OllamaIntakeImageAnalyzer>((serviceProvider, client) =>
 {
@@ -525,6 +563,14 @@ builder.Services.AddHttpClient<OllamaIntakeImageAnalyzer>((serviceProvider, clie
         .Value;
     client.BaseAddress = options.GetValidatedEndpoint();
     client.Timeout = Timeout.InfiniteTimeSpan;
+})
+.ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+{
+    AllowAutoRedirect = false,
+    SslOptions =
+    {
+        EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
+    }
 });
 builder.Services.AddScoped<IIntakeImageAnalyzer>(serviceProvider =>
     serviceProvider.GetRequiredService<OllamaIntakeImageAnalyzer>());
@@ -695,14 +741,34 @@ if (!app.Environment.IsDevelopment())
             "ACCP Security Warning (M-10): Security:Auth:RequireConfirmedReporterEmail is false outside Development. " +
             "Enable confirmed-email enforcement once production email verification is configured.");
     }
+
+    var onnxSha256 = (app.Configuration[$"{ACCP.Infrastructure.Security.OnnxSensitiveMediaOptions.SectionName}:ExpectedSha256"]
+        ?? Environment.GetEnvironmentVariable(ACCP.Infrastructure.Security.OnnxSensitiveMediaOptions.ModelSha256EnvVar)
+        ?? string.Empty).Trim();
+    if (sensitiveMediaGate.IsImageScreeningAvailable && string.IsNullOrWhiteSpace(onnxSha256))
+    {
+        app.Logger.LogWarning(
+            "ACCP Security Warning (NEW-M-09): Local ONNX sensitive-media classifier is active outside Development without ExpectedSha256 pinning. " +
+            "Configure AI:SensitiveMedia:ExpectedSha256 or ACCP_SENSITIVE_MEDIA_ONNX_MODEL_SHA256 to verify model integrity on load.");
+    }
 }
 
-using (var migrationScope = app.Services.CreateScope())
+// NEW-M-07: Defaults to true for local/dev workflows; hardened Docker stacks using least-privilege
+// SQL logins (wathiq_app_login without DDL privileges) set Security:Database:RunMigrationsOnStartup=false.
+var runMigrationsOnStartup =
+    app.Configuration.GetValue<bool?>("Security:Database:RunMigrationsOnStartup") ?? true;
+if (runMigrationsOnStartup)
 {
+    using var migrationScope = app.Services.CreateScope();
     var migrationDb = migrationScope.ServiceProvider
         .GetRequiredService<AccpDbContext>();
 
     await migrationDb.Database.MigrateAsync();
+}
+else
+{
+    app.Logger.LogInformation(
+        "ACCP startup: Security:Database:RunMigrationsOnStartup is false; skipping runtime EF Core MigrateAsync for least-privilege SQL execution.");
 }
 
 await IdentitySeeder.SeedRolesAsync(app.Services);
@@ -722,6 +788,21 @@ if (!app.Environment.IsDevelopment())
 app.UseStatusCodePagesWithReExecute(
     "/not-found",
     createScopeForStatusCodePages: true);
+
+// NEW-M-02: Never re-execute Blazor SSR (/not-found + NavMenu DB queries) for missing static-asset paths.
+app.Use(async (context, next) =>
+{
+    if (IsStaticAssetExtensionPath(context.Request.Path))
+    {
+        var statusCodePages = context.Features.Get<Microsoft.AspNetCore.Diagnostics.IStatusCodePagesFeature>();
+        if (statusCodePages is not null)
+        {
+            statusCodePages.Enabled = false;
+        }
+    }
+
+    await next();
+});
 
 app.UseHttpsRedirection();
 app.UseRouting();
@@ -1005,8 +1086,16 @@ app.MapPost(
         }
 
         int? durationSeconds = null;
-        if (int.TryParse(form["durationSeconds"], out var parsedDuration) && parsedDuration > 0)
+        if (form.TryGetValue("durationSeconds", out var rawDuration) &&
+            !string.IsNullOrWhiteSpace(rawDuration))
         {
+            if (!int.TryParse(rawDuration, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedDuration) ||
+                parsedDuration <= 0 ||
+                parsedDuration > 3600)
+            {
+                return Results.BadRequest(new { error = "مدة التسجيل الصوتي غير صالحة (يجب أن تكون بين ثانية واحدة و3600 ثانية)." });
+            }
+
             durationSeconds = parsedDuration;
         }
 
@@ -1404,16 +1493,30 @@ static bool VerifySha256ConstantTime(byte[] content, string? expectedHex)
            CryptographicOperations.FixedTimeEquals(actualBytes, expectedBytes);
 }
 
-static string SanitizeDownloadFileName(string? originalName, string fallback)
+static bool IsStaticAssetExtensionPath(PathString path)
 {
-    var fileName = Path.GetFileName(originalName ?? string.Empty).Trim();
-    if (string.IsNullOrWhiteSpace(fileName) || fileName.Any(char.IsControl))
+    var value = path.Value;
+    if (string.IsNullOrEmpty(value))
     {
-        return fallback;
+        return false;
     }
 
-    return fileName;
+    return StaffTwoFactorFlow.IsStaticAssetRequest(path)
+        || value.EndsWith(".css", StringComparison.OrdinalIgnoreCase)
+        || value.EndsWith(".js", StringComparison.OrdinalIgnoreCase)
+        || value.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)
+        || value.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
+        || value.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)
+        || value.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)
+        || value.EndsWith(".webp", StringComparison.OrdinalIgnoreCase)
+        || value.EndsWith(".ico", StringComparison.OrdinalIgnoreCase)
+        || value.EndsWith(".woff2", StringComparison.OrdinalIgnoreCase)
+        || value.EndsWith(".woff", StringComparison.OrdinalIgnoreCase)
+        || value.EndsWith(".map", StringComparison.OrdinalIgnoreCase);
 }
+
+static string SanitizeDownloadFileName(string? originalName, string fallback) =>
+    IntakeAttachmentDownloadHandler.SanitizeDownloadFileName(originalName, fallback);
 
 static async Task<byte[]> ReadBoundedBytesAsync(
     Stream stream,
@@ -1527,22 +1630,26 @@ static async Task WriteEvidenceAuditAsync(
             ? IdentityRoles.User
             : roles.Contains(IdentityRoles.Officer)
                 ? IdentityRoles.Officer
-                : roles.Contains(IdentityRoles.User)
-                    ? IdentityRoles.User
-                    : roles.Contains(IdentityRoles.Admin)
-                        ? IdentityRoles.Admin
-                        : "UNKNOWN";
+                : roles.Contains("SUPERVISOR")
+                    ? "SUPERVISOR"
+                    : roles.Contains(IdentityRoles.User)
+                        ? IdentityRoles.User
+                        : roles.Contains(IdentityRoles.Admin)
+                            ? IdentityRoles.Admin
+                            : "UNKNOWN";
 
-    string? auditedActorEmail =
-        !isCaseReporter && actorRole is IdentityRoles.Admin or IdentityRoles.Officer
-            ? actorEmail
-            : null;
+    bool isPureStaff =
+        !isCaseReporter &&
+        actorRole is IdentityRoles.Admin or IdentityRoles.Officer or "SUPERVISOR";
+
+    string? auditedActorEmail = isPureStaff ? actorEmail : null;
+    Guid? auditedActorUserId = isPureStaff ? actorUserId : null;
 
     await auditService.WriteAsync(
         new AuditLogRequest
         {
             Action = action,
-            ActorUserId = actorUserId,
+            ActorUserId = auditedActorUserId,
             ActorEmail = auditedActorEmail,
             ActorRole = actorRole,
             CyberCaseId = cyberCaseId,
@@ -1578,5 +1685,27 @@ public static class AccpIdentitySecurityPolicy
 
         options.SignIn.RequireConfirmedEmail =
             configuration.GetValue<bool>("Security:Auth:RequireConfirmedReporterEmail");
+    }
+
+    public static void ConfigureHelperIdentityCookie(
+        Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions options,
+        string baseName,
+        bool isDevelopment,
+        TimeSpan expireTimeSpan)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentException.ThrowIfNullOrWhiteSpace(baseName);
+
+        options.Cookie.Name = isDevelopment ? baseName : "__Host-" + baseName;
+        options.Cookie.Path = "/";
+        options.Cookie.Domain = null;
+        options.Cookie.HttpOnly = true;
+        options.Cookie.IsEssential = true;
+        options.Cookie.SameSite = SameSiteMode.Strict;
+        options.Cookie.SecurePolicy = isDevelopment
+            ? CookieSecurePolicy.SameAsRequest
+            : CookieSecurePolicy.Always;
+        options.ExpireTimeSpan = expireTimeSpan;
+        options.SlidingExpiration = false;
     }
 }

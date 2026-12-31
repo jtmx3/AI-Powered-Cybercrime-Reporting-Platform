@@ -113,7 +113,7 @@ public sealed class EmployeeManagementService
                 var employee = new ApplicationUser
                 {
                     Id = employeeId, UserName = address, Email = address, FullName = name,
-                    IsActive = true, LockoutEnabled = true, EmailConfirmed = false,
+                    IsActive = true, LockoutEnabled = true, EmailConfirmed = true,
                     CreatedAtUtc = createdAtUtc
                 };
                 var result = await users.CreateAsync(employee, password);
@@ -247,7 +247,9 @@ public sealed class EmployeeManagementService
                 result = await users.SetUserNameAsync(employee, address);
                 if (!result.Succeeded)
                     return TransactionOutcome<EmployeeOperationResult>.Rollback(IdentityFailure(result));
-                employee.EmailConfirmed = false;
+                // Admin-verified corporate email change remains confirmed so staff are not locked out
+                // when Security:Auth:RequireConfirmedReporterEmail is enabled (NEW-M-08).
+                employee.EmailConfirmed = true;
                 result = await users.UpdateSecurityStampAsync(employee);
                 if (!result.Succeeded)
                     return TransactionOutcome<EmployeeOperationResult>.Rollback(IdentityFailure(result));

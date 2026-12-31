@@ -195,13 +195,14 @@ public static class RecoveryCore
             {
                 Id = Guid.NewGuid(), UserName = email, Email = email,
                 FullName = "System administrator", IsActive = true,
-                EmailConfirmed = false, CreatedAtUtc = DateTime.UtcNow
+                EmailConfirmed = true, CreatedAtUtc = DateTime.UtcNow
             };
             Ensure(await users.CreateAsync(user, password));
         }
         else
         {
             user.IsActive = true;
+            user.EmailConfirmed = true;
             var token = await users.GeneratePasswordResetTokenAsync(user);
             Ensure(await users.ResetPasswordAsync(user, token, password));
         }

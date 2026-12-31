@@ -30,6 +30,12 @@ public sealed class OnnxSensitiveMediaOptions
     public string ExpectedSha256 { get; set; } = string.Empty;
 
     /// <summary>
+    /// When true, model loading fails closed unless ExpectedSha256 (or env var) is configured
+    /// and matches the model file on disk (NEW-M-09).
+    /// </summary>
+    public bool RequireSha256 { get; set; }
+
+    /// <summary>
     /// Probability threshold at or above which an image is classified as Sensitive.
     /// </summary>
     public float SensitiveThreshold { get; set; } = 0.60f;
@@ -236,7 +242,10 @@ public sealed class FalconsaiOnnxNsfwClassifier : ILocalNsfwImageClassifier, IDi
     private readonly string _inputName = "pixel_values";
     private readonly int _nsfwIndex = 1;
     private readonly int _normalIndex = 0;
+    private readonly object _disposeSync = new();
+    private int _activeInferences;
     private int _disposed;
+    private bool _resourcesReleased;
 
     public bool IsAvailable => _session is not null && Volatile.Read(ref _disposed) == 0;
 
@@ -274,6 +283,13 @@ public sealed class FalconsaiOnnxNsfwClassifier : ILocalNsfwImageClassifier, IDi
         var expectedSha256 = !string.IsNullOrWhiteSpace(cfg.ExpectedSha256)
             ? cfg.ExpectedSha256
             : Environment.GetEnvironmentVariable(OnnxSensitiveMediaOptions.ModelSha256EnvVar);
+
+        if (cfg.RequireSha256 && string.IsNullOrWhiteSpace(expectedSha256))
+        {
+            logger.LogWarning(
+                "Local ONNX sensitive-media model RequireSha256 is enabled, but no ExpectedSha256 is configured; refusing to load model fail-closed.");
+            return;
+        }
 
         if (!string.IsNullOrWhiteSpace(expectedSha256))
         {
@@ -316,19 +332,25 @@ public sealed class FalconsaiOnnxNsfwClassifier : ILocalNsfwImageClassifier, IDi
 
     public NsfwClassificationScore Classify(ReadOnlySpan<byte> imageBytes)
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        if (!TryBeginInference())
+        {
+            throw new ObjectDisposedException(nameof(FalconsaiOnnxNsfwClassifier));
+        }
 
-        if (_session is null)
-            throw new InvalidOperationException("Local ONNX NSFW classifier is not loaded.");
-
-        // Fast fail-closed header check before consuming a concurrency slot or allocating pixel buffers.
-        ValidateImageDimensions(imageBytes);
-
-        if (!_inferenceGate.Wait(_inferenceTimeout))
-            throw new TimeoutException("Local ONNX sensitive-media classifier concurrency limit reached.");
-
+        var acquiredPermit = false;
         try
         {
+            if (_session is null)
+                throw new InvalidOperationException("Local ONNX NSFW classifier is not loaded.");
+
+            // Fast fail-closed header check before consuming a concurrency slot or allocating pixel buffers.
+            ValidateImageDimensions(imageBytes);
+
+            if (!_inferenceGate.Wait(_inferenceTimeout))
+                throw new TimeoutException("Local ONNX sensitive-media classifier concurrency limit reached.");
+
+            acquiredPermit = true;
+
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
             var tensorData = PreprocessToViTTensor(imageBytes);
@@ -361,7 +383,53 @@ public sealed class FalconsaiOnnxNsfwClassifier : ILocalNsfwImageClassifier, IDi
         }
         finally
         {
-            _inferenceGate.Release();
+            if (acquiredPermit)
+            {
+                try
+                {
+                    _inferenceGate.Release();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Ignore if disposed during shutdown race.
+                }
+            }
+
+            EndInference();
+        }
+    }
+
+    private bool TryBeginInference()
+    {
+        lock (_disposeSync)
+        {
+            if (_disposed != 0)
+            {
+                return false;
+            }
+
+            _activeInferences++;
+            return true;
+        }
+    }
+
+    private void EndInference()
+    {
+        var shouldRelease = false;
+        lock (_disposeSync)
+        {
+            _activeInferences--;
+            if (_disposed != 0 && _activeInferences == 0 && !_resourcesReleased)
+            {
+                _resourcesReleased = true;
+                shouldRelease = true;
+            }
+        }
+
+        if (shouldRelease)
+        {
+            _session?.Dispose();
+            _inferenceGate.Dispose();
         }
     }
 
@@ -463,7 +531,23 @@ public sealed class FalconsaiOnnxNsfwClassifier : ILocalNsfwImageClassifier, IDi
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+        var shouldReleaseNow = false;
+        lock (_disposeSync)
+        {
+            if (_disposed != 0)
+            {
+                return;
+            }
+
+            Volatile.Write(ref _disposed, 1);
+            if (_activeInferences == 0 && !_resourcesReleased)
+            {
+                _resourcesReleased = true;
+                shouldReleaseNow = true;
+            }
+        }
+
+        if (shouldReleaseNow)
         {
             _session?.Dispose();
             _inferenceGate.Dispose();
@@ -523,14 +607,11 @@ public sealed class OnnxIntakeSensitiveMediaGate : IIntakeSensitiveMediaGate
                 IntakeSensitiveMediaConstants.ClassifierUnavailableReasonCode);
         }
 
-        // 2. Check explicit non-pixel self-disclosure hints first (e.g. user explicitly named/captioned
-        //    the upload as a private/intimate/AI-edited photo rather than a text threat screenshot).
-        var backupResult = await _backupGate.EvaluateAsync(imageBytes, context, cancellationToken);
-        if (string.Equals(backupResult.ReasonCode, "explicit_sensitive_media_indicator", StringComparison.Ordinal))
+        // 2. Run zero-allocation filename/caption self-disclosure hints FIRST (never decode PNG
+        //    buffers ahead of ONNX for ordinary uploads — NEW-M-09).
+        if (_backupGate.EvaluateExplicitTextHints(context) is { } explicitHintResult)
         {
-            return new IntakeSensitiveMediaAssessment(
-                SensitiveMediaDecision.Sensitive,
-                backupResult.ReasonCode);
+            return explicitHintResult;
         }
 
         // 3. Run the local ONNX ViT NSFW classifier on CPU (zero external calls)
@@ -567,11 +648,11 @@ public sealed class OnnxIntakeSensitiveMediaGate : IIntakeSensitiveMediaGate
                 "onnx_nsfw_uncertain");
         }
 
-        // 4. Backup heuristic layer ONLY as a precautionary hold in minor or intimate/AI-photo
-        //    conversations (do NOT let the naive PNG skin-pixel heuristic override a healthy neural
-        //    classifier on ordinary safe uploads such as warm-wallpaper chats, wood/sand scenes, or pets).
+        // 4. Backup heuristic pixel layer ONLY as a precautionary hold in minor or intimate/AI-photo
+        //    conversations (avoids decoding up to 32 MiB PNGs for normal uploads outside the ONNX gate).
         if (context.IsMinorConversation || context.HasIntimateOrAiPhotoContext)
         {
+            var backupResult = await _backupGate.EvaluateAsync(imageBytes, context, cancellationToken);
             if (backupResult.Decision == SensitiveMediaDecision.Sensitive)
             {
                 return new IntakeSensitiveMediaAssessment(

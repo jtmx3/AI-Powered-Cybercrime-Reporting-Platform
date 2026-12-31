@@ -105,14 +105,19 @@ public sealed class LoginTwoFactorModel : PageModel
         var expectedStamp = user.SecurityStamp;
         var recovery = Input.UseRecoveryCode;
         var failedBefore = user.AccessFailedCount;
+        // L-02: Privileged staff/admin sessions are never persisted across browser restarts.
+        var isPrivilegedStaff =
+            await _userManager.IsInRoleAsync(user, IdentityRoles.Admin) ||
+            await _userManager.IsInRoleAsync(user, IdentityRoles.Officer);
+        var effectiveRememberMe = RememberMe && !isPrivilegedStaff;
         Microsoft.AspNetCore.Identity.SignInResult result;
         try
         {
-            // RememberMe controls cookie persistence only. Remembering the
-            // second-factor device is deliberately unavailable in this flow.
+            // RememberMe controls cookie persistence only (disabled for ADMIN/OFFICER).
+            // Remembering the second-factor device is deliberately unavailable in this flow.
             result = recovery
                 ? await _signInManager.TwoFactorRecoveryCodeSignInAsync(code)
-                : await _signInManager.TwoFactorAuthenticatorSignInAsync(code, RememberMe, rememberClient: false);
+                : await _signInManager.TwoFactorAuthenticatorSignInAsync(code, effectiveRememberMe, rememberClient: false);
         }
         finally { ClearCodes(); }
 

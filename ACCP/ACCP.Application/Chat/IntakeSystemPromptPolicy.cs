@@ -35,11 +35,18 @@ public sealed record PromptGuardInspectionResult(
     string? UserFacingMessage = null)
 {
     public string? SanitizedMessage { get; init; }
+    public CaseRiskAssessment? SanitizedAssessment { get; init; }
 
     public static PromptGuardInspectionResult Allowed() => new(true);
 
-    public static PromptGuardInspectionResult Allowed(string sanitizedMessage) =>
-        new(true) { SanitizedMessage = sanitizedMessage };
+    public static PromptGuardInspectionResult Allowed(
+        string sanitizedMessage,
+        CaseRiskAssessment? sanitizedAssessment = null) =>
+        new(true)
+        {
+            SanitizedMessage = sanitizedMessage,
+            SanitizedAssessment = sanitizedAssessment
+        };
 
     public static PromptGuardInspectionResult Blocked(string rule, string message) =>
         new(false, rule, message);

@@ -125,11 +125,8 @@ public sealed class AesGcmDataEncryptionService : IDataEncryptionService
     {
         ArgumentNullException.ThrowIfNull(plaintext);
 
-        if (IsEncryptedString(plaintext))
-        {
-            return plaintext;
-        }
-
+        // Always encrypt plaintext verbatim; never short-circuit on caller-supplied "enc:v1:" prefixes,
+        // which would otherwise persist unencrypted data and trigger CryptographicException on read (NEW-H-01).
         var key = _keyProvider.DeriveKey(purpose, 32);
         try
         {

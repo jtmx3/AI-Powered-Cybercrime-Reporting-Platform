@@ -1,3 +1,4 @@
+using System.Data;
 using System.Security.Cryptography;
 using ACCP.Application.Chat;
 using ACCP.Application.EvidenceManagement;
@@ -7,8 +8,10 @@ using ACCP.Infrastructure.Data;
 using ACCP.Infrastructure.Identity;
 using ACCP.Infrastructure.Security;
 using ACCP.Web.Security;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace ACCP.Web.Services.Chat;
 
@@ -23,6 +26,7 @@ public sealed class IntakeAttachmentService : IIntakeAttachmentService
     private readonly IDataEncryptionService? _encryptionService;
     private readonly IEvidenceMalwareScanner _malwareScanner;
     private readonly IIntakeSensitiveMediaGate _sensitiveMediaGate;
+    private readonly ILogger<IntakeAttachmentService>? _logger;
 
     public IntakeAttachmentService(
         IServiceScopeFactory scopes,
@@ -30,7 +34,8 @@ public sealed class IntakeAttachmentService : IIntakeAttachmentService
         IEvidenceService evidenceService,
         IDataEncryptionService? encryptionService = null,
         IEvidenceMalwareScanner? malwareScanner = null,
-        IIntakeSensitiveMediaGate? sensitiveMediaGate = null)
+        IIntakeSensitiveMediaGate? sensitiveMediaGate = null,
+        ILogger<IntakeAttachmentService>? logger = null)
     {
         _scopes = scopes;
         _authorization = authorization;
@@ -38,6 +43,7 @@ public sealed class IntakeAttachmentService : IIntakeAttachmentService
         _encryptionService = encryptionService;
         _malwareScanner = malwareScanner ?? new HeuristicEvidenceMalwareScanner();
         _sensitiveMediaGate = sensitiveMediaGate ?? new LocalIntakeSensitiveMediaGate();
+        _logger = logger;
     }
 
     public async Task<IntakeAttachmentInfo> SaveAsync(
@@ -58,7 +64,7 @@ public sealed class IntakeAttachmentService : IIntakeAttachmentService
             throw new InvalidOperationException("الملف فارغ أو يتجاوز الحد الأقصى المسموح (10 ميغابايت).");
         }
 
-        var safeFileName = Path.GetFileName(originalFileName ?? string.Empty).Trim();
+        var safeFileName = IntakeAttachmentDownloadHandler.SanitizeDownloadFileName(originalFileName, string.Empty);
         if (string.IsNullOrWhiteSpace(safeFileName) || safeFileName.Length > 260)
         {
             throw new InvalidOperationException("اسم الملف غير صالح.");
@@ -181,27 +187,107 @@ public sealed class IntakeAttachmentService : IIntakeAttachmentService
             ? _encryptionService.EncryptBytes(sanitizedBytes, AesGcmDataEncryptionService.IntakeAttachmentPurpose)
             : sanitizedBytes;
 
-        var entity = new IntakeMessageAttachment
+        // NEW-M-05: إعادة التحقق من السقف وإدراج المرفق ذرياً داخل معاملة Serializable
+        // لمنع تجاوز حد الصورتين للرسالة أو 25 مرفقاً للمحادثة عبر طلبات متزامنة (TOCTOU).
+        for (var attempt = 0; ; attempt++)
         {
-            Id = Guid.NewGuid(),
-            ConversationId = conversationId,
-            MessageId = messageId,
-            ReporterId = reporterId,
-            Kind = kind,
-            OriginalFileName = safeFileName,
-            ContentType = contentType,
-            FileSizeBytes = sanitizedBytes.LongLength,
-            DurationSeconds = safeDuration,
-            Sha256Hash = hash,
-            Data = storedBytes,
-            CreatedAtUtc = DateTime.UtcNow
-        };
+            cancellationToken.ThrowIfCancellationRequested();
 
-        db.IntakeMessageAttachments.Add(entity);
-        await db.SaveChangesAsync(cancellationToken);
+            try
+            {
+                await using var writeScope = _scopes.CreateAsyncScope();
+                var writeDb = writeScope.ServiceProvider.GetRequiredService<AccpDbContext>();
 
-        return ToInfo(entity);
+                return await writeDb.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+                {
+                    await using var transaction = await writeDb.Database.BeginTransactionAsync(
+                        IsolationLevel.Serializable,
+                        cancellationToken);
+
+                    writeDb.ChangeTracker.Clear();
+
+                    var confirmedReporterId = await RequireReporterAsync(writeDb, cancellationToken);
+                    if (confirmedReporterId != reporterId)
+                    {
+                        throw new UnauthorizedAccessException("تعذر التحقق من الرسالة أو ملكية المحادثة.");
+                    }
+
+                    var messageStillValid = await writeDb.IntakeConversationMessages
+                        .AsNoTracking()
+                        .AnyAsync(
+                            x => x.Id == messageId
+                                && x.ConversationId == conversationId
+                                && x.Role == IntakeMessageRole.Reporter
+                                && x.AuthorUserId == reporterId
+                                && x.Conversation.ReporterId == reporterId,
+                            cancellationToken);
+
+                    if (!messageStillValid)
+                    {
+                        throw new UnauthorizedAccessException("تعذر التحقق من الرسالة أو ملكية المحادثة.");
+                    }
+
+                    var currentConversationCount = await writeDb.IntakeMessageAttachments
+                        .AsNoTracking()
+                        .CountAsync(x => x.ConversationId == conversationId, cancellationToken);
+
+                    if (currentConversationCount >= MaximumAttachmentsPerConversation)
+                    {
+                        throw new InvalidOperationException("وصلت المحادثة للحد الأقصى من المرفقات المحفوظة.");
+                    }
+
+                    if (kind == IntakeAttachmentKind.Image)
+                    {
+                        var currentMessageImageCount = await writeDb.IntakeMessageAttachments
+                            .AsNoTracking()
+                            .CountAsync(
+                                x => x.ConversationId == conversationId
+                                    && x.MessageId == messageId
+                                    && x.ReporterId == reporterId
+                                    && x.Kind == IntakeAttachmentKind.Image,
+                                cancellationToken);
+
+                        if (currentMessageImageCount >= IntakeVisionImageLimits.MaximumImages)
+                        {
+                            throw new InvalidOperationException(
+                                $"لا يمكن إرفاق أكثر من {IntakeVisionImageLimits.MaximumImages} صور في الرسالة الواحدة.");
+                        }
+                    }
+
+                    var entity = new IntakeMessageAttachment
+                    {
+                        Id = Guid.NewGuid(),
+                        ConversationId = conversationId,
+                        MessageId = messageId,
+                        ReporterId = reporterId,
+                        Kind = kind,
+                        OriginalFileName = safeFileName,
+                        ContentType = contentType,
+                        FileSizeBytes = sanitizedBytes.LongLength,
+                        DurationSeconds = safeDuration,
+                        Sha256Hash = hash,
+                        Data = storedBytes,
+                        CreatedAtUtc = DateTime.UtcNow
+                    };
+
+                    writeDb.IntakeMessageAttachments.Add(entity);
+                    await writeDb.SaveChangesAsync(cancellationToken);
+                    await transaction.CommitAsync(cancellationToken);
+
+                    return ToInfo(entity);
+                });
+            }
+            catch (Exception ex) when (attempt < 2 && IsRetryableSqlConflict(ex))
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(40 * (attempt + 1)), cancellationToken);
+            }
+        }
     }
+
+    private static bool IsRetryableSqlConflict(Exception exception) =>
+        exception is DbUpdateConcurrencyException ||
+        exception is SqlException { Number: 1205 or 2601 or 2627 } ||
+        exception is DbUpdateException { InnerException: SqlException { Number: 1205 or 2601 or 2627 } };
 
     public async Task<IReadOnlyList<IntakeVisionImage>> ReadImagesForMessageAsync(
         Guid conversationId,
@@ -393,6 +479,18 @@ public sealed class IntakeAttachmentService : IIntakeAttachmentService
                     ? _encryptionService.DecryptBytes(item.Data, AesGcmDataEncryptionService.IntakeAttachmentPurpose)
                     : item.Data;
 
+                // L-03: Verify stored SHA-256 digest in constant time before copying attachment to case evidence.
+                var expectedHash = Convert.FromHexString(item.Sha256Hash);
+                var actualHash = SHA256.HashData(plainBytes);
+                if (!CryptographicOperations.FixedTimeEquals(expectedHash, actualHash))
+                {
+                    _logger?.LogWarning(
+                        "Skipped copying intake attachment {AttachmentId} to case {CaseId}: SHA-256 integrity mismatch.",
+                        item.Id,
+                        cyberCaseId);
+                    continue;
+                }
+
                 using var stream = new MemoryStream(plainBytes, writable: false);
                 await _evidenceService.UploadAsync(new EvidenceUploadRequest
                 {
@@ -405,9 +503,14 @@ public sealed class IntakeAttachmentService : IIntakeAttachmentService
                 }, reporterId);
                 uploaded++;
             }
-            catch
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // Continue copying remaining attachments; formal report remains saved.
+                // L-03: Log failure category + identifiers without exposing file bytes or reporter PII.
+                _logger?.LogWarning(
+                    "Failed to copy intake attachment {AttachmentId} to case {CaseId}. Failure category: {FailureCategory}.",
+                    item.Id,
+                    cyberCaseId,
+                    ex.GetType().Name);
             }
         }
 

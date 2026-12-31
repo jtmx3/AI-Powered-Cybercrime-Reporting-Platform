@@ -226,7 +226,23 @@ public static class StaffTwoFactorFlow
         });
     }
 
-    private static bool IsStaticAssetRequest(PathString path)
+    private static readonly HashSet<string> KnownRootStaticAssets = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "/app.css",
+        "/ACCP.Web.styles.css",
+        "/wathiq-tokens.css",
+        "/wathiq-auth.css",
+        "/wathiq-brand.css",
+        "/favicon.svg",
+        "/favicon.png",
+        "/favicon.ico",
+        "/wathiq-crest.svg",
+        "/wathiq-emblem.svg"
+    };
+
+    // Match only explicit static asset prefixes and known root assets instead of arbitrary
+    // extension suffixes so crafted *.css / *.png URLs never bypass MFA enforcement (L-06 / NEW-M-02).
+    public static bool IsStaticAssetRequest(PathString path)
     {
         var value = path.Value;
         if (string.IsNullOrEmpty(value))
@@ -239,13 +255,7 @@ public static class StaffTwoFactorFlow
             || value.StartsWith("/lib/", StringComparison.OrdinalIgnoreCase)
             || value.StartsWith("/css/", StringComparison.OrdinalIgnoreCase)
             || value.StartsWith("/js/", StringComparison.OrdinalIgnoreCase)
-            || value.EndsWith(".css", StringComparison.OrdinalIgnoreCase)
-            || value.EndsWith(".js", StringComparison.OrdinalIgnoreCase)
-            || value.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)
-            || value.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
-            || value.EndsWith(".ico", StringComparison.OrdinalIgnoreCase)
-            || value.EndsWith(".woff2", StringComparison.OrdinalIgnoreCase)
-            || value.EndsWith(".map", StringComparison.OrdinalIgnoreCase);
+            || KnownRootStaticAssets.Contains(value);
     }
 
     private static async Task<bool>

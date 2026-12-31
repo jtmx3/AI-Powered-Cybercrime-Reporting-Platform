@@ -1,5 +1,8 @@
 using System.Buffers.Binary;
+using System.ComponentModel.DataAnnotations;
 using System.IO.Compression;
+using System.Net;
+using System.Reflection;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -20,6 +23,7 @@ using ACCP.Web.Security;
 using ACCP.Web.Services;
 using ACCP.Web.Services.Chat;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.XmlEncryption;
@@ -4262,6 +4266,768 @@ public sealed class SecurityHardeningTests
             Task.CompletedTask;
         public Task SignOutAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) =>
             Task.CompletedTask;
+    }
+
+    // --- Batch 6 Security Hardening: NEW-H-01..03, NEW-M-01..09, L-02..06, NEW-L-01..04 ---
+
+    [Fact]
+    public async Task AesGcmDataEncryptionService_EncryptsPlaintextStartingWithEncPrefixAndRoundTripsThroughEfCore()
+    {
+        using var kms = new EnvironmentKeyManagementService(RandomNumberGenerator.GetBytes(32));
+        var crypto = new AesGcmDataEncryptionService(kms);
+
+        const string craftedInput = "enc:v1:user-typed-literal-complaint-title";
+        var ciphertext = crypto.EncryptString(craftedInput, "db:cybercase:title");
+
+        Assert.NotEqual(craftedInput, ciphertext);
+        Assert.StartsWith("enc:v1:", ciphertext, StringComparison.Ordinal);
+        Assert.Equal(craftedInput, crypto.DecryptString(ciphertext, "db:cybercase:title"));
+
+        // Verify full EF Core ValueConverter persistence + fresh-context read never throws CryptographicException.
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+
+        var dbOptions = new DbContextOptionsBuilder<AccpDbContext>()
+            .UseSqlite(connection)
+            .ReplaceService<IModelCacheKeyFactory, AccpModelCacheKeyFactory>()
+            .EnableServiceProviderCaching(false)
+            .Options;
+
+        var caseId = Guid.NewGuid();
+        var reporterId = Guid.NewGuid();
+
+        await using (var writeDb = new EncryptedSqliteTestContext(dbOptions, crypto))
+        {
+            await writeDb.Database.EnsureCreatedAsync();
+            writeDb.Users.Add(new ApplicationUser
+            {
+                Id = reporterId,
+                UserName = "prefix@test.local",
+                NormalizedUserName = "PREFIX@TEST.LOCAL",
+                Email = "prefix@test.local",
+                NormalizedEmail = "PREFIX@TEST.LOCAL",
+                FullName = "Prefix Reporter",
+                SecurityStamp = "stamp-prefix",
+                IsActive = true
+            });
+            writeDb.CyberCases.Add(new CyberCase
+            {
+                Id = caseId,
+                CaseNumber = "CASE-PREFIX-01",
+                ReporterId = reporterId,
+                Title = craftedInput,
+                Description = "enc:v1:crafted-description-body",
+                IncidentType = "Fraud",
+                Path = CasePath.FormalReport,
+                Status = CaseStatus.New,
+                SeverityLevel = SeverityLevel.Medium,
+                CreatedAtUtc = DateTime.UtcNow
+            });
+            await writeDb.SaveChangesAsync();
+        }
+
+        // Verify raw SQLite storage contains encrypted payload, not the literal crafted string.
+        await using (var cmd = connection.CreateCommand())
+        {
+            cmd.CommandText = "SELECT Title FROM CyberCases WHERE Id = $id";
+            cmd.Parameters.AddWithValue("$id", caseId);
+            var storedTitle = (string?)await cmd.ExecuteScalarAsync();
+            Assert.NotNull(storedTitle);
+            Assert.StartsWith("enc:v1:", storedTitle!, StringComparison.Ordinal);
+            Assert.NotEqual(craftedInput, storedTitle);
+        }
+
+        await using (var readDb = new EncryptedSqliteTestContext(dbOptions, crypto))
+        {
+            var loaded = await readDb.CyberCases.AsNoTracking().SingleAsync(x => x.Id == caseId);
+            Assert.Equal(craftedInput, loaded.Title);
+            Assert.Equal("enc:v1:crafted-description-body", loaded.Description);
+        }
+    }
+
+    [Fact]
+    public void HashiCorpVaultKeyProvider_RejectsUserInfoQueryFragmentAndRedirects()
+    {
+        var handlerCalled = false;
+        using var redirectHandler = new StubRedirectHttpMessageHandler(() => handlerCalled = true);
+
+        var invalidAddresses = new[]
+        {
+            "https://user:pass@vault.internal:8200",
+            "https://vault.internal:8200?version=1",
+            "https://vault.internal:8200#section"
+        };
+
+        foreach (var address in invalidAddresses)
+        {
+            var config = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Security:KeyManagement:Vault:Address"] = address,
+                    ["Security:KeyManagement:Vault:Token"] = "valid-token"
+                })
+                .Build();
+
+            Assert.Throws<InvalidOperationException>(() =>
+                new HashiCorpVaultKeyProvider(
+                    config,
+                    NullLogger<HashiCorpVaultKeyProvider>.Instance,
+                    redirectHandler));
+        }
+
+        Assert.False(handlerCalled);
+
+        // Even with a clean HTTPS address, a 302 redirect response must fail closed (non-success status).
+        var validConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Security:KeyManagement:Vault:Address"] = "https://vault.internal:8200",
+                ["Security:KeyManagement:Vault:Token"] = "valid-token"
+            })
+            .Build();
+
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            new HashiCorpVaultKeyProvider(
+                validConfig,
+                NullLogger<HashiCorpVaultKeyProvider>.Instance,
+                redirectHandler));
+        Assert.True(handlerCalled);
+        Assert.Contains("302", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task IntakePromptGuard_SanitizesAssessmentFieldsAndBlocksPromptLeaksAndProtocolRelativeImages()
+    {
+        var guard = new IntakePromptGuard(new PiiMaskingService());
+
+        // 1. Assessment fields with PII and external URLs must be sanitized and propagated.
+        var dirtyAssessment = new CaseRiskAssessment(
+            title: "بلاغ ضد https://evil.example/phish هاتف 079-123-4567",
+            summary: "تواصل المبتز مع الضحية على victim@example.test وطلب تحويلًا عبر https://attacker.example/pay",
+            incidentType: "Blackmail",
+            riskPercentage: 85m,
+            riskExplanation: "تهديد مباشر عبر الرقم +962 79 123 4567");
+
+        var inspected = guard.InspectAssistantReply(new IntakeAssistantReply(
+            "يمكنك مراجعة الملخص الأولي وتأكيد رغبتك في تقديم البلاغ.",
+            dirtyAssessment));
+
+        Assert.True(inspected.IsAllowed);
+        Assert.NotNull(inspected.SanitizedAssessment);
+        Assert.DoesNotContain("https://evil.example", inspected.SanitizedAssessment!.Title, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("079-123-4567", inspected.SanitizedAssessment.Title, StringComparison.Ordinal);
+        Assert.DoesNotContain("victim@example.test", inspected.SanitizedAssessment.Summary, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("https://attacker.example", inspected.SanitizedAssessment.Summary, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("+962 79 123 4567", inspected.SanitizedAssessment.RiskExplanation, StringComparison.Ordinal);
+
+        // 2. Prompt-leakage token inside Assessment.Summary must block the entire reply.
+        var leakedAssessment = new CaseRiskAssessment(
+            title: "تقييم واقعة سيبرانية",
+            summary: "النص يحتوي على untrusted_conversation_context المسرب.",
+            incidentType: "Fraud",
+            riskPercentage: 50m,
+            riskExplanation: "تقدير أولي.");
+        var leakCheck = guard.InspectAssistantReply(new IntakeAssistantReply("ملخصك جاهز.", leakedAssessment));
+        Assert.False(leakCheck.IsAllowed);
+        Assert.Equal("OutputGuard.PromptLeakage", leakCheck.MatchedRule);
+
+        // 3. Protocol-relative and angle-bracketed Markdown image links must be blocked (NEW-L-01).
+        var protocolRelative = guard.InspectAssistantReply(
+            new IntakeAssistantReply("راجع ![beacon](//evil.example/leak.png)", null));
+        Assert.False(protocolRelative.IsAllowed);
+        Assert.Equal("OutputGuard.MarkdownImageLink", protocolRelative.MatchedRule);
+
+        var angleBracketed = guard.InspectAssistantReply(
+            new IntakeAssistantReply("راجع ![beacon](<https://evil.example/leak.png>)", null));
+        Assert.False(angleBracketed.IsAllowed);
+        Assert.Equal("OutputGuard.MarkdownImageLink", angleBracketed.MatchedRule);
+
+        // 4. Verify GuardedCaseIntakeAssistant propagates SanitizedAssessment end-to-end.
+        var stubAssistant = new StaticReplyCaseIntakeAssistant(new IntakeAssistantReply(
+            "إليك التقييم الأولي للواقعة.",
+            dirtyAssessment));
+        var guarded = new GuardedCaseIntakeAssistant(
+            stubAssistant,
+            guard,
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var reply = await guarded.ReplyAsync(
+        [
+            new IntakeChatMessage(
+                IntakeChatRole.User,
+                "لاحظت نشاطًا مريبًا على حسابي الإلكتروني اليوم وأحتاج توثيق التفاصيل."),
+            new IntakeChatMessage(
+                IntakeChatRole.Assistant,
+                "هل يمكنك توضيح وقت الحادثة والمنصة التي حصلت عليها؟"),
+            new IntakeChatMessage(
+                IntakeChatRole.User,
+                "حصل ذلك صباح اليوم على منصة تواصل اجتماعي ولم أشارك أي رموز تحقق.")
+        ]);
+
+        Assert.NotNull(reply.Assessment);
+        Assert.DoesNotContain("victim@example.test", reply.Assessment!.Summary, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("https://attacker.example", reply.Assessment.Summary, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task DuplicateEmailRegistration_HashesPasswordOnlyOnceViaUserManager()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+
+        var countingHasher = new CountingPasswordHasher(new Argon2idPasswordHasher());
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddDbContext<AccpDbContext>(options => options.UseSqlite(connection));
+        services.AddSingleton<IPasswordHasher<ApplicationUser>>(countingHasher);
+        services.AddIdentity<ApplicationUser, IdentityRole<Guid>>(options =>
+                AccpIdentitySecurityPolicy.ConfigureIdentityOptions(options, new ConfigurationBuilder().Build()))
+            .AddEntityFrameworkStores<AccpDbContext>()
+            .AddDefaultTokenProviders();
+
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
+        await db.Database.EnsureCreatedAsync();
+
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var first = new ApplicationUser
+        {
+            Id = Guid.NewGuid(),
+            FullName = "First Reporter",
+            UserName = "dup@test.local",
+            Email = "dup@test.local",
+            IsActive = true
+        };
+        Assert.True((await userManager.CreateAsync(first, "Str0ng!First#2026")).Succeeded);
+
+        countingHasher.Reset();
+
+        // Duplicate registration still performs 1x Argon2id hash inside UserManager.CreateAsync
+        // (constant CPU work), so Register.razor must not invoke a 2nd manual HashPassword (NEW-M-01).
+        var duplicate = new ApplicationUser
+        {
+            Id = Guid.NewGuid(),
+            FullName = "Second Reporter",
+            UserName = "dup@test.local",
+            Email = "dup@test.local",
+            IsActive = true
+        };
+        var dupResult = await userManager.CreateAsync(duplicate, "Str0ng!Second#2026");
+
+        Assert.False(dupResult.Succeeded);
+        Assert.Contains(dupResult.Errors, e => e.Code is "DuplicateEmail" or "DuplicateUserName");
+        Assert.Equal(1, countingHasher.HashCount);
+
+        // Also assert Register.razor does not contain the legacy duplicate HashPassword call.
+        var registerPath = FindRepoFile("ACCP.Web", "Components", "Pages", "Register.razor");
+        var registerSource = File.ReadAllText(registerPath);
+        Assert.DoesNotContain("PasswordHasher.HashPassword", registerSource, StringComparison.Ordinal);
+        Assert.Contains("PersistentComponentState", registerSource, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void StaffTwoFactorFlow_IsStaticAssetRequest_AllowsKnownAssetsAndRejectsCraftedSuffixPaths()
+    {
+        Assert.True(StaffTwoFactorFlow.IsStaticAssetRequest(new PathString("/lib/bootstrap/dist/css/bootstrap.min.css")));
+        Assert.True(StaffTwoFactorFlow.IsStaticAssetRequest(new PathString("/js/wathiq-two-factor.js")));
+        Assert.True(StaffTwoFactorFlow.IsStaticAssetRequest(new PathString("/_framework/blazor.web.js")));
+        Assert.True(StaffTwoFactorFlow.IsStaticAssetRequest(new PathString("/app.css")));
+        Assert.True(StaffTwoFactorFlow.IsStaticAssetRequest(new PathString("/favicon.png")));
+
+        Assert.False(StaffTwoFactorFlow.IsStaticAssetRequest(new PathString("/cases/123.css")));
+        Assert.False(StaffTwoFactorFlow.IsStaticAssetRequest(new PathString("/admin/users.png")));
+        Assert.False(StaffTwoFactorFlow.IsStaticAssetRequest(new PathString("/Account/Login.js")));
+        Assert.False(StaffTwoFactorFlow.IsStaticAssetRequest(new PathString("/intake-attachments/fake.svg")));
+    }
+
+    [Fact]
+    public void AccpIdentitySecurityPolicy_ConfigureHelperIdentityCookie_EnforcesHostPrefixAndStrictSecureOutsideDev()
+    {
+        var prodOptions = new CookieAuthenticationOptions();
+        AccpIdentitySecurityPolicy.ConfigureHelperIdentityCookie(
+            prodOptions,
+            "ACCP.Identity.TwoFactorUserId",
+            isDevelopment: false,
+            TimeSpan.FromMinutes(5));
+
+        Assert.Equal("__Host-ACCP.Identity.TwoFactorUserId", prodOptions.Cookie.Name);
+        Assert.Equal("/", prodOptions.Cookie.Path);
+        Assert.Null(prodOptions.Cookie.Domain);
+        Assert.True(prodOptions.Cookie.HttpOnly);
+        Assert.True(prodOptions.Cookie.IsEssential);
+        Assert.Equal(SameSiteMode.Strict, prodOptions.Cookie.SameSite);
+        Assert.Equal(CookieSecurePolicy.Always, prodOptions.Cookie.SecurePolicy);
+        Assert.Equal(TimeSpan.FromMinutes(5), prodOptions.ExpireTimeSpan);
+        Assert.False(prodOptions.SlidingExpiration);
+
+        var devOptions = new CookieAuthenticationOptions();
+        AccpIdentitySecurityPolicy.ConfigureHelperIdentityCookie(
+            devOptions,
+            "ACCP.Identity.TwoFactorUserId",
+            isDevelopment: true,
+            TimeSpan.FromMinutes(5));
+
+        Assert.Equal("ACCP.Identity.TwoFactorUserId", devOptions.Cookie.Name);
+        Assert.Equal(CookieSecurePolicy.SameAsRequest, devOptions.Cookie.SecurePolicy);
+        Assert.Equal(SameSiteMode.Strict, devOptions.Cookie.SameSite);
+    }
+
+    [Fact]
+    public void EvidenceMetadataSanitizer_BlocksEncryptedAcroFormUncheckedPdfFiltersAndStripsM4aMetadataAndRejectsVideoAudioContainers()
+    {
+        // 1. PDF with /Encrypt, /AcroForm, or unchecked non-image /ASCIIHexDecode filter must be rejected.
+        var encryptedPdf = Encoding.ASCII.GetBytes("%PDF-1.7\n1 0 obj << /Encrypt 2 0 R >> endobj\n%%EOF");
+        var acroFormPdf = Encoding.ASCII.GetBytes("%PDF-1.7\n1 0 obj << /AcroForm 2 0 R >> endobj\n%%EOF");
+        var hexStreamPdf = Encoding.ASCII.GetBytes(
+            "%PDF-1.7\n1 0 obj << /Filter /ASCIIHexDecode /Length 4 >>\nstream\n4142\nendstream\nendobj\n%%EOF");
+
+        Assert.Throws<InvalidOperationException>(() => EvidenceMetadataSanitizer.SanitizeAndValidate(encryptedPdf, ".pdf"));
+        Assert.Throws<InvalidOperationException>(() => EvidenceMetadataSanitizer.SanitizeAndValidate(acroFormPdf, ".pdf"));
+        Assert.Throws<InvalidOperationException>(() => EvidenceMetadataSanitizer.SanitizeAndValidate(hexStreamPdf, ".pdf"));
+
+        // 2. M4A containing udta/meta GPS/device tags inside moov must have metadata stripped while staying valid.
+        var m4aWithMeta = BuildSyntheticM4aWithMetadata("GPS_31.95_35.91_SECRET_DEVICE");
+        var sanitizedM4a = EvidenceMetadataSanitizer.SanitizeAndValidate(m4aWithMeta, ".m4a");
+        var sanitizedAscii = Encoding.Latin1.GetString(sanitizedM4a);
+        Assert.DoesNotContain("GPS_31.95_35.91_SECRET_DEVICE", sanitizedAscii, StringComparison.Ordinal);
+        Assert.Contains("ftyp", sanitizedAscii, StringComparison.Ordinal);
+        Assert.Contains("moov", sanitizedAscii, StringComparison.Ordinal);
+        Assert.Contains("mdat", sanitizedAscii, StringComparison.Ordinal);
+
+        // 3. WebM carrying a video codec track (V_VP9) must be rejected as audio-only evidence.
+        var webmWithVideo = new List<byte> { 0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42, 0x86, 0x81, 0x01, 0x42, 0x82, 0x84 };
+        webmWithVideo.AddRange(Encoding.ASCII.GetBytes("webm"));
+        webmWithVideo.AddRange(Encoding.ASCII.GetBytes("V_VP9"));
+        Assert.Throws<InvalidOperationException>(() =>
+            EvidenceMetadataSanitizer.SanitizeAndValidate(webmWithVideo.ToArray(), ".webm"));
+
+        // 4. OGG truncated page or OGG containing Theora video track must be rejected.
+        var truncatedOgg = Encoding.ASCII.GetBytes("OggS\x00\x02short");
+        Assert.Throws<InvalidOperationException>(() => EvidenceMetadataSanitizer.SanitizeAndValidate(truncatedOgg, ".ogg"));
+
+        var theoraOgg = new byte[40];
+        Encoding.ASCII.GetBytes("OggS").CopyTo(theoraOgg, 0);
+        theoraOgg[4] = 0; // version 0
+        theoraOgg[26] = 1; // 1 segment
+        theoraOgg[27] = 12; // 12 bytes payload
+        Encoding.ASCII.GetBytes("\x80theora12345").CopyTo(theoraOgg, 28);
+        Assert.Throws<InvalidOperationException>(() => EvidenceMetadataSanitizer.SanitizeAndValidate(theoraOgg, ".ogg"));
+    }
+
+    [Fact]
+    public void IntakeAttachmentDownloadHandler_SanitizeDownloadFileName_StripsWindowsAndUnixPathsAndCapsLength()
+    {
+        Assert.Equal(
+            "report.pdf",
+            IntakeAttachmentDownloadHandler.SanitizeDownloadFileName(@"C:\Users\victim\secret\report.pdf", "fallback.pdf"));
+        Assert.Equal(
+            "passwd",
+            IntakeAttachmentDownloadHandler.SanitizeDownloadFileName("../../etc/passwd", "fallback.pdf"));
+        Assert.Equal(
+            "fallback.pdf",
+            IntakeAttachmentDownloadHandler.SanitizeDownloadFileName("..", "fallback.pdf"));
+        Assert.Equal(
+            "fallback.pdf",
+            IntakeAttachmentDownloadHandler.SanitizeDownloadFileName("bad\r\nheader.pdf", "fallback.pdf"));
+
+        var longName = new string('a', 240) + ".pdf";
+        var capped = IntakeAttachmentDownloadHandler.SanitizeDownloadFileName(longName, "fallback.pdf");
+        Assert.True(capped.Length <= 180);
+        Assert.EndsWith(".pdf", capped, StringComparison.Ordinal);
+
+        Assert.Equal(30, EvidenceService.MaximumEvidencePerCase);
+        Assert.Equal(15, EvidenceService.MaximumRevisionsPerEvidence);
+    }
+
+    [Fact]
+    public void PiiMaskingService_MasksSpacedHyphenatedAndArabicIndicPhoneNumbersWithoutCorruptingTimestamps()
+    {
+        var masker = new PiiMaskingService();
+        const string input =
+            "تواصل على +962 79 123 4567 أو 079-123-4567 أو 079 123 4567 أو 00962 78 123 4567 " +
+            "وكذلك +٩٦٢ ٧٩ ١٢٣ ٤٥٦٧ بتاريخ 2026-12-23 162243 رقم المرجع 2026-01.";
+
+        var masked = masker.MaskSensitiveText(input);
+
+        Assert.DoesNotContain("123 4567", masked, StringComparison.Ordinal);
+        Assert.DoesNotContain("123-4567", masked, StringComparison.Ordinal);
+        Assert.DoesNotContain("١٢٣ ٤٥٦٧", masked, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED_PHONE]", masked, StringComparison.Ordinal);
+        // ISO timestamps and short dates must remain intact.
+        Assert.Contains("2026-12-23", masked, StringComparison.Ordinal);
+        Assert.Contains("2026-01", masked, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task EmployeeManagementService_CreateAndChangeOfficerEmail_KeepsEmailConfirmedTrue()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+
+        var strictConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Security:Auth:RequireConfirmedReporterEmail"] = "true"
+            })
+            .Build();
+
+        using var kms = new EnvironmentKeyManagementService(RandomNumberGenerator.GetBytes(32));
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<ISecretKeyProvider>(kms);
+        services.AddSingleton<IPiiMaskingService, PiiMaskingService>();
+        services.AddDbContext<AccpDbContext>(options => options.UseSqlite(connection));
+        services.AddScoped<IAuditService, AuditService>();
+        services.AddIdentity<ApplicationUser, IdentityRole<Guid>>(options =>
+                AccpIdentitySecurityPolicy.ConfigureIdentityOptions(options, strictConfig))
+            .AddEntityFrameworkStores<AccpDbContext>()
+            .AddDefaultTokenProviders();
+
+        await using var provider = services.BuildServiceProvider();
+
+        Guid adminId;
+        string adminStamp;
+        await using (var seedScope = provider.CreateAsyncScope())
+        {
+            var db = seedScope.ServiceProvider.GetRequiredService<AccpDbContext>();
+            await db.Database.EnsureCreatedAsync();
+
+            var roleManager = seedScope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
+            await roleManager.CreateAsync(new IdentityRole<Guid>(IdentityRoles.Admin));
+            await roleManager.CreateAsync(new IdentityRole<Guid>(IdentityRoles.Officer));
+
+            var userManager = seedScope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            var admin = new ApplicationUser
+            {
+                Id = Guid.NewGuid(),
+                FullName = "Primary Admin",
+                UserName = "admin@wathiq.test",
+                Email = "admin@wathiq.test",
+                EmailConfirmed = true,
+                TwoFactorEnabled = true,
+                IsActive = true
+            };
+            Assert.True((await userManager.CreateAsync(admin, "Str0ng!Admin#2026")).Succeeded);
+            Assert.True((await userManager.AddToRoleAsync(admin, IdentityRoles.Admin)).Succeeded);
+            adminId = admin.Id;
+            adminStamp = admin.SecurityStamp!;
+        }
+
+        var identityOptions = new IdentityOptions();
+        var adminPrincipal = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim(identityOptions.ClaimsIdentity.UserIdClaimType, adminId.ToString("D")),
+            new Claim(identityOptions.ClaimsIdentity.SecurityStampClaimType, adminStamp),
+            new Claim(ClaimTypes.Role, IdentityRoles.Admin),
+            new Claim("amr", "mfa")
+        ], IdentityConstants.ApplicationScheme));
+
+        var scopeFactory = provider.GetRequiredService<IServiceScopeFactory>();
+        var auth = new CaseAuthorizationService(
+            new StaticAuthStateProvider(adminPrincipal),
+            new HttpContextAccessor { HttpContext = new DefaultHttpContext { User = adminPrincipal } },
+            scopeFactory,
+            Options.Create(identityOptions),
+            new FakeWebHostEnvironment());
+
+        var employeeService = new EmployeeManagementService(auth, scopeFactory);
+
+        var created = await employeeService.CreateOfficerAsync(
+            "Officer Ahmad",
+            "officer1@wathiq.test",
+            "Str0ng!Officer#2026");
+        Assert.True(created.Succeeded);
+        Assert.NotNull(created.EmployeeId);
+
+        string concurrencyToken;
+        await using (var checkScope = provider.CreateAsyncScope())
+        {
+            var officer = await checkScope.ServiceProvider
+                .GetRequiredService<AccpDbContext>()
+                .Users
+                .AsNoTracking()
+                .SingleAsync(u => u.Id == created.EmployeeId!.Value);
+            Assert.True(officer.EmailConfirmed);
+            concurrencyToken = officer.ConcurrencyStamp!;
+        }
+
+        var renamed = await employeeService.ChangeOfficerEmailAsync(
+            created.EmployeeId!.Value,
+            "officer1.new@wathiq.test",
+            concurrencyToken);
+        Assert.True(renamed.Succeeded);
+
+        await using (var verifyScope = provider.CreateAsyncScope())
+        {
+            var updatedOfficer = await verifyScope.ServiceProvider
+                .GetRequiredService<AccpDbContext>()
+                .Users
+                .AsNoTracking()
+                .SingleAsync(u => u.Id == created.EmployeeId!.Value);
+            Assert.Equal("officer1.new@wathiq.test", updatedOfficer.Email);
+            Assert.True(updatedOfficer.EmailConfirmed);
+        }
+    }
+
+    [Fact]
+    public void OnnxSensitiveMedia_RequireSha256FailsClosedAndExplicitTextHintsRunWithoutDecoding()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"accp-onnx-reqhash-{Guid.NewGuid():N}");
+        try
+        {
+            var modelsDir = Path.Combine(tempRoot, "App_Data", "Models");
+            Directory.CreateDirectory(modelsDir);
+            var modelFile = Path.Combine(modelsDir, "dummy_model.onnx");
+            File.WriteAllBytes(modelFile, Encoding.ASCII.GetBytes("FAKE_ONNX_MODEL_BYTES"));
+
+            var opts = Options.Create(new OnnxSensitiveMediaOptions
+            {
+                ContentRootPath = tempRoot,
+                ModelPath = Path.Combine("App_Data", "Models", "dummy_model.onnx"),
+                RequireSha256 = true,
+                ExpectedSha256 = string.Empty
+            });
+
+            using var classifier = new FalconsaiOnnxNsfwClassifier(
+                opts,
+                NullLogger<FalconsaiOnnxNsfwClassifier>.Instance);
+            Assert.False(classifier.IsAvailable);
+
+            var localGate = new LocalIntakeSensitiveMediaGate();
+            var explicitHit = localGate.EvaluateExplicitTextHints(new IntakeSensitiveMediaContext(
+                OriginalFileName: "my_private_intimate_photo.png",
+                ContentType: "image/png",
+                MessageCaption: null,
+                IsMinorConversation: false,
+                HasIntimateOrAiPhotoContext: false));
+            Assert.NotNull(explicitHit);
+            Assert.Equal(SensitiveMediaDecision.Sensitive, explicitHit!.Decision);
+
+            var benignTextShot = localGate.EvaluateExplicitTextHints(new IntakeSensitiveMediaContext(
+                OriginalFileName: "bank_receipt.png",
+                ContentType: "image/png",
+                MessageCaption: "ايصال تحويل بنكي",
+                IsMinorConversation: false,
+                HasIntimateOrAiPhotoContext: false));
+            Assert.Null(benignTextShot);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void PrivilegedStaffLoginAndTwoFactor_NeverPersistRememberMeWhilePreservingAdminRecoveryFlow()
+    {
+        var loginSource = File.ReadAllText(FindRepoFile("ACCP.Web", "Pages", "Account", "Login.cshtml.cs"));
+        var twoFactorSource = File.ReadAllText(FindRepoFile("ACCP.Web", "Pages", "Account", "LoginTwoFactor.cshtml.cs"));
+
+        Assert.Contains("var effectiveRememberMe = Input.RememberMe && !isOfficer && !isAdmin;", loginSource, StringComparison.Ordinal);
+        Assert.Contains("var effectiveRememberMe = RememberMe && !isPrivilegedStaff;", twoFactorSource, StringComparison.Ordinal);
+        // Guardrail 4: ADMIN recovery codes remain available until a dedicated break-glass flow exists.
+        Assert.Contains("TwoFactorRecoveryCodeSignInAsync", twoFactorSource, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RegistrationRateLimiter_LruEviction_EvictsOldestSeenBucketsAndRetainsActiveAttacker()
+    {
+        using var limiter = new RegistrationRateLimiter(
+            maxAttemptsPerWindow: 2,
+            window: TimeSpan.FromMinutes(15),
+            maxConcurrentRegistrations: 4,
+            maxTrackedClients: 4);
+
+        var t0 = new DateTimeOffset(2026, 12, 31, 12, 0, 0, TimeSpan.Zero);
+
+        // Seed 3 older benign clients first (t0 + 0s..2s).
+        using (var c1 = limiter.TryAcquire("10.0.0.1", t0)) Assert.True(c1.IsAllowed);
+        using (var c2 = limiter.TryAcquire("10.0.0.2", t0.AddSeconds(1))) Assert.True(c2.IsAllowed);
+        using (var c3 = limiter.TryAcquire("10.0.0.3", t0.AddSeconds(2))) Assert.True(c3.IsAllowed);
+
+        // Active attacker exhausts quota at t0 + 10s..11s (most recently seen).
+        using (var a1 = limiter.TryAcquire("198.51.100.99", t0.AddSeconds(10))) Assert.True(a1.IsAllowed);
+        using (var a2 = limiter.TryAcquire("198.51.100.99", t0.AddSeconds(11))) Assert.True(a2.IsAllowed);
+
+        // Trigger LRU eviction with 2 new clients at t0 + 12s..13s; oldest benign IPs are evicted, NOT the attacker.
+        using (var n1 = limiter.TryAcquire("10.0.0.4", t0.AddSeconds(12))) Assert.True(n1.IsAllowed);
+        using (var n2 = limiter.TryAcquire("10.0.0.5", t0.AddSeconds(13))) Assert.True(n2.IsAllowed);
+
+        using var attackerBlocked = limiter.TryAcquire("198.51.100.99", t0.AddSeconds(14));
+        Assert.False(attackerBlocked.IsAllowed);
+        Assert.Equal("RegistrationRateLimitExceeded", attackerBlocked.Reason);
+    }
+
+    [Fact]
+    public void IntakeConversationService_StripReservedSystemMarkers_RemovesForgedServerMarkersOnly()
+    {
+        var forged =
+            $"نص المبلّغ العادي {IntakeSensitiveMediaConstants.WithheldSystemMarker} " +
+            $"{IntakeConversationState.ImageAnalysisSucceededMarker} " +
+            $"{IntakeConversationState.ImageAnalysisFailedMarker}";
+
+        var cleaned = IntakeConversationService.StripReservedSystemMarkers(forged);
+
+        Assert.NotNull(cleaned);
+        Assert.Contains("نص المبلّغ العادي", cleaned!, StringComparison.Ordinal);
+        Assert.DoesNotContain(IntakeSensitiveMediaConstants.WithheldSystemMarker, cleaned, StringComparison.Ordinal);
+        Assert.DoesNotContain(IntakeConversationState.ImageAnalysisSucceededMarker, cleaned, StringComparison.Ordinal);
+        Assert.DoesNotContain(IntakeConversationState.ImageAnalysisFailedMarker, cleaned, StringComparison.Ordinal);
+
+        // Non-descriptive UI status used by CreateCase pre-upload screening remains intact.
+        var uiStatus = IntakeSensitiveMediaConstants.NonDescriptiveUiStatus;
+        Assert.Equal(uiStatus, IntakeConversationService.StripReservedSystemMarkers(uiStatus));
+    }
+
+    [Fact]
+    public async Task PasswordResetEmailQueue_DropWriteWhenSaturated_CompletesWithoutBlockingCaller()
+    {
+        var queue = new PasswordResetEmailQueue(capacity: 2, logger: NullLogger<PasswordResetEmailQueue>.Instance);
+
+        await queue.EnqueueAsync("u1@example.test", new Uri("https://wathiq.test/reset?t=1"));
+        await queue.EnqueueAsync("u2@example.test", new Uri("https://wathiq.test/reset?t=2"));
+
+        // 3rd enqueue when capacity == 2 must return immediately via DropWrite without stalling.
+        var thirdTask = queue.EnqueueAsync("u3@example.test", new Uri("https://wathiq.test/reset?t=3")).AsTask();
+        await thirdTask.WaitAsync(TimeSpan.FromSeconds(1));
+        Assert.True(thirdTask.IsCompletedSuccessfully);
+
+        var items = new List<PasswordResetEmailWorkItem>();
+        using var cts = new CancellationTokenSource();
+        await foreach (var item in queue.ReadAllAsync(cts.Token))
+        {
+            items.Add(item);
+            if (items.Count == 2)
+            {
+                cts.Cancel();
+                break;
+            }
+        }
+
+        Assert.Equal(2, items.Count);
+        Assert.Equal("u1@example.test", items[0].RecipientEmail);
+        Assert.Equal("u2@example.test", items[1].RecipientEmail);
+    }
+
+    [Fact]
+    public void ResetPasswordModel_RequiresTwelveCharacterPasswordAndBaseAppSettingsUsesHttpsVault()
+    {
+        var passwordProp = typeof(ResetPasswordModel.InputModel).GetProperty(nameof(ResetPasswordModel.InputModel.Password));
+        Assert.NotNull(passwordProp);
+        var stringLength = passwordProp!.GetCustomAttribute<StringLengthAttribute>();
+        Assert.NotNull(stringLength);
+        Assert.True(stringLength!.MinimumLength >= 12);
+
+        var appSettingsPath = FindRepoFile("ACCP.Web", "appsettings.json");
+        using var doc = JsonDocument.Parse(File.ReadAllText(appSettingsPath));
+        var vaultAddress = doc.RootElement
+            .GetProperty("Security")
+            .GetProperty("KeyManagement")
+            .GetProperty("Vault")
+            .GetProperty("Address")
+            .GetString();
+
+        Assert.NotNull(vaultAddress);
+        Assert.StartsWith("https://", vaultAddress!, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string FindRepoFile(params string[] relativeSegments)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(new[] { dir.FullName }.Concat(relativeSegments).ToArray());
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+            dir = dir.Parent;
+        }
+
+        throw new FileNotFoundException($"Could not locate {Path.Combine(relativeSegments)} from {AppContext.BaseDirectory}.");
+    }
+
+    private static byte[] BuildSyntheticM4aWithMetadata(string metadataText)
+    {
+        using var ms = new MemoryStream();
+        // ftyp box with M4A  major brand
+        ms.Write([0, 0, 0, 20]);
+        ms.Write(Encoding.ASCII.GetBytes("ftyp"));
+        ms.Write(Encoding.ASCII.GetBytes("M4A "));
+        ms.Write([0, 0, 0, 0]);
+        ms.Write(Encoding.ASCII.GetBytes("isom"));
+
+        // moov box containing a safe mvhd child and a udta metadata child (must be stripped)
+        var mvhdPayload = new byte[12];
+        var udtaPayload = Encoding.ASCII.GetBytes(metadataText);
+        var mvhdSize = 8 + mvhdPayload.Length;
+        var udtaSize = 8 + udtaPayload.Length;
+        var moovSize = 8 + mvhdSize + udtaSize;
+
+        var sizeBuf = new byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(sizeBuf, (uint)moovSize);
+        ms.Write(sizeBuf);
+        ms.Write(Encoding.ASCII.GetBytes("moov"));
+
+        BinaryPrimitives.WriteUInt32BigEndian(sizeBuf, (uint)mvhdSize);
+        ms.Write(sizeBuf);
+        ms.Write(Encoding.ASCII.GetBytes("mvhd"));
+        ms.Write(mvhdPayload);
+
+        BinaryPrimitives.WriteUInt32BigEndian(sizeBuf, (uint)udtaSize);
+        ms.Write(sizeBuf);
+        ms.Write(Encoding.ASCII.GetBytes("udta"));
+        ms.Write(udtaPayload);
+
+        // Minimal trailing mdat box
+        ms.Write([0, 0, 0, 12]);
+        ms.Write(Encoding.ASCII.GetBytes("mdat"));
+        ms.Write([1, 2, 3, 4]);
+        return ms.ToArray();
+    }
+
+    private sealed class StubRedirectHttpMessageHandler(Action onSend) : HttpMessageHandler
+    {
+        protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            onSend();
+            var response = new HttpResponseMessage(HttpStatusCode.Found);
+            response.Headers.Location = new Uri("http://attacker.example/steal-token");
+            return response;
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(Send(request, cancellationToken));
+    }
+
+    private sealed class StaticReplyCaseIntakeAssistant(IntakeAssistantReply reply) : ICaseIntakeAssistant
+    {
+        public Task<IntakeAssistantReply> ReplyAsync(
+            IReadOnlyList<IntakeChatMessage> conversation,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(reply);
+    }
+
+    private sealed class CountingPasswordHasher(IPasswordHasher<ApplicationUser> inner)
+        : IPasswordHasher<ApplicationUser>
+    {
+        private int _hashCount;
+        public int HashCount => Volatile.Read(ref _hashCount);
+        public void Reset() => Interlocked.Exchange(ref _hashCount, 0);
+
+        public string HashPassword(ApplicationUser user, string password)
+        {
+            Interlocked.Increment(ref _hashCount);
+            return inner.HashPassword(user, password);
+        }
+
+        public PasswordVerificationResult VerifyHashedPassword(
+            ApplicationUser user,
+            string hashedPassword,
+            string providedPassword) =>
+            inner.VerifyHashedPassword(user, hashedPassword, providedPassword);
     }
 
     private sealed class FakeWebHostEnvironment : IWebHostEnvironment

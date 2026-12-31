@@ -27,20 +27,32 @@ public interface IPasswordResetEmailQueue
 public sealed class PasswordResetEmailQueue : IPasswordResetEmailQueue
 {
     private readonly Channel<PasswordResetEmailWorkItem> _channel;
+    private readonly ILogger<PasswordResetEmailQueue>? _logger;
 
-    public PasswordResetEmailQueue(int capacity = 256)
+    [ActivatorUtilitiesConstructor]
+    public PasswordResetEmailQueue(ILogger<PasswordResetEmailQueue> logger)
+        : this(256, logger)
+    {
+    }
+
+    public PasswordResetEmailQueue(
+        int capacity = 256,
+        ILogger<PasswordResetEmailQueue>? logger = null)
     {
         if (capacity is < 1 or > 10_000)
         {
             throw new ArgumentOutOfRangeException(nameof(capacity));
         }
 
+        _logger = logger;
+        // NEW-L-02: DropWrite ensures ForgotPassword HTTP threads never stall waiting on a saturated
+        // queue during a prolonged SMTP outage (eliminating backpressure timing variance & thread starvation).
         _channel = Channel.CreateBounded<PasswordResetEmailWorkItem>(
             new BoundedChannelOptions(capacity)
             {
                 SingleReader = true,
                 SingleWriter = false,
-                FullMode = BoundedChannelFullMode.Wait
+                FullMode = BoundedChannelFullMode.DropWrite
             });
     }
 
@@ -51,10 +63,17 @@ public sealed class PasswordResetEmailQueue : IPasswordResetEmailQueue
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(recipientEmail);
         ArgumentNullException.ThrowIfNull(resetLink);
+        cancellationToken.ThrowIfCancellationRequested();
 
-        return _channel.Writer.WriteAsync(
-            new PasswordResetEmailWorkItem(recipientEmail, resetLink),
-            cancellationToken);
+        if (!_channel.Writer.TryWrite(new PasswordResetEmailWorkItem(recipientEmail, resetLink)))
+        {
+            // Log only saturation telemetry; never log recipient email, token, or reset link.
+            _logger?.LogWarning(
+                new EventId(4712, "PasswordRecoveryQueueSaturated"),
+                "Password-reset background email queue is saturated; dropped excess delivery item without blocking HTTP request.");
+        }
+
+        return ValueTask.CompletedTask;
     }
 
     public IAsyncEnumerable<PasswordResetEmailWorkItem> ReadAllAsync(

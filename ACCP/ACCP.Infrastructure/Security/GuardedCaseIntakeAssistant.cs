@@ -199,6 +199,11 @@ public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             reply = reply with { Message = outputCheck.SanitizedMessage };
         }
 
+        if (outputCheck.SanitizedAssessment is not null)
+        {
+            reply = reply with { Assessment = outputCheck.SanitizedAssessment };
+        }
+
         return reply;
     }
 

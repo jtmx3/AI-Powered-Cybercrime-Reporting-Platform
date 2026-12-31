@@ -35,6 +35,7 @@ public class LoginModel : PageModel
     private readonly AccpDbContext _db;
     private readonly IWebHostEnvironment _environment;
     private static readonly ApplicationUser DummyUser = new() { Id = Guid.Empty, UserName = "dummy@invalid.local" };
+    private static readonly object DummyHashLock = new();
     private static string? _dummyHash;
 
     public LoginModel(
@@ -93,8 +94,7 @@ public class LoginModel : PageModel
         if (user is null)
         {
             // موازنة زمن التحقق عبر تجزئة Argon2id وهمية لمنع كشف الحسابات المسجّلة.
-            _dummyHash ??= _userManager.PasswordHasher.HashPassword(DummyUser, "Dummy!Timing#Guard2026");
-            _ = _userManager.PasswordHasher.VerifyHashedPassword(DummyUser, _dummyHash, Input.Password);
+            VerifyDummyPassword(Input.Password);
 
             await WriteLoginAuditAsync(
                 AuditAction.UserLoginFailed,
@@ -116,8 +116,7 @@ public class LoginModel : PageModel
         if (!user.IsActive)
         {
             // موازنة الزمن وإرجاع رسالة موحّدة لمنع التمييز بين الحساب المعطّل وغير الموجود.
-            _dummyHash ??= _userManager.PasswordHasher.HashPassword(DummyUser, "Dummy!Timing#Guard2026");
-            _ = _userManager.PasswordHasher.VerifyHashedPassword(DummyUser, _dummyHash, Input.Password);
+            VerifyDummyPassword(Input.Password);
 
             await WriteLoginAuditAsync(
                 AuditAction.UserLoginFailed,
@@ -153,6 +152,9 @@ public class LoginModel : PageModel
             (isOfficer || isAdmin) &&
             !localMfaExempt;
 
+        // L-02: Privileged staff/admin accounts never receive persistent "RememberMe" cookies.
+        var effectiveRememberMe = Input.RememberMe && !isOfficer && !isAdmin;
+
         Microsoft.AspNetCore.Identity.SignInResult result =
             enrollmentRequired || localMfaExempt
                 ? await _signInManager.CheckPasswordSignInAsync(
@@ -162,7 +164,7 @@ public class LoginModel : PageModel
                 : await _signInManager.PasswordSignInAsync(
                     user,
                     Input.Password,
-                    Input.RememberMe,
+                    effectiveRememberMe,
                     lockoutOnFailure: true);
 
         if (result.Succeeded || result.RequiresTwoFactor)
@@ -233,7 +235,7 @@ public class LoginModel : PageModel
             {
                 await _signInManager.SignInWithClaimsAsync(
                     user,
-                    Input.RememberMe,
+                    isPersistent: false,
                     [
                         new Claim(
                             LocalDevelopmentMfaExemption.ClaimType,
@@ -321,8 +323,7 @@ public class LoginModel : PageModel
         if (result.IsLockedOut)
         {
             // موازنة زمن التحقق وإرجاع نفس الرسالة الموحّدة لمنع كشف الحسابات المقفلة (M-10).
-            _dummyHash ??= _userManager.PasswordHasher.HashPassword(DummyUser, "Dummy!Timing#Guard2026");
-            _ = _userManager.PasswordHasher.VerifyHashedPassword(DummyUser, _dummyHash, Input.Password);
+            VerifyDummyPassword(Input.Password);
 
             await WriteLoginAuditAsync(
                 AuditAction.UserLoginFailed,
@@ -339,12 +340,32 @@ public class LoginModel : PageModel
             return LoginPage();
         }
 
+        if (result.IsNotAllowed)
+        {
+            // موازنة زمن التحقق وإرجاع الرسالة الموحّدة عند عدم السماح بالدخول (مثل البريد غير المؤكد — NEW-M-08).
+            VerifyDummyPassword(Input.Password);
+
+            await WriteLoginAuditAsync(
+                AuditAction.UserLoginFailed,
+                user,
+                attemptedEmail,
+                actorRole,
+                false,
+                "الحساب غير مؤهل لتسجيل الدخول حاليًا.");
+
+            ModelState.AddModelError(
+                string.Empty,
+                InvalidCredentialsMessage);
+
+            return LoginPage();
+        }
+
         if (result.RequiresTwoFactor)
         {
             LoginTwoFactorModel.BindPendingLogin(
                 HttpContext,
                 user,
-                Input.RememberMe);
+                effectiveRememberMe);
 
             ClearPassword();
 
@@ -394,6 +415,25 @@ public class LoginModel : PageModel
             "تغيّرت حالة الحساب. أعد تسجيل الدخول.");
 
         return LoginPage();
+    }
+
+    private void VerifyDummyPassword(string providedPassword)
+    {
+        var hash = Volatile.Read(ref _dummyHash);
+        if (hash is null)
+        {
+            lock (DummyHashLock)
+            {
+                hash = _dummyHash;
+                if (hash is null)
+                {
+                    hash = _userManager.PasswordHasher.HashPassword(DummyUser, "Dummy!Timing#Guard2026");
+                    Volatile.Write(ref _dummyHash, hash);
+                }
+            }
+        }
+
+        _ = _userManager.PasswordHasher.VerifyHashedPassword(DummyUser, hash, providedPassword);
     }
 
     private PageResult LoginPage()

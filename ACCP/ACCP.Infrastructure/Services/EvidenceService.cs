@@ -14,6 +14,8 @@ namespace ACCP.Infrastructure.Services;
 public class EvidenceService : IEvidenceService
 {
     private const long MaximumFileSize = 10 * 1024 * 1024;
+    public const int MaximumEvidencePerCase = 30;
+    public const int MaximumRevisionsPerEvidence = 15;
     private readonly AccpDbContext _dbContext;
     private readonly IHostEnvironment _environment;
     private readonly IAuditService _auditService;
@@ -69,7 +71,7 @@ public class EvidenceService : IEvidenceService
         }
         string cleanReason = request.ChangeReason.Trim();
         string safeOriginalFileName =
-            Path.GetFileName(request.OriginalFileName);
+            NormalizeSafeFileName(request.OriginalFileName);
         string extension =
             Path.GetExtension(safeOriginalFileName)
                 .ToLowerInvariant();
@@ -162,6 +164,14 @@ public class EvidenceService : IEvidenceService
                 {
                     var trackedEvidence = await _dbContext.EvidenceItems
                         .SingleAsync(item => item.Id == evidenceId, ct);
+
+                    int existingRevisionCount = await _dbContext.EvidenceRevisions
+                        .CountAsync(revision => revision.EvidenceId == evidenceId, ct);
+                    if (existingRevisionCount >= MaximumRevisionsPerEvidence)
+                    {
+                        throw new InvalidOperationException(
+                            $"وصل الدليل للحد الأقصى المسموح من النسخ ({MaximumRevisionsPerEvidence}).");
+                    }
 
                     int latestVersion =
                         await _dbContext.EvidenceRevisions
@@ -298,8 +308,18 @@ public class EvidenceService : IEvidenceService
             throw new UnauthorizedAccessException(
                 "القضية غير موجودة أو لا تملك صلاحية الوصول إليها.");
         }
+        int existingEvidenceCount =
+            await _dbContext.EvidenceItems
+                .AsNoTracking()
+                .CountAsync(evidence =>
+                    evidence.CyberCaseId == request.CyberCaseId);
+        if (existingEvidenceCount >= MaximumEvidencePerCase)
+        {
+            throw new InvalidOperationException(
+                $"وصلت القضية للحد الأقصى المسموح من الأدلة ({MaximumEvidencePerCase}).");
+        }
         string safeOriginalFileName =
-            Path.GetFileName(request.OriginalFileName);
+            NormalizeSafeFileName(request.OriginalFileName);
         string extension =
             Path.GetExtension(safeOriginalFileName)
                 .ToLowerInvariant();
@@ -361,21 +381,45 @@ public class EvidenceService : IEvidenceService
         };
         try
         {
-            _dbContext.EvidenceItems.Add(evidence);
-            await _auditService.WriteAsync(
-                new AuditLogRequest
+            return await _dbContext.ExecuteInRetryableTransactionAsync<EvidenceEntity>(
+                IsolationLevel.Serializable,
+                operation: async ct =>
                 {
-                    Action = AuditAction.EvidenceUploaded,
-                    ActorUserId = reporterId,
-                    ActorRole = "USER",
-                    CyberCaseId = request.CyberCaseId,
-                    EntityType = nameof(EvidenceEntity),
-                    EntityId = evidence.Id,
-                    Description =
-                        "تم رفع دليل جديد إلى القضية.",
-                    IsSuccessful = true
+                    int currentEvidenceCount = await _dbContext.EvidenceItems
+                        .CountAsync(item => item.CyberCaseId == request.CyberCaseId, ct);
+                    if (currentEvidenceCount >= MaximumEvidencePerCase)
+                    {
+                        throw new InvalidOperationException(
+                            $"وصلت القضية للحد الأقصى المسموح من الأدلة ({MaximumEvidencePerCase}).");
+                    }
+
+                    _dbContext.EvidenceItems.Add(evidence);
+                    await _auditService.WriteAsync(
+                        new AuditLogRequest
+                        {
+                            Action = AuditAction.EvidenceUploaded,
+                            ActorUserId = reporterId,
+                            ActorRole = "USER",
+                            CyberCaseId = request.CyberCaseId,
+                            EntityType = nameof(EvidenceEntity),
+                            EntityId = evidence.Id,
+                            Description =
+                                "تم رفع دليل جديد إلى القضية.",
+                            IsSuccessful = true
+                        },
+                        ct);
+                    return TransactionOutcome<EvidenceEntity>.Commit(evidence);
+                },
+                verifySucceeded: async ct =>
+                {
+                    var committed = await _dbContext.EvidenceItems
+                        .AsNoTracking()
+                        .SingleOrDefaultAsync(item => item.Id == evidence.Id, ct);
+
+                    return committed is not null
+                        ? new Microsoft.EntityFrameworkCore.Storage.ExecutionResult<EvidenceEntity>(true, committed)
+                        : new Microsoft.EntityFrameworkCore.Storage.ExecutionResult<EvidenceEntity>(false, null!);
                 });
-            return evidence;
         }
         catch
         {
@@ -620,6 +664,32 @@ public class EvidenceService : IEvidenceService
         }
         return memoryStream.ToArray();
     }
+    private static string NormalizeSafeFileName(string originalFileName)
+    {
+        var normalized = (originalFileName ?? string.Empty).Replace('\\', '/');
+        var lastSlash = normalized.LastIndexOf('/');
+        var fileName = (lastSlash >= 0 ? normalized[(lastSlash + 1)..] : normalized).Trim();
+        if (string.IsNullOrWhiteSpace(fileName) || fileName.Any(char.IsControl) || fileName is "." or "..")
+        {
+            throw new InvalidOperationException("اسم الملف غير صالح.");
+        }
+
+        if (fileName.Length > 180)
+        {
+            var ext = Path.GetExtension(fileName);
+            if (ext.Length > 0 && ext.Length <= 16)
+            {
+                fileName = fileName[..Math.Max(1, 180 - ext.Length)] + ext;
+            }
+            else
+            {
+                fileName = fileName[..180];
+            }
+        }
+
+        return fileName;
+    }
+
     private static (
         EvidenceType EvidenceType,
         string ContentType)
