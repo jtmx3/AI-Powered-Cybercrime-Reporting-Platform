@@ -4933,6 +4933,41 @@ public sealed class SecurityHardeningTests
         Assert.StartsWith("https://", vaultAddress!, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public void SecuritySingletons_ResolveUnambiguouslyUnderDiValidateOnBuild()
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [AesGcmDataEncryptionService.AllowLegacyPlaintextReadConfigKey] = "true"
+            })
+            .Build();
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IConfiguration>(config);
+        services.AddSingleton<IHostEnvironment>(new FakeWebHostEnvironment { EnvironmentName = Environments.Development });
+        services.AddSingleton<ISecretKeyProvider, EnvironmentKeyManagementService>();
+        services.AddSingleton<IDataEncryptionService, AesGcmDataEncryptionService>();
+        services.AddSingleton<IPiiMaskingService, PiiMaskingService>();
+        services.AddSingleton<IIntakePromptGuard, IntakePromptGuard>();
+        services.AddSingleton<IRegistrationRateLimiter, RegistrationRateLimiter>();
+        services.AddSingleton<IPasswordResetEmailQueue, PasswordResetEmailQueue>();
+
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateOnBuild = true,
+            ValidateScopes = true
+        });
+
+        var encryption = Assert.IsType<AesGcmDataEncryptionService>(
+            provider.GetRequiredService<IDataEncryptionService>());
+        Assert.True(encryption.AllowLegacyPlaintextRead);
+        Assert.NotNull(provider.GetRequiredService<IPasswordResetEmailQueue>());
+        Assert.NotNull(provider.GetRequiredService<IRegistrationRateLimiter>());
+        Assert.NotNull(provider.GetRequiredService<IIntakePromptGuard>());
+    }
+
     private static string FindRepoFile(params string[] relativeSegments)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

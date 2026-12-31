@@ -30,9 +30,14 @@ public sealed class AesGcmDataEncryptionService : IDataEncryptionService
 
     public bool AllowLegacyPlaintextRead { get; }
 
+    public AesGcmDataEncryptionService(ISecretKeyProvider keyProvider)
+        : this(keyProvider, allowLegacyPlaintextRead: false)
+    {
+    }
+
     public AesGcmDataEncryptionService(
         ISecretKeyProvider keyProvider,
-        bool allowLegacyPlaintextRead = false)
+        bool allowLegacyPlaintextRead)
     {
         _keyProvider = keyProvider ?? throw new ArgumentNullException(nameof(keyProvider));
         AllowLegacyPlaintextRead = allowLegacyPlaintextRead;
