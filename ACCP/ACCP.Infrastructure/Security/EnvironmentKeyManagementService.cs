@@ -18,6 +18,7 @@ public sealed class EnvironmentKeyManagementService : ISecretKeyProvider, IDispo
     public const string ConfigurationKey = "Security:KeyManagement:MasterKeyBase64";
 
     private readonly byte[] _masterKey;
+    private int _disposed;
     public bool IsProductionKeyConfigured { get; }
 
     public EnvironmentKeyManagementService(
@@ -77,6 +78,8 @@ public sealed class EnvironmentKeyManagementService : ISecretKeyProvider, IDispo
 
     public byte[] DeriveKey(string purpose, int lengthBytes = 32)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
         if (string.IsNullOrWhiteSpace(purpose))
         {
             throw new ArgumentException("Key derivation purpose must be non-empty.", nameof(purpose));
@@ -87,9 +90,7 @@ public sealed class EnvironmentKeyManagementService : ISecretKeyProvider, IDispo
             throw new ArgumentOutOfRangeException(nameof(lengthBytes), "Derived key length must be between 16 and 64 bytes.");
         }
 
-        var salt = Encoding.UTF8.GetBytes("WATHIQ.ACCP.KMS.HKDF.V1");
-        var info = Encoding.UTF8.GetBytes(purpose.Trim());
-        return HKDF.DeriveKey(HashAlgorithmName.SHA256, _masterKey, lengthBytes, salt, info);
+        return HkdfKeyDerivation.DeriveKey(_masterKey, purpose, lengthBytes);
     }
 
     private static byte[] DecodeAndValidateMasterKey(string base64Key)
@@ -117,6 +118,9 @@ public sealed class EnvironmentKeyManagementService : ISecretKeyProvider, IDispo
 
     public void Dispose()
     {
-        CryptographicOperations.ZeroMemory(_masterKey);
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+        {
+            CryptographicOperations.ZeroMemory(_masterKey);
+        }
     }
 }

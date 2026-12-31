@@ -41,13 +41,28 @@
         if (integrityReport.IsIntact)
         {
             <div class="alert alert-success mb-4" role="status">
-                اكتمل الفحص.
+                <strong>سجل التدقيق سليم ومترابط.</strong>
+                <span class="ms-2">تم التحقق من @integrityReport.VerifiedSealedCount سجل مختوم.</span>
             </div>
         }
         else
         {
             <div class="alert alert-danger mb-4" role="alert">
-                لم يكتمل الفحص. يرجى إعادة المحاولة لاحقًا.
+                <strong>تحذير أمني: تم اكتشاف انكسار في سلسلة سلامة سجل التدقيق.</strong>
+                @if (!string.IsNullOrWhiteSpace(integrityReport.FailureReason))
+                {
+                    <div class="mt-1">@integrityReport.FailureReason</div>
+                }
+                @if (integrityReport.TamperedEntryId.HasValue)
+                {
+                    <div class="small mt-1" dir="ltr">
+                        EntryId: @integrityReport.TamperedEntryId.Value.ToString("D")
+                        @if (integrityReport.TamperedAtUtc.HasValue)
+                        {
+                            <span> | UTC: @integrityReport.TamperedAtUtc.Value.ToString("yyyy-MM-dd HH:mm:ss")</span>
+                        }
+                    </div>
+                }
             </div>
         }
     }

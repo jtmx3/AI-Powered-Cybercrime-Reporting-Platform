@@ -97,17 +97,15 @@ public sealed class OllamaCaseIntakeAssistantTests
     }
 
     [Fact]
-    public async Task ReplyAsync_UsesPlainTextWhenModelDoesNotReturnJson()
+    public async Task ReplyAsync_RejectsPlainTextWhenModelDoesNotReturnJson()
     {
         using var client = CreateClient(_ => Task.FromResult(JsonResponse(
             OllamaResponse("أهلاً، احكِ لي ماذا حدث؟"))));
         var assistant = CreateAssistant(client);
 
-        var reply = await assistant.ReplyAsync(
-            [new IntakeChatMessage(IntakeChatRole.User, "مرحبا")]);
-
-        Assert.Equal("أهلاً، احكِ لي ماذا حدث؟", reply.Message);
-        Assert.Null(reply.Assessment);
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() =>
+            assistant.ReplyAsync(
+                [new IntakeChatMessage(IntakeChatRole.User, "مرحبا")]));
     }
 
     [Fact]
@@ -132,11 +130,14 @@ public sealed class OllamaCaseIntakeAssistantTests
         Assert.NotNull(requestJson);
         using var sent = JsonDocument.Parse(requestJson!);
         var messages = sent.RootElement.GetProperty("messages");
-        Assert.Equal(4, messages.GetArrayLength());
-        Assert.Equal("تم اختراق حسابي", messages[1].GetProperty("content").GetString());
-        Assert.Equal("assistant", messages[2].GetProperty("role").GetString());
-        Assert.Equal("أي حساب تأثر؟", messages[2].GetProperty("content").GetString());
-        Assert.Equal("حساب البريد الإلكتروني", messages[3].GetProperty("content").GetString());
+        Assert.Equal(5, messages.GetArrayLength());
+        Assert.Equal("system", messages[0].GetProperty("role").GetString());
+        Assert.Equal("user", messages[1].GetProperty("role").GetString());
+        Assert.Contains("<untrusted_conversation_context>", messages[1].GetProperty("content").GetString());
+        Assert.Equal("تم اختراق حسابي", messages[2].GetProperty("content").GetString());
+        Assert.Equal("assistant", messages[3].GetProperty("role").GetString());
+        Assert.Equal("أي حساب تأثر؟", messages[3].GetProperty("content").GetString());
+        Assert.Equal("حساب البريد الإلكتروني", messages[4].GetProperty("content").GetString());
     }
 
     [Fact]
@@ -203,16 +204,20 @@ public sealed class OllamaCaseIntakeAssistantTests
         using var sent = JsonDocument.Parse(requestJson!);
         var messages = sent.RootElement.GetProperty("messages");
         var systemPrompt = messages[0].GetProperty("content").GetString();
+        var contextMessage = messages[1].GetProperty("content").GetString();
         Assert.NotNull(systemPrompt);
-        Assert.Contains("15", systemPrompt);
-        Assert.Contains("19", systemPrompt);
-        Assert.Contains("800 دينار", systemPrompt);
-        Assert.Contains("واتساب", systemPrompt);
+        Assert.NotNull(contextMessage);
+        Assert.Equal("user", messages[1].GetProperty("role").GetString());
+        Assert.DoesNotContain("800 دينار", systemPrompt);
+        Assert.Contains("15", contextMessage);
+        Assert.Contains("19", contextMessage);
+        Assert.Contains("800 دينار", contextMessage);
+        Assert.Contains("واتساب", contextMessage);
         Assert.Equal("آخر رسالة في المحادثة", messages[messages.GetArrayLength() - 1].GetProperty("content").GetString());
     }
 
     [Fact]
-    public async Task ReplyAsync_IncludesStructuredConversationStateJsonInSystemPrompt()
+    public async Task ReplyAsync_IncludesStructuredConversationStateJsonInNonSystemContextMessage()
     {
         string? requestJson = null;
         using var client = CreateClient(async request =>
@@ -230,12 +235,17 @@ public sealed class OllamaCaseIntakeAssistantTests
 
         Assert.NotNull(requestJson);
         using var sent = JsonDocument.Parse(requestJson!);
-        var systemPrompt = sent.RootElement.GetProperty("messages")[0].GetProperty("content").GetString();
+        var messages = sent.RootElement.GetProperty("messages");
+        var systemPrompt = messages[0].GetProperty("content").GetString();
+        var contextMessage = messages[1].GetProperty("content").GetString();
         Assert.NotNull(systemPrompt);
-        Assert.Contains("\"victim_age\":15", systemPrompt);
-        Assert.Contains("\"is_minor\":true", systemPrompt);
-        Assert.Contains("\"conversation_stage\":", systemPrompt);
-        Assert.Contains("\"asked_topics\":", systemPrompt);
+        Assert.NotNull(contextMessage);
+        Assert.Equal("user", messages[1].GetProperty("role").GetString());
+        Assert.DoesNotContain("\"victim_age\":15", systemPrompt);
+        Assert.Contains("\"victim_age\":15", contextMessage);
+        Assert.Contains("\"is_minor\":true", contextMessage);
+        Assert.Contains("\"conversation_stage\":", contextMessage);
+        Assert.Contains("\"asked_topics\":", contextMessage);
     }
 
     [Fact]
@@ -398,6 +408,7 @@ public sealed class OllamaCaseIntakeAssistantTests
         var assistant = CreateAssistant(client, new OllamaAssistantOptions
         {
             Endpoint = "https://accp-demo.trycloudflare.com/",
+            AllowedRemoteHosts = ["accp-demo.trycloudflare.com"],
             ApiKey = apiKey
         });
 
@@ -509,9 +520,23 @@ public sealed class OllamaCaseIntakeAssistantTests
             ApiKey = "this-key-is-long-enough-to-pass-the-minimum"
         }.HasSecureEndpoint);
 
+        Assert.False(new OllamaAssistantOptions
+        {
+            Endpoint = "https://accp-demo.trycloudflare.com/",
+            ApiKey = "this-key-is-long-enough-to-pass-the-minimum"
+        }.HasSecureRemoteEndpoint);
+
+        Assert.False(new OllamaAssistantOptions
+        {
+            Endpoint = "https://accp-demo.trycloudflare.com/",
+            AllowedRemoteHosts = ["*.trycloudflare.com"],
+            ApiKey = "this-key-is-long-enough-to-pass-the-minimum"
+        }.HasSecureRemoteEndpoint);
+
         Assert.True(new OllamaAssistantOptions
         {
             Endpoint = "https://accp-demo.trycloudflare.com/",
+            AllowedRemoteHosts = ["accp-demo.trycloudflare.com"],
             ApiKey = "this-key-is-long-enough-to-pass-the-minimum"
         }.HasSecureRemoteEndpoint);
 

@@ -1,6 +1,7 @@
 using System.Data;
 using System.Security.Cryptography;
 using ACCP.Application.Chat;
+using ACCP.Application.Security;
 using ACCP.Domain.Entities;
 using ACCP.Infrastructure.Data;
 using ACCP.Infrastructure.Identity;
@@ -20,6 +21,7 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
     private readonly IIntakeAttachmentService _attachments;
     private readonly IIntakeImageAnalyzer _imageAnalyzer;
     private readonly IIntakeSensitiveMediaGate _sensitiveMediaGate;
+    private readonly IPiiMaskingService _piiMasking;
     private readonly ILogger<IntakeAssistantWorkflow> _logger;
 
     public IntakeAssistantWorkflow(
@@ -29,7 +31,8 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
         IIntakeAttachmentService attachments,
         IIntakeImageAnalyzer imageAnalyzer,
         ILogger<IntakeAssistantWorkflow> logger,
-        IIntakeSensitiveMediaGate? sensitiveMediaGate = null)
+        IIntakeSensitiveMediaGate? sensitiveMediaGate = null,
+        IPiiMaskingService? piiMasking = null)
     {
         _scopes = scopes;
         _authorization = authorization;
@@ -38,6 +41,7 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
         _imageAnalyzer = imageAnalyzer;
         _logger = logger;
         _sensitiveMediaGate = sensitiveMediaGate ?? new LocalIntakeSensitiveMediaGate();
+        _piiMasking = piiMasking ?? new PiiMaskingService();
     }
 
     public async Task<IntakeAssistantTurn> ReplyAsync(
@@ -334,20 +338,29 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
                 exception.GetType().Name);
         }
 
+        var sanitizedAnalysis = sensitiveWithheld
+            ? string.Empty
+            : SanitizeOcrAnalysis(analysis, _piiMasking);
+
         var context = sensitiveWithheld
             ? IntakeSensitiveMediaConstants.IsClassifierUnavailableReason(withheldReasonCode)
                 ? IntakeSensitiveMediaConstants.UnavailableSystemMarker
                 : IntakeSensitiveMediaConstants.IsDecodeOrGateErrorReason(withheldReasonCode)
                     ? IntakeSensitiveMediaConstants.DecodeFailedSystemMarker
                     : IntakeSensitiveMediaConstants.WithheldSystemMarker
-            : string.IsNullOrWhiteSpace(analysis)
+            : string.IsNullOrWhiteSpace(sanitizedAnalysis)
                 ? "[ملاحظة نظام: أُرفقت صورة، لكن تعذّر تحليلها آلياً. لا تخمّن محتواها؛ اطلب من المبلّغ وصف النص أو التفاصيل الظاهرة عند الحاجة.]"
-                : "[تحليل آلي غير مؤكد للصورة — قد يخطئ النموذج؛ تعامل معه كقرينة أولية فقط ولا تعتبره حقيقة مؤكدة ولا تستنتج منه عمرًا أو هوية أو أصالة/تزييف الصورة أو ذنباً.\n" + analysis.Trim() + "\n]";
+                : "[تحليل آلي غير مؤكد للصورة — قد يخطئ النموذج؛ تعامل معه كقرينة أولية فقط ولا تعتبره حقيقة مؤكدة ولا تستنتج منه عمرًا أو هوية أو أصالة/تزييف الصورة أو ذنباً.\n" + sanitizedAnalysis + "\n]";
 
         var updated = history.ToArray();
         updated[^1] = current with { Content = current.Content + "\n\n" + context };
         return updated;
     }
+
+    public static string SanitizeOcrAnalysis(
+        string? analysis,
+        IPiiMaskingService? piiMasking = null) =>
+        IntakePromptGuard.NeutralizeUntrustedOcrText(analysis, piiMasking);
 
     private static void ZeroImageBuffers(IReadOnlyList<IntakeVisionImage> images)
     {

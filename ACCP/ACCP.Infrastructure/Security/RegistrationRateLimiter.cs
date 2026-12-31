@@ -52,6 +52,7 @@ public sealed class RegistrationRateLimiter : IRegistrationRateLimiter, IDisposa
 
             if (bucket.Timestamps.Count >= _maxAttemptsPerWindow)
             {
+                bucket.LastSeenUtc = now;
                 var oldest = bucket.Timestamps.Peek();
                 var retryAfter = Math.Max(1, (int)Math.Ceiling((oldest + _window - now).TotalSeconds));
                 return RegistrationRateLease.Reject(retryAfter, "RegistrationRateLimitExceeded");
@@ -118,17 +119,39 @@ public sealed class RegistrationRateLimiter : IRegistrationRateLimiter, IDisposa
             }
         }
 
-        // Hard safety cap against synthetic IP-spoofing floods within a single window.
+        // Hard safety cap against synthetic IP-spoofing floods within a single window:
+        // evict non-rate-limited, low-hit, oldest-seen (LRU) buckets first so single-shot spoofed
+        // flood IPs cannot evict active rate-limited attacker buckets (L-04).
         if (_buckets.Count >= _maxTrackedClients)
         {
             var excess = _buckets.Count - (_maxTrackedClients / 2);
-            foreach (var key in _buckets.Keys)
-            {
-                if (excess <= 0) break;
-                if (_buckets.TryRemove(key, out _))
+            var evictionCandidates = _buckets
+                .Select(pair =>
                 {
-                    excess--;
-                }
+                    DateTimeOffset lastSeen;
+                    int hitCount;
+                    lock (pair.Value.SyncRoot)
+                    {
+                        lastSeen = pair.Value.LastSeenUtc;
+                        hitCount = pair.Value.Timestamps.Count;
+                    }
+
+                    return (
+                        pair.Key,
+                        IsRateLimited: hitCount >= _maxAttemptsPerWindow,
+                        HitCount: hitCount,
+                        LastSeenUtc: lastSeen);
+                })
+                .OrderBy(item => item.IsRateLimited)
+                .ThenBy(item => item.HitCount)
+                .ThenBy(item => item.LastSeenUtc)
+                .Take(excess)
+                .Select(item => item.Key)
+                .ToArray();
+
+            foreach (var key in evictionCandidates)
+            {
+                _buckets.TryRemove(key, out _);
             }
         }
     }

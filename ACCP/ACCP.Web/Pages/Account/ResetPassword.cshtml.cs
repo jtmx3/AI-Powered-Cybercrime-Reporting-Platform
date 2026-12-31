@@ -125,7 +125,7 @@ public sealed class ResetPasswordModel : PageModel
         public string Token { get; set; } = string.Empty;
 
         [Required(ErrorMessage = "أدخل كلمة المرور الجديدة.")]
-        [StringLength(128, MinimumLength = 8, ErrorMessage = "كلمة المرور يجب أن تكون بين 8 و128 حرفًا.")]
+        [StringLength(128, MinimumLength = AccpIdentitySecurityPolicy.MinimumPasswordLength, ErrorMessage = "كلمة المرور يجب أن تكون بين 12 و128 حرفًا.")]
         [DataType(DataType.Password)]
         public string Password { get; set; } = string.Empty;
 

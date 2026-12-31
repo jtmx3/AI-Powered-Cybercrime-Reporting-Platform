@@ -251,12 +251,28 @@ public static class IntakeAttachmentDownloadHandler
                CryptographicOperations.FixedTimeEquals(actualBytes, expectedBytes);
     }
 
-    private static string SanitizeDownloadFileName(string? originalName, string fallback)
+    public static string SanitizeDownloadFileName(string? originalName, string fallback)
     {
-        var fileName = Path.GetFileName(originalName ?? string.Empty).Trim();
-        if (string.IsNullOrWhiteSpace(fileName) || fileName.Any(char.IsControl))
+        var raw = (originalName ?? string.Empty).Replace('\\', '/');
+        var lastSlash = raw.LastIndexOf('/');
+        var fileName = (lastSlash >= 0 ? raw[(lastSlash + 1)..] : raw).Trim();
+        if (string.IsNullOrWhiteSpace(fileName) || fileName.Any(char.IsControl) || fileName is "." or "..")
         {
             return fallback;
+        }
+
+        if (fileName.Length > 180)
+        {
+            var ext = Path.GetExtension(fileName);
+            if (ext.Length > 0 && ext.Length <= 16)
+            {
+                var stemLength = Math.Max(1, 180 - ext.Length);
+                fileName = fileName[..stemLength] + ext;
+            }
+            else
+            {
+                fileName = fileName[..180];
+            }
         }
 
         return fileName;
@@ -325,14 +341,16 @@ public static class IntakeAttachmentDownloadHandler
                 ? IdentityRoles.User
                 : roles.Contains(IdentityRoles.Officer)
                     ? IdentityRoles.Officer
-                    : roles.Contains(IdentityRoles.User)
-                        ? IdentityRoles.User
-                        : roles.Contains(IdentityRoles.Admin)
-                            ? IdentityRoles.Admin
-                            : "UNKNOWN";
+                    : roles.Contains("SUPERVISOR")
+                        ? "SUPERVISOR"
+                        : roles.Contains(IdentityRoles.User)
+                            ? IdentityRoles.User
+                            : roles.Contains(IdentityRoles.Admin)
+                                ? IdentityRoles.Admin
+                                : "UNKNOWN";
 
         string? auditedActorEmail =
-            !isReporterOwner && actorRole is IdentityRoles.Admin or IdentityRoles.Officer
+            !isReporterOwner && actorRole is IdentityRoles.Admin or IdentityRoles.Officer or "SUPERVISOR"
                 ? actorEmail
                 : null;
 

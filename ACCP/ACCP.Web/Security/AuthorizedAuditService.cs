@@ -165,26 +165,59 @@ public sealed class AuthorizedAuditService : IAuditService
         //  - auth/logout/2FA events for ANY user holding USER (including dual-role USER+staff) are redacted
         //  - events on a case/entity owned by the actor are redacted (including CyberCaseId & EntityId)
         //  - normal staff actions on OTHER users' cases retain full staff accountability.
-        var allUserRoles = await db.UserRoles
-            .AsNoTracking()
-            .Join(
-                db.Roles.AsNoTracking(),
-                ur => ur.RoleId,
-                r => r.Id,
-                (ur, r) => new { ur.UserId, r.Name })
-            .Where(x =>
-                x.Name == IdentityRoles.User ||
-                x.Name == IdentityRoles.Admin ||
-                x.Name == IdentityRoles.Officer ||
-                x.Name == "SUPERVISOR")
-            .ToListAsync(cancellationToken);
+        // NEW-L-02: Resolve only the user IDs referenced by this log batch (direct actor/entity IDs
+        // plus users matched by ActorEmail) instead of loading the entire UserRoles table into memory.
+        var candidateEmails = logs
+            .Where(log => !string.IsNullOrWhiteSpace(log.ActorEmail))
+            .Select(log => log.ActorEmail!.Trim().ToUpperInvariant())
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
 
-        var usersWithUserRoleIds = allUserRoles
+        var matchedUsersByEmail = candidateEmails.Count == 0
+            ? []
+            : await db.Users
+                .AsNoTracking()
+                .Where(u => u.NormalizedEmail != null && candidateEmails.Contains(u.NormalizedEmail))
+                .Select(u => new { u.Id, Email = u.NormalizedEmail! })
+                .ToListAsync(cancellationToken);
+
+        var relevantUserIds = logs
+            .SelectMany(log => new[]
+            {
+                log.ActorUserId,
+                string.Equals(log.EntityType, nameof(ApplicationUser), StringComparison.OrdinalIgnoreCase)
+                    ? log.EntityId
+                    : null
+            })
+            .Where(id => id.HasValue && id.Value != Guid.Empty)
+            .Select(id => id!.Value)
+            .Concat(matchedUsersByEmail.Select(u => u.Id))
+            .Distinct()
+            .ToList();
+
+        var relevantUserRoles = relevantUserIds.Count == 0
+            ? []
+            : await db.UserRoles
+                .AsNoTracking()
+                .Where(ur => relevantUserIds.Contains(ur.UserId))
+                .Join(
+                    db.Roles.AsNoTracking(),
+                    ur => ur.RoleId,
+                    r => r.Id,
+                    (ur, r) => new { ur.UserId, r.Name })
+                .Where(x =>
+                    x.Name == IdentityRoles.User ||
+                    x.Name == IdentityRoles.Admin ||
+                    x.Name == IdentityRoles.Officer ||
+                    x.Name == "SUPERVISOR")
+                .ToListAsync(cancellationToken);
+
+        var usersWithUserRoleIds = relevantUserRoles
             .Where(x => x.Name == IdentityRoles.User)
             .Select(x => x.UserId)
             .ToHashSet();
 
-        var staffUserIds = allUserRoles
+        var staffUserIds = relevantUserRoles
             .Where(x =>
                 x.Name == IdentityRoles.Admin ||
                 x.Name == IdentityRoles.Officer ||
@@ -213,20 +246,6 @@ public sealed class AuthorizedAuditService : IAuditService
                 .Select(u => u.Id)
                 .ToListAsync(cancellationToken))
                 .ToHashSet();
-
-        var candidateEmails = logs
-            .Where(log => !string.IsNullOrWhiteSpace(log.ActorEmail))
-            .Select(log => log.ActorEmail!.Trim().ToUpperInvariant())
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
-
-        var matchedUsersByEmail = candidateEmails.Count == 0
-            ? []
-            : await db.Users
-                .AsNoTracking()
-                .Where(u => u.NormalizedEmail != null && candidateEmails.Contains(u.NormalizedEmail))
-                .Select(u => new { u.Id, Email = u.NormalizedEmail! })
-                .ToListAsync(cancellationToken);
 
         var reporterOnlyNormalizedEmails = matchedUsersByEmail
             .Where(u => !staffUserIds.Contains(u.Id))

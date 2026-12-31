@@ -63,6 +63,7 @@ public sealed class OllamaIntakeImageAnalyzerTests
         {
             Enabled = true,
             Endpoint = "https://accp-demo.trycloudflare.com/",
+            AllowedRemoteHosts = ["accp-demo.trycloudflare.com"],
             ApiKey = apiKey
         });
 

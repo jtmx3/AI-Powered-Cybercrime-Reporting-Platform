@@ -17,7 +17,7 @@ public static class SecurityHeadersMiddleware
         "font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; " +
         "img-src 'self' data: blob:; " +
         "media-src 'self' blob: data:; " +
-        "connect-src 'self' ws: wss:; " +
+        "connect-src 'self'; " +
         "object-src 'none'; " +
         "base-uri 'self'; " +
         "form-action 'self'; " +

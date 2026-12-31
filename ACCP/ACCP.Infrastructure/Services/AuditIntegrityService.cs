@@ -26,11 +26,13 @@ public sealed class AuditIntegrityService : IAuditIntegrityService
     public async Task<AuditIntegrityReport> VerifyChainAsync(
         CancellationToken cancellationToken = default)
     {
-        var entries = await _dbContext.AuditLogs
+        // NEW-L-02: Stream AuditLogs sequentially with AsAsyncEnumerable() so verification
+        // runs in O(1) memory instead of materializing the entire AuditLogs table into RAM.
+        var entries = _dbContext.AuditLogs
             .AsNoTracking()
             .OrderBy(entry => entry.CreatedAtUtc)
             .ThenBy(entry => entry.Id)
-            .ToListAsync(cancellationToken);
+            .AsAsyncEnumerable();
 
         var checkedAtUtc = DateTime.UtcNow;
         var legacyCount = 0;
@@ -38,7 +40,7 @@ public sealed class AuditIntegrityService : IAuditIntegrityService
         var seenSealed = false;
         var previousHash = AuditHashChain.GenesisHash;
 
-        foreach (var entry in entries)
+        await foreach (var entry in entries.WithCancellation(cancellationToken))
         {
             var hasSealPrefix = !string.IsNullOrWhiteSpace(entry.CorrelationId) &&
                                 entry.CorrelationId.StartsWith(AuditHashChain.SealPrefix, StringComparison.Ordinal);

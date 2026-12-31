@@ -26,7 +26,7 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 
 # Create isolated persistent App_Data directories owned by the non-root 'app' user.
-RUN mkdir -p /app/App_Data/Evidence /app/App_Data/DataProtectionKeys \
+RUN mkdir -p /app/App_Data/Evidence /app/App_Data/DataProtectionKeys /app/App_Data/Models \
     && chown -R app:app /app
 
 COPY --from=build --chown=app:app /app/publish .

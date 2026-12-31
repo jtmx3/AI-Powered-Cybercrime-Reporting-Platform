@@ -9,10 +9,11 @@
 @using Microsoft.AspNetCore.Http
 @using Microsoft.AspNetCore.Identity
 @inject UserManager<ApplicationUser> UserManager
-@inject IPasswordHasher<ApplicationUser> PasswordHasher
 @inject IRegistrationRateLimiter RegistrationRateLimiter
 @inject IAuditService AuditService
 @inject IHttpContextAccessor HttpContextAccessor
+@inject PersistentComponentState ApplicationState
+@implements IDisposable
 <PageTitle>إنشاء حساب جديد | وَثيق</PageTitle>
 
 <main class="register-page" dir="rtl">
@@ -73,7 +74,7 @@
                                        autocomplete="new-password" aria-describedby="register-password-help register-password-error"
                                        @bind-Value="registerModel.Password" />
                             <ValidationMessage id="register-password-error" For="@(() => registerModel.Password)" />
-                            <p id="register-password-help" class="register-field-help">8 أحرف على الأقل: حرف كبير وصغير ورقم ورمز.</p>
+                            <p id="register-password-help" class="register-field-help">12 حرفًا على الأقل: حرف كبير وصغير ورقم ورمز.</p>
                         </div>
 
                         <div class="register-field">
@@ -98,6 +99,9 @@
 </main>
 
 @code {
+    private const string NeutralRegistrationOutcome =
+        "تم استلام طلب إنشاء الحساب. إذا لم يكن لديك حساب مسبق بهذا البريد، يمكنك الآن تسجيل الدخول أو استعادة كلمة المرور.";
+
     private RegisterModel registerModel = new();
     private EditContext editContext = default!;
     private readonly List<string> errorMessages = [];
@@ -105,17 +109,54 @@
     private bool isSubmitting;
     private string? requestIpAddress;
     private string? requestCorrelationId;
+    private readonly string circuitFallbackKey = $"circuit:{Guid.NewGuid():N}";
+    private PersistingComponentStateSubscription? persistingSubscription;
+
     protected override void OnInitialized()
     {
         editContext = new EditContext(registerModel);
+        persistingSubscription = ApplicationState.RegisterOnPersisting(PersistClientMetadata);
+
+        if (ApplicationState.TryTakeFromJson<string>("accp.register.clientIp", out var persistedIp) &&
+            !string.IsNullOrWhiteSpace(persistedIp))
+        {
+            requestIpAddress = persistedIp;
+        }
+
+        if (ApplicationState.TryTakeFromJson<string>("accp.register.correlationId", out var persistedCorrelation) &&
+            !string.IsNullOrWhiteSpace(persistedCorrelation))
+        {
+            requestCorrelationId = persistedCorrelation;
+        }
+
         HttpContext? httpContext =
             HttpContextAccessor.HttpContext;
-        requestIpAddress =
+        requestIpAddress ??=
             httpContext?.Connection
                 .RemoteIpAddress
                 ?.ToString();
-        requestCorrelationId =
+        requestCorrelationId ??=
             httpContext?.TraceIdentifier;
+    }
+
+    private Task PersistClientMetadata()
+    {
+        if (!string.IsNullOrWhiteSpace(requestIpAddress))
+        {
+            ApplicationState.PersistAsJson("accp.register.clientIp", requestIpAddress);
+        }
+
+        if (!string.IsNullOrWhiteSpace(requestCorrelationId))
+        {
+            ApplicationState.PersistAsJson("accp.register.correlationId", requestCorrelationId);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public void Dispose()
+    {
+        persistingSubscription?.Dispose();
     }
     private async Task RegisterUser()
     {
@@ -131,8 +172,12 @@
         ApplicationUser? user = null;
         bool registrationCompleted = false;
 
+        var rateLimitKey = string.IsNullOrWhiteSpace(requestIpAddress)
+            ? circuitFallbackKey
+            : requestIpAddress;
+
         using RegistrationRateLease rateLease =
-            RegistrationRateLimiter.TryAcquire(requestIpAddress);
+            RegistrationRateLimiter.TryAcquire(rateLimitKey);
         if (!rateLease.IsAllowed)
         {
             errorMessages.Add(
@@ -166,16 +211,38 @@
                     string.Equals(error.Code, "DuplicateEmail", StringComparison.Ordinal) ||
                     string.Equals(error.Code, "DuplicateUserName", StringComparison.Ordinal));
 
-                if (hasDuplicateAccountError)
+                bool hasNonDuplicateError = createResult.Errors.Any(error =>
+                    !string.Equals(error.Code, "DuplicateEmail", StringComparison.Ordinal) &&
+                    !string.Equals(error.Code, "DuplicateUserName", StringComparison.Ordinal));
+
+                // ملاحظة (NEW-M-01): UserManager.CreateAsync(user, password) نفّذ بالفعل تجزئة Argon2id واحدة
+                // داخل UpdatePasswordHash قبل التحقق من تكرار البريد الإلكتروني، لذا لا نكرر HashPassword هنا
+                // لتفادي مضاعفة زمن التجزئة (2x) وكشف الحسابات المسجّلة عبر التوقيت.
+                if (hasDuplicateAccountError && !hasNonDuplicateError)
                 {
-                    // موازنة زمن الاستجابة بتجزئة Argon2id وهمية لمنع كشف الإيميلات المسجّلة عبر Timing Attack.
-                    _ = PasswordHasher.HashPassword(user, registerModel.Password);
+                    // إرجاع نفس حالة الإكمال المحايدة دون كشف ما إذا كان البريد مسجلاً مسبقًا (M-10).
+                    await WriteRegistrationAuditSafelyAsync(
+                        user: null,
+                        attemptedEmail: normalizedEmail,
+                        isSuccessful: false,
+                        failureReason: GetIdentityFailureReason(createResult));
+
+                    successMessage = NeutralRegistrationOutcome;
+                    registerModel = new RegisterModel();
+                    editContext = new EditContext(registerModel);
+                    return;
                 }
 
                 HashSet<string> uniqueErrors = new(StringComparer.Ordinal);
                 foreach (IdentityError error
                     in createResult.Errors)
                 {
+                    if (string.Equals(error.Code, "DuplicateEmail", StringComparison.Ordinal) ||
+                        string.Equals(error.Code, "DuplicateUserName", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
                     string translated = TranslateIdentityError(error);
                     if (uniqueErrors.Add(translated))
                     {
@@ -212,8 +279,7 @@
                 user,
                 normalizedEmail,
                 isSuccessful: true);
-            successMessage =
-                "تم إنشاء الحساب بنجاح. يمكنك الآن تسجيل الدخول.";
+            successMessage = NeutralRegistrationOutcome;
             registerModel = new RegisterModel();
             editContext = new EditContext(registerModel);
         }
@@ -326,8 +392,8 @@
         [Required(ErrorMessage = "كلمة المرور مطلوبة.")]
         [StringLength(
             128,
-            MinimumLength = 8,
-            ErrorMessage = "كلمة المرور يجب أن تكون بين 8 و128 حرفًا.")]
+            MinimumLength = 12,
+            ErrorMessage = "كلمة المرور يجب أن تكون بين 12 و128 حرفًا.")]
         public string Password { get; set; } = string.Empty;
         [Required(ErrorMessage = "تأكيد كلمة المرور مطلوب.")]
         [Compare(
