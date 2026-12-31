@@ -354,6 +354,12 @@ builder.Services.Configure<Microsoft.AspNetCore.Authentication.Cookies.CookieAut
         builder.Environment.IsDevelopment(),
         TimeSpan.FromMinutes(5)));
 
+// تحصين كوكي Antiforgery بوسم Secure (SameAsRequest في Development وAlways في الإنتاج) وبادئة __Host- خارج Development.
+builder.Services.AddAntiforgery(options =>
+    AccpIdentitySecurityPolicy.ConfigureAntiforgeryOptions(
+        options,
+        builder.Environment.IsDevelopment()));
+
 builder.Services.Configure<SecurityStampValidatorOptions>(options =>
 {
     // تقليص نافذة التحقق من 30 دقيقة إلى دقيقتين لإبطال الجلسات بسرعة على مسارات HTTP والأدلة.
@@ -1707,5 +1713,24 @@ public static class AccpIdentitySecurityPolicy
             : CookieSecurePolicy.Always;
         options.ExpireTimeSpan = expireTimeSpan;
         options.SlidingExpiration = false;
+    }
+
+    public static void ConfigureAntiforgeryOptions(
+        Microsoft.AspNetCore.Antiforgery.AntiforgeryOptions options,
+        bool isDevelopment)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        options.Cookie.Name = isDevelopment
+            ? "ACCP.Antiforgery"
+            : "__Host-ACCP.Antiforgery";
+        options.Cookie.Path = "/";
+        options.Cookie.Domain = null;
+        options.Cookie.HttpOnly = true;
+        options.Cookie.IsEssential = true;
+        options.Cookie.SameSite = SameSiteMode.Strict;
+        options.Cookie.SecurePolicy = isDevelopment
+            ? CookieSecurePolicy.SameAsRequest
+            : CookieSecurePolicy.Always;
     }
 }

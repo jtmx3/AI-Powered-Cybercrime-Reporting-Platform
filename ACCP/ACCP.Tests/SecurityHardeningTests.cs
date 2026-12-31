@@ -4968,6 +4968,32 @@ public sealed class SecurityHardeningTests
         Assert.NotNull(provider.GetRequiredService<IIntakePromptGuard>());
     }
 
+    [Fact]
+    public void AccpIdentitySecurityPolicy_ConfigureAntiforgeryOptions_EnforcesHostPrefixAndStrictSecureOutsideDev()
+    {
+        var prodOptions = new Microsoft.AspNetCore.Antiforgery.AntiforgeryOptions();
+        AccpIdentitySecurityPolicy.ConfigureAntiforgeryOptions(prodOptions, isDevelopment: false);
+
+        Assert.Equal("__Host-ACCP.Antiforgery", prodOptions.Cookie.Name);
+        Assert.Equal("/", prodOptions.Cookie.Path);
+        Assert.Null(prodOptions.Cookie.Domain);
+        Assert.True(prodOptions.Cookie.HttpOnly);
+        Assert.True(prodOptions.Cookie.IsEssential);
+        Assert.Equal(SameSiteMode.Strict, prodOptions.Cookie.SameSite);
+        Assert.Equal(CookieSecurePolicy.Always, prodOptions.Cookie.SecurePolicy);
+
+        var devOptions = new Microsoft.AspNetCore.Antiforgery.AntiforgeryOptions();
+        AccpIdentitySecurityPolicy.ConfigureAntiforgeryOptions(devOptions, isDevelopment: true);
+
+        Assert.Equal("ACCP.Antiforgery", devOptions.Cookie.Name);
+        Assert.Equal("/", devOptions.Cookie.Path);
+        Assert.Null(devOptions.Cookie.Domain);
+        Assert.True(devOptions.Cookie.HttpOnly);
+        Assert.True(devOptions.Cookie.IsEssential);
+        Assert.Equal(SameSiteMode.Strict, devOptions.Cookie.SameSite);
+        Assert.Equal(CookieSecurePolicy.SameAsRequest, devOptions.Cookie.SecurePolicy);
+    }
+
     private static string FindRepoFile(params string[] relativeSegments)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
