@@ -1,6 +1,7 @@
 @page "/cases/{Id:guid}"
 @attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "USER")]
 @rendermode InteractiveServer
+@implements IDisposable
 @using System.Security.Claims
 @using ACCP.Application.Cases
 @using ACCP.Application.EvidenceManagement
@@ -12,7 +13,7 @@
 @inject IEvidenceService EvidenceService
 @inject AuthenticationStateProvider AuthenticationStateProvider
 <PageTitle>@DetailsTitle | وَثيق</PageTitle>
-<main dir="rtl" class="case-details">
+<div dir="rtl" class="case-details">
     @if (isLoading)
     {
         <div class="details-loading" role="status"><span class="spinner-border text-primary" aria-hidden="true"></span><h1>جارٍ تحميل تفاصيل الطلب</h1><p>نجهّز المعلومات المتاحة لحسابك.</p></div>
@@ -33,8 +34,11 @@
     {
         <header class="details-header">
             <div>
-                <a href="/cases" class="back-link"><span aria-hidden="true">→</span> طلباتي وبلاغاتي</a>
-                <span class="details-kicker">@DetailsTitle</span>
+                <nav class="details-breadcrumb" aria-label="مسار التنقل">
+                    <a href="/cases" class="back-link"><span aria-hidden="true">→</span> طلباتي وبلاغاتي</a>
+                    <span class="details-breadcrumb-sep" aria-hidden="true">/</span>
+                    <span class="details-kicker">@DetailsTitle</span>
+                </nav>
                 <h1>@cyberCase.Title</h1>
                 <div class="details-reference"><span>رقم الطلب / البلاغ</span><bdi>@cyberCase.CaseNumber</bdi></div>
             </div>
@@ -73,7 +77,7 @@
         <div id="case-overview" class="details-overview">
             <section class="card details-panel description-panel">
                 <div class="card-header"><h2>وصف المشكلة</h2><span class="section-subtitle">التفاصيل المسجّلة في الطلب أو البلاغ</span></div>
-                <div class="card-body"><div class="incident-description" dir="auto">@cyberCase.Description</div></div>
+                <div class="card-body"><div class="incident-description" dir="auto">@FormatCaseDescription(cyberCase.Description, IsFormalReport)</div></div>
             </section>
             <section class="card details-panel metadata-panel">
                 <div class="card-header"><h2>معلومات المتابعة</h2></div>
@@ -92,16 +96,30 @@
         @if (IsFormalReport)
         {
         <section id="case-conversation" class="card details-panel conversation-panel mb-4">
-            <div class="card-header"><h2>المحادثة مع الموظف</h2><span class="section-subtitle">الرسائل المرتبطة بهذا البلاغ</span></div>
+            <div class="card-header d-flex justify-content-between align-items-center gap-2">
+                <div>
+                    <h2>المحادثة المباشرة مع الموظف</h2>
+                    <span class="section-subtitle">الرسائل المرتبطة بهذا البلاغ</span>
+                </div>
+                <button type="button"
+                        class="btn btn-sm btn-outline-secondary"
+                        disabled="@isRefreshingMessages"
+                        @onclick="RefreshCaseQuietlyAsync">
+                    @(isRefreshingMessages ? "جارٍ التحديث..." : "تحديث الرسائل")
+                </button>
+            </div>
             <div class="card-body">
                 @if (!cyberCase.AssignedOfficerId.HasValue)
                 {
                     <div class="alert alert-info mb-0">
-                        لم يتم تعيين موظف للقضية بعد. ستتاح المحادثة بعد استلام موظف للقضية.
+                        تم إيقاف المساعد الآلي لهذه المحادثة. لم يتم تعيين موظف للقضية بعد؛ ستُفتح المحادثة المباشرة تلقائيًا فور استلام الموظف للبلاغ.
                     </div>
                 }
                 else
                 {
+                    <div class="alert alert-success py-2 px-3 mb-3">
+                        <strong>استلم الموظف المختص بلاغك وتوقف المساعد الآلي لهذه المحادثة</strong> — يمكنك التحدث مباشرة مع الموظف هنا.
+                    </div>
                     <div class="case-message-list" role="region" aria-label="سجل الرسائل مع الموظف" tabindex="0">
                         @if (cyberCase.Messages.Count == 0)
                         {
@@ -577,7 +595,7 @@
     </div>
 </section>
     }
-</main>
+</div>
 @code {
     private const long MaximumFileSize = 10 * 1024 * 1024;
     [Parameter]
@@ -596,6 +614,25 @@
         CasePath.FormalReport => "بلاغ رسمي",
         _ => "غير محدد"
     };
+    private static string FormatCaseDescription(string? description, bool isFormalReport)
+    {
+        if (string.IsNullOrWhiteSpace(description))
+            return string.Empty;
+
+        if (!isFormalReport)
+            return description;
+
+        const string draftDisclaimer = "مسودة أولية أُعدّت من المعلومات التي ذكرها المبلّغ في هذه المحادثة، وتحتاج مراجعته وتصحيحه قبل التقديم.";
+        if (description.StartsWith(draftDisclaimer, StringComparison.Ordinal))
+        {
+            var body = description[draftDisclaimer.Length..].TrimStart('\r', '\n', ' ');
+            return string.IsNullOrWhiteSpace(body)
+                ? "ملخص الواقعة المُقدَّم بعد مراجعة المبلّغ وموافقته الصريحة."
+                : "ملخص الواقعة المُقدَّم بعد مراجعة المبلّغ وموافقته الصريحة:\n" + body;
+        }
+
+        return description;
+    }
     private IBrowserFile? selectedFile;
     private Guid reporterId;
     private string reporterEmail = string.Empty;
@@ -605,6 +642,10 @@
     private bool isLoading = true;
     private bool isUploading;
     private bool isSendingMessage;
+    private bool isRefreshingMessages;
+    private bool disposed;
+    private bool pollingStarted;
+    private readonly CancellationTokenSource pollingCts = new();
     private Guid? pendingEvidenceDisclosureId;
 private bool evidenceDisclosureConsentConfirmed;
 private bool isDisclosingEvidence;
@@ -640,6 +681,68 @@ private bool isUploadingRevision;
         }
         await LoadCurrentUser();
         await LoadCase();
+        StartPollingIfNeeded();
+    }
+
+    private void StartPollingIfNeeded()
+    {
+        if (pollingStarted || disposed)
+            return;
+
+        pollingStarted = true;
+        _ = PollCaseLoopAsync(pollingCts.Token);
+    }
+
+    private async Task PollCaseLoopAsync(CancellationToken token)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(4));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(token))
+            {
+                if (!disposed && IsFormalReport && !isLoading && !isSendingMessage)
+                {
+                    await InvokeAsync(RefreshCaseQuietlyAsync);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+    }
+
+    private async Task RefreshCaseQuietlyAsync()
+    {
+        if (disposed || isRefreshingMessages || reporterId == Guid.Empty)
+            return;
+
+        isRefreshingMessages = true;
+        try
+        {
+            var latest = await CaseService.GetByIdForReporterAsync(Id, reporterId);
+            if (latest is not null && !disposed)
+            {
+                cyberCase = latest;
+                StateHasChanged();
+            }
+        }
+        catch
+        {
+        }
+        finally
+        {
+            isRefreshingMessages = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        if (disposed)
+            return;
+
+        disposed = true;
+        pollingCts.Cancel();
+        pollingCts.Dispose();
     }
     private async Task LoadCurrentUser()
     {
@@ -1081,7 +1184,8 @@ private static string GetEvidenceTypeText(EvidenceType evidenceType)
             "AccountHacking" => "اختراق حساب",
             "IdentityTheft" => "انتحال شخصية",
             "Threat" => "تهديد إلكتروني",
-            _ => "أخرى"
+            "Other" => "أخرى",
+            _ => string.IsNullOrWhiteSpace(incidentType) ? "أخرى" : incidentType
         };
     }
     private static string GetSeverityText(SeverityLevel severityLevel)

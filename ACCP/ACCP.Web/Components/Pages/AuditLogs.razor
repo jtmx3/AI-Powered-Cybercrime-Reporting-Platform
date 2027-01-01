@@ -11,7 +11,7 @@
 
 <PageTitle>سجل التدقيق الأمني | وَثيق</PageTitle>
 
-<main dir="rtl" class="wathiq-page audit-logs-page">
+<div dir="rtl" class="wathiq-page audit-logs-page">
     <header class="wathiq-page-header">
         <div>
             <span class="eyebrow">إدارة النظام</span>
@@ -214,14 +214,20 @@
                                             </span>
                                         </td>
 
-                                        <td>
+                                        <td class="audit-actor-cell">
                                             <div>
-                                                @(isReporterLog
-                                                    ? "المشتكي"
-                                                    : string.IsNullOrWhiteSpace(
-                                                        auditLog.ActorEmail)
-                                                        ? "غير محدد"
-                                                        : auditLog.ActorEmail)
+                                                @if (isReporterLog)
+                                                {
+                                                    <span>المشتكي</span>
+                                                }
+                                                else if (string.IsNullOrWhiteSpace(auditLog.ActorEmail))
+                                                {
+                                                    <span>غير محدد</span>
+                                                }
+                                                else
+                                                {
+                                                    <bdi dir="ltr" class="audit-actor-email">@auditLog.ActorEmail</bdi>
+                                                }
                                             </div>
 
                                             <small class="text-muted">
@@ -289,7 +295,7 @@
             </section>
         }
     }
-</main>
+</div>
 
 @code {
     private IReadOnlyList<AuditLog> auditLogs = [];
@@ -397,27 +403,39 @@
     private static string GetActionText(
         AuditAction action)
     {
-        return action.ToString() switch
+        return action switch
         {
-            "UserLoggedIn" => "تسجيل دخول ناجح",
-            "UserLoginFailed" => "محاولة دخول فاشلة",
-            "UserLoggedOut" => "تسجيل خروج",
-            "CaseCreated" => "إنشاء قضية",
-            "CaseAssigned" => "تعيين موظف",
-            "CaseStatusChanged" => "تغيير حالة القضية",
-            "InternalNoteAdded" => "إضافة ملاحظة داخلية",
-            "CaseMessageSent" => "إرسال رسالة",
-            "ReporterIdentityDisclosed" => "عملية مسجلة",
-            "EvidenceUploaded" => "رفع دليل",
-            "EvidenceDisclosureGranted" => "السماح بعرض الدليل",
-            "EvidenceRevisionUploaded" => "رفع نسخة جديدة من الدليل",
-            "EvidenceViewed" => "عرض دليل",
-            "AccessDenied" => "محاولة وصول مرفوضة",
-            "AccountCreated" => "إنشاء حساب",
-            "UserRoleChanged" => "تغيير دور مستخدم",
-            "AccountActivated" => "تفعيل حساب",
-            "AccountDeactivated" => "تعطيل حساب",
-            _ => action.ToString()
+            AuditAction.UserLoggedIn => "تسجيل دخول ناجح",
+            AuditAction.UserLoginFailed => "محاولة دخول فاشلة",
+            AuditAction.UserLoggedOut => "تسجيل خروج",
+            AuditAction.CaseCreated => "إنشاء قضية",
+            AuditAction.CaseAssigned => "تعيين موظف",
+            AuditAction.CaseStatusChanged => "تغيير حالة القضية",
+            AuditAction.InternalNoteAdded => "إضافة ملاحظة داخلية",
+            AuditAction.CaseMessageSent => "إرسال رسالة",
+            AuditAction.CaseStaffRequestCreated => "إنشاء طلب إسناد أو تحويل",
+            AuditAction.CaseStaffRequestApproved => "الموافقة على طلب إسناد أو تحويل",
+            AuditAction.CaseStaffRequestRejected => "رفض طلب إسناد أو تحويل",
+            AuditAction.CaseStaffRequestCancelled => "إلغاء طلب إسناد أو تحويل",
+            AuditAction.CaseCollaboratorAdded => "إضافة موظف مشارك",
+            AuditAction.ReporterIdentityDisclosed => "عملية مسجلة",
+            AuditAction.CaseAssignmentTransferred => "تحويل استلام القضية",
+            AuditAction.CaseCollaboratorRemoved => "إزالة موظف مشارك",
+            AuditAction.EvidenceUploaded => "رفع دليل",
+            AuditAction.EvidenceDisclosureGranted => "السماح بعرض الدليل",
+            AuditAction.EvidenceRevisionUploaded => "رفع نسخة جديدة من الدليل",
+            AuditAction.EvidenceViewed => "عرض دليل",
+            AuditAction.AccessDenied => "محاولة وصول مرفوضة",
+            AuditAction.AccountCreated => "إنشاء حساب",
+            AuditAction.UserRoleChanged => "تغيير دور مستخدم",
+            AuditAction.AccountActivated => "تفعيل حساب",
+            AuditAction.AccountDeactivated => "تعطيل حساب",
+            AuditAction.AccountPasswordReset => "إعادة تعيين كلمة المرور",
+            AuditAction.AccountEmailChanged => "تغيير البريد الإلكتروني",
+            AuditAction.TwoFactorEnabled => "تفعيل المصادقة الثنائية",
+            AuditAction.TwoFactorRecoveryCodesRegenerated => "تجديد رموز الاسترداد",
+            AuditAction.TwoFactorDisabled => "إعادة ضبط المصادقة الثنائية",
+            _ => "عملية مسجلة"
         };
     }
 
@@ -441,9 +459,12 @@
             "CyberCase" => "قضية",
             "CaseMessage" => "رسالة",
             "CaseNote" => "ملاحظة داخلية",
+            "CaseStaffRequest" => "طلب إسناد/تحويل",
             "Evidence" => "دليل",
             "EvidenceRevision" => "نسخة دليل",
             "ApplicationUser" => "حساب مستخدم",
+            "IntakeConversation" => "محادثة توثيق",
+            "UserNotification" => "إشعار",
             _ => entityType
         };
     }

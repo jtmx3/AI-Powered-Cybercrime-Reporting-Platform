@@ -213,7 +213,7 @@
                                                 <button type="button" class="btn btn-sm btn-outline-primary"
                                                         disabled="@isBusy" @onclick="() => RequestEmailChange(employee)">تغيير البريد</button>
                                                 <button type="button" class="btn btn-sm btn-outline-secondary"
-                                                        disabled="@isBusy" @onclick="() => RequestPasswordReset(employee)">تعيين باس جديد</button>
+                                                        disabled="@isBusy" @onclick="() => RequestPasswordReset(employee)">تعيين كلمة مرور جديدة</button>
                                                 <button type="button" class="btn btn-sm @(employee.IsActive ? "btn-outline-danger" : "btn-outline-success")"
                                                         disabled="@isBusy" @onclick="() => RequestChange(employee)">
                                                     @(employee.IsActive ? "تعطيل" : "تفعيل")

@@ -446,6 +446,17 @@ else
                     });
                 }
 
+                // انتقال محادثة الاستقبال المرتبطة بهذا البلاغ فقط إلى حالة الموظف الفعّال،
+                // مما يوقف المساعد الآلي لهذه المحادثة دون التأثير على أي مشتكٍ آخر.
+                await _dbContext.IntakeConversations
+                    .Where(conv =>
+                        conv.CyberCaseId == id &&
+                        conv.Status != IntakeConversationStatus.OfficerActive &&
+                        conv.Status != IntakeConversationStatus.Closed)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(conv => conv.Status, IntakeConversationStatus.OfficerActive)
+                        .SetProperty(conv => conv.UpdatedAtUtc, assignedAtUtc), ct);
+
                 // Both services use the same scoped DbContext, so their saves
                 // remain inside this transaction until all three operations succeed.
                 await _auditService.WriteAsync(new AuditLogRequest
@@ -457,7 +468,7 @@ else
                     CyberCaseId = id,
                     EntityType = nameof(CyberCase),
                     EntityId = id,
-                    Description = "تم استلام القضية وتعيين الموظف المسؤول عنها.",
+                    Description = "تم استلام القضية وتعيين الموظف المسؤول عنها وإيقاف المساعد الآلي لهذه المحادثة.",
                     IsSuccessful = true
                 });
 
@@ -468,7 +479,7 @@ else
                         id,
                         NotificationType.CaseAssigned,
                         "تم استلام القضية",
-                        "تم تعيين موظف مختص لمتابعة إحدى قضاياك.");
+                        "تم استلام بلاغك من قِبل الموظف المختص وإيقاف المساعد الآلي لهذه المحادثة. يمكنك فتح البلاغ والتحدث مباشرة مع الموظف الآن.");
                 }
 
                 await _dbContext.SaveChangesAsync(ct);

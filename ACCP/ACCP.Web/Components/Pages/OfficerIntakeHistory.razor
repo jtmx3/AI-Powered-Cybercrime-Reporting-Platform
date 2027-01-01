@@ -5,6 +5,8 @@
 @using Microsoft.AspNetCore.Components
 @using Microsoft.Extensions.Logging
 @using ACCP.Application.Chat
+@using ACCP.Domain.Entities
+@using ACCP.Domain.Enums
 @implements IDisposable
 
 @inject IStaffIntakeHistoryService IntakeHistoryService
@@ -12,16 +14,16 @@
 
 <section class="card shadow-sm mb-4"
          dir="rtl"
-         aria-label="سجل المحادثة المرتبط بالبلاغ">
+         aria-label="التقرير التفصيلي وسجل المحادثة المرتبط بالبلاغ">
 
     <div class="card-header d-flex justify-content-between align-items-center gap-2">
-        <span>سجل المحادثة المرتبط بالبلاغ</span>
+        <span>التقرير التفصيلي للبلاغ وسجل المحادثة</span>
 
         <button type="button"
                 class="btn btn-sm btn-outline-secondary"
                 disabled="@loading"
                 @onclick="Reload">
-            تحديث السجل
+            تحديث التقرير
         </button>
     </div>
 
@@ -29,7 +31,7 @@
         @if (loading)
         {
             <p class="text-muted mb-0" role="status">
-                جارٍ تحميل سجل المحادثة…
+                جارٍ تحميل التقرير التفصيلي وسجل المحادثة…
             </p>
         }
         else if (!string.IsNullOrWhiteSpace(error))
@@ -46,11 +48,159 @@
         }
         else
         {
+            @if (history.DetailedReport is { } report)
+            {
+                <div class="border rounded p-3 mb-4 bg-white" data-testid="officer-detailed-report">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 pb-2 border-bottom">
+                        <div>
+                            <h2 class="h5 mb-1">التقرير التفصيلي للبلاغ (للموظف المختص)</h2>
+                            <small class="text-muted">
+                                وقت الموافقة الصريحة بالتوقيت العالمي UTC:
+                                @history.ConsentAtUtc.ToString("yyyy-MM-dd HH:mm")
+                            </small>
+                        </div>
+                        <div class="d-flex flex-wrap gap-2">
+                            <span class="badge @GetSeverityBadgeClass(report.SeverityLevel)">
+                                الخطورة: @GetSeverityLabel(report.SeverityLevel)
+                            </span>
+                            <span class="badge @(report.ConversationStatus == IntakeConversationStatus.OfficerActive ? "bg-success" : "bg-warning text-dark")">
+                                @(report.ConversationStatus == IntakeConversationStatus.OfficerActive
+                                    ? "المساعد الآلي متوقف — الموظف مستلم ومباشر للشات"
+                                    : "المساعد الآلي متوقف — بانتظار استلام الموظف")
+                            </span>
+                        </div>
+                    </div>
+
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-4">
+                            <div class="small text-muted">نوع الواقعة</div>
+                            <div class="fw-semibold">@GetIncidentTypeLabel(report.IncidentType)</div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="small text-muted">المنصات / التطبيقات المذكورة</div>
+                            <div class="fw-semibold">
+                                @(report.Platforms.Count > 0 ? string.Join("، ", report.Platforms) : "غير مذكورة صراحةً")
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="small text-muted">عدد رسائل الاستقبال / الأدلة المرفقة</div>
+                            <div class="fw-semibold">@report.IntakeMessageCount رسالة — @report.CopiedEvidenceCount دليل</div>
+                        </div>
+
+                        <div class="col-md-4">
+                            <div class="small text-muted">الخطر الجسدي المباشر</div>
+                            <div class="fw-semibold @(report.IsImmediatePhysicalDanger ? "text-danger" : string.Empty)">
+                                @(report.IsImmediatePhysicalDanger ? "نعم — أولوية فورية (911)" : "لا يوجد مؤشر خطر جسدي مباشر")
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="small text-muted">وضع المشتكي (قاصر / أمان)</div>
+                            <div class="fw-semibold @(report.IsMinor ? "text-danger" : string.Empty)">
+                                @(report.IsMinor
+                                    ? (report.ReporterAge.HasValue ? $"قاصر (العمر المذكور: {report.ReporterAge.Value})" : "قاصر")
+                                    : (report.ReporterAge.HasValue ? $"بالغ (العمر المذكور: {report.ReporterAge.Value})" : "غير محدد"))
+                                @(report.IsInSafePlace == true ? " — في مكان آمن" : report.IsInSafePlace == false ? " — غير آمن" : string.Empty)
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="small text-muted">حالة استمرار التهديد</div>
+                            <div class="fw-semibold">
+                                @(report.IsThreatOngoing == true ? "مستمر" : report.IsThreatOngoing == false ? "متوقف حاليًا" : "غير محدد")
+                            </div>
+                        </div>
+
+                        @if (!string.IsNullOrWhiteSpace(report.DemandedAmount) ||
+                             !string.IsNullOrWhiteSpace(report.TransferredAmount) ||
+                             !string.IsNullOrWhiteSpace(report.AdditionalDemandedAmount) ||
+                             report.HasPaidMoney.HasValue)
+                        {
+                            <div class="col-md-6">
+                                <div class="small text-muted">التفاصيل المالية</div>
+                                <div class="fw-semibold">
+                                    @if (!string.IsNullOrWhiteSpace(report.TransferredAmount))
+                                    {
+                                        <span>محوّل: @report.TransferredAmount </span>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(report.DemandedAmount))
+                                    {
+                                        <span>مطلوب: @report.DemandedAmount </span>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(report.AdditionalDemandedAmount))
+                                    {
+                                        <span>طلب إضافي: @report.AdditionalDemandedAmount </span>
+                                    }
+                                    @if (report.HasPaidMoney.HasValue)
+                                    {
+                                        <span>(@(report.HasPaidMoney.Value ? "تم الدفع/التحويل" : "لم يدفع"))</span>
+                                    }
+                                </div>
+                            </div>
+                        }
+
+                        <div class="col-md-6">
+                            <div class="small text-muted">مؤشرات تقنية وحماية</div>
+                            <div class="d-flex flex-wrap gap-1 mt-1">
+                                @if (report.HasIntimateImageMention)
+                                {
+                                    <span class="badge bg-danger">تهديد بصور خاصة</span>
+                                }
+                                @if (report.IsAiModifiedImage)
+                                {
+                                    <span class="badge bg-danger">صور معدّلة بالذكاء الاصطناعي (وفق الإفادة)</span>
+                                }
+                                @if (report.HasSensitiveMediaWithheld)
+                                {
+                                    <span class="badge bg-dark">تم حجب مرفق حساس احترازيًا</span>
+                                }
+                                @if (report.HasSharedOtp)
+                                {
+                                    <span class="badge bg-warning text-dark">مشاركة رمز OTP</span>
+                                }
+                                @if (report.MentionsCredentialRequest)
+                                {
+                                    <span class="badge bg-warning text-dark">طلب كلمة مرور/بيانات دخول</span>
+                                }
+                                @if (report.HasBankAccountFrozen)
+                                {
+                                    <span class="badge bg-info text-dark">الحساب البنكي مجمّد/موقوف</span>
+                                }
+                                @if (report.HasSavedEvidence == true)
+                                {
+                                    <span class="badge bg-success">أفاد بوجود لقطات/أدلة محفوظة</span>
+                                }
+                                @if (!report.HasIntimateImageMention && !report.IsAiModifiedImage && !report.HasSensitiveMediaWithheld &&
+                                     !report.HasSharedOtp && !report.MentionsCredentialRequest && !report.HasBankAccountFrozen && report.HasSavedEvidence != true)
+                                {
+                                    <span class="text-muted small">لا توجد مؤشرات إضافية خاصة</span>
+                                }
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <div class="small text-muted mb-1">الملخص التنفيذي للواقعة (محجوب البيانات الحساسة آليًا)</div>
+                        <div class="border rounded p-3 bg-light" style="white-space: pre-wrap; overflow-wrap: anywhere;">@report.ExecutiveSummary</div>
+                    </div>
+
+                    @if (report.OfficerGuidanceNotes.Count > 0)
+                    {
+                        <div class="border rounded p-3 bg-light">
+                            <div class="fw-semibold mb-2">ملاحظات وتنبيهات إجرائية للموظف:</div>
+                            <ul class="mb-0 pe-3">
+                                @foreach (var note in report.OfficerGuidanceNotes)
+                                {
+                                    <li class="mb-1">@note</li>
+                                }
+                            </ul>
+                        </div>
+                    }
+                </div>
+            }
+
             <div class="alert alert-info">
                 هذا سجل المحادثة الذي شاركه المشتكي عند تقديم البلاغ؛
                 أُخفيت منه أرقام الهواتف والبريد والمعرّفات الحساسة آليًا.
-                تابع التواصل معه من قسم رسائل القضية الموجود
-                في هذه الصفحة.
+                تابع التواصل المباشر معه من قسم <strong>المحادثة مع المشتكي</strong> في هذه الصفحة.
             </div>
 
             @if (history.Assessment is not null)
@@ -198,6 +348,37 @@
                 loading = false;
         }
     }
+
+    private static string GetSeverityBadgeClass(SeverityLevel severity) =>
+        severity switch
+        {
+            SeverityLevel.Critical => "bg-danger",
+            SeverityLevel.High => "bg-warning text-dark",
+            SeverityLevel.Medium => "bg-primary",
+            _ => "bg-secondary"
+        };
+
+    private static string GetSeverityLabel(SeverityLevel severity) =>
+        severity switch
+        {
+            SeverityLevel.Low => "منخفضة",
+            SeverityLevel.Medium => "متوسطة",
+            SeverityLevel.High => "مرتفعة",
+            SeverityLevel.Critical => "حرجة",
+            _ => "غير محددة"
+        };
+
+    private static string GetIncidentTypeLabel(string incidentType) =>
+        incidentType switch
+        {
+            "Blackmail" => "ابتزاز إلكتروني",
+            "Fraud" => "احتيال مالي",
+            "AccountHacking" => "اختراق حساب",
+            "IdentityTheft" => "انتحال شخصية",
+            "Threat" => "تهديد إلكتروني",
+            "Other" => "أخرى",
+            _ => string.IsNullOrWhiteSpace(incidentType) ? "غير محدد" : incidentType
+        };
 
     public void Dispose()
     {

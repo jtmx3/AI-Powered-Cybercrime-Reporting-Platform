@@ -20,6 +20,7 @@ public sealed class OllamaAssistantOptions
     // can complete without stalling intake indefinitely.
     public int TimeoutSeconds { get; set; } = 30;
     public int VisionTimeoutSeconds { get; set; } = 45;
+    public int NumPredict { get; set; } = 192;
 
     public bool HasSecureEndpoint
     {
@@ -156,13 +157,14 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
                 turn.Content));
         }
 
+        var boundedNumPredict = Math.Clamp(_options.NumPredict, 64, 512);
         var request = new OllamaChatRequest(
             _options.Model,
             messages,
             Stream: false,
             Format: "json",
             Think: false,
-            Options: new OllamaGenerationOptions(Temperature: 0.2, NumPredict: 192));
+            Options: new OllamaGenerationOptions(Temperature: 0.2, NumPredict: boundedNumPredict));
 
         var result = await SendChatRequestAsync(endpoint, request, cancellationToken);
         return ParseFinalResponse(result);

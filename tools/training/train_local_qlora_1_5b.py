@@ -49,23 +49,44 @@ def build_encoded_samples(tokenizer, jsonl_file: Path, max_len: int = 384, max_s
 
     raw_rows = [json.loads(line) for line in jsonl_file.read_text(encoding="utf-8").splitlines() if line.strip()]
     if max_samples > 0 and len(raw_rows) > max_samples:
-        # Stratified round-robin selection across scenario families so every family is covered evenly.
-        by_family: dict[str, list[dict]] = {}
+        # Two-level stratified round-robin: balance across ALL categories first,
+        # and within each category cycle across its distinct scenario families.
+        by_cat_fam: dict[str, dict[str, list[dict]]] = {}
         for row in raw_rows:
-            by_family.setdefault(row.get("family", row.get("category", "default")), []).append(row)
+            cat = row.get("category", "default")
+            fam = row.get("family", cat)
+            by_cat_fam.setdefault(cat, {}).setdefault(fam, []).append(row)
+
+        cat_queues: dict[str, list[dict]] = {}
+        for cat, fam_map in by_cat_fam.items():
+            q: list[dict] = []
+            fam_keys = list(fam_map.keys())
+            f_idx = 0
+            while True:
+                progressed = False
+                for fk in fam_keys:
+                    bucket = fam_map[fk]
+                    if f_idx < len(bucket):
+                        q.append(bucket[f_idx])
+                        progressed = True
+                if not progressed:
+                    break
+                f_idx += 1
+            cat_queues[cat] = q
+
         selected: list[dict] = []
-        fam_keys = list(by_family.keys())
-        idx = 0
+        cat_keys = list(cat_queues.keys())
+        c_idx = 0
         while len(selected) < max_samples:
             progressed = False
-            for k in fam_keys:
-                bucket = by_family[k]
-                if idx < len(bucket) and len(selected) < max_samples:
-                    selected.append(bucket[idx])
+            for ck in cat_keys:
+                q = cat_queues[ck]
+                if c_idx < len(q) and len(selected) < max_samples:
+                    selected.append(q[c_idx])
                     progressed = True
             if not progressed:
                 break
-            idx += 1
+            c_idx += 1
         raw_rows = selected
 
     samples = []
@@ -128,7 +149,8 @@ def main() -> None:
     parser.add_argument("--lr", type=float, default=1.5e-4)
     parser.add_argument("--rank", type=int, default=16)
     parser.add_argument("--max-len", type=int, default=384)
-    parser.add_argument("--max-train-samples", type=int, default=0, help="0 = use all; >0 = stratified balanced cap across all families")
+    parser.add_argument("--max-train-samples", type=int, default=0, help="0 = use all; >0 = stratified balanced cap across all categories/families")
+    parser.add_argument("--max-val-samples", type=int, default=0, help="0 = use all; >0 = stratified balanced cap across all categories/families")
     parser.add_argument("--patience", type=int, default=1)
     args = parser.parse_args()
 
@@ -152,7 +174,7 @@ def main() -> None:
         tokenizer.pad_token = tokenizer.eos_token
 
     train_samples = build_encoded_samples(tokenizer, Path(args.train_file), max_len=args.max_len, max_samples=args.max_train_samples)
-    val_samples = build_encoded_samples(tokenizer, Path(args.val_file), max_len=args.max_len)
+    val_samples = build_encoded_samples(tokenizer, Path(args.val_file), max_len=args.max_len, max_samples=args.max_val_samples)
     print(f"Encoded train={len(train_samples)}, val={len(val_samples)} (all assistant turns masked cleanly)", flush=True)
 
     bnb_config = BitsAndBytesConfig(

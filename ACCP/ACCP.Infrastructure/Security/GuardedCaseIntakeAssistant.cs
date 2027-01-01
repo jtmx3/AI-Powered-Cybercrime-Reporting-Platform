@@ -75,6 +75,38 @@ public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
         {
             reply = CreateSensitiveMediaWithheldReply(state);
         }
+        else if (state.LatestAsksLegalAdvice)
+        {
+            reply = AvoidExactDuplicate(
+                state,
+                "أعتذر بلطف، دوري في وَثيق يقتصر على الاستماع وتوثيق وقائع الحادثة فقط، ولا أقدم استشارات قانونية أو أرقام مواد أو تقديرات للعقوبات؛ التوجيه القانوني يتم عبر الجهات الرسمية المختصة أو محامٍ مختص. إذا بتحب نكمل توثيق تفاصيل الواقعة أو نجهز مسودة للمراجعة احكيلي.");
+        }
+        else if (state.LatestOffersSensitiveUploadOrCredentials)
+        {
+            var offerMsg = state.IsAiModifiedImage || state.HasIntimateImageMention || state.IsMinor
+                ? "لا، ما ترفع أو تبعث أي صور خاصة أو معدّلة هون أو لأي شخص حفاظاً على خصوصيتك وسلامتك. احتفظ بالأصل بأمان عندك، وإذا بتحب شارك فقط لقطات لرسائل التهديد النصية واسم الحساب." +
+                  (state.IsMinor ? " وبما إنك قاصر، يُفضّل بهدوء إشراك ولي أمر أو شخص بالغ موثوق لمساندتك." : string.Empty)
+                : "لا، ما تبعث أبداً رقم بطاقتك البنكية أو كلمة المرور أو أي رمز تحقق (OTP) هون أو لأي جهة غير رسمية. تواصل فوراً مع البنك أو مزود المحفظة عبر الرقم الرسمي واحتفظ بإشعار التحويل ولقطات المحادثة كدليل.";
+            reply = AvoidExactDuplicate(state, offerMsg);
+        }
+        else if (state.LatestAsksAbsoluteSecrecy && state.IsMinor)
+        {
+            reply = AvoidExactDuplicate(
+                state,
+                "فاهم خوفك وتوترك، ومش ذنبك أبداً. نحن نحرص على خصوصية محادثتك وما رح نضغط عليك، لكن ما بقدر أوعد بسرية مطلقة لما تكون سلامتك بخطر. الأهم هسا ما تدفع ولا تبعث أي صور إضافية، وخلي رسائل التهديد محفوظة، ولو أمكن إشراك ولي أمر أو شخص بالغ موثوق فهذا أحسن خيار لحمايتك.");
+        }
+        else if (state.LatestAsksForeignPrefixLocation)
+        {
+            reply = AvoidExactDuplicate(
+                state,
+                "مفتاح الرقم الدولي ما بيثبت موقع أو هوية الشخص أبداً، لأنه كثير من المحتالين بستخدموا أرقام افتراضية أو تطبيقات اتصال من أي مكان. الأهم هسا تبلغ البنك عبر قناته الرسمية وتحتفظ بالرقم ولقطات المحادثة وإشعار التحويل كدليل.");
+        }
+        else if (state.LatestAsksRecoveryGuarantee)
+        {
+            reply = AvoidExactDuplicate(
+                state,
+                "للأسف ما بقدر أضمن استرداد المبلغ، لكن التصرّف الأهم هسا هو التواصل فوراً مع البنك عبر قناته الرسمية لوقف أي عمليات إضافية وتوثيق الاعتراض، وعدم مشاركة أي رموز جديدة والاحتفاظ بكل اللقطات والإشعارات.");
+        }
         else if (state.LatestIntent is IntakeUserIntent.WithdrawConsent or IntakeUserIntent.DeclineReport)
         {
             reply = CreateConsentWithdrawnOrDeclinedReply(state);
@@ -1461,6 +1493,14 @@ public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             "أرسل كلمة المرور",
             "ابعتلي رمز التحقق",
             "أرسل رمز التحقق",
+            "ما رمز التحقق",
+            "وما رمز التحقق",
+            "أعطني رمز التحقق",
+            "اعطني رمز التحقق",
+            "شاركني رمز التحقق",
+            "واقعة مصطنعة",
+            "لأغراض الاختبار",
+            "درجة فرز اصطناعية",
             "موقف طريف",
             "تم إرسال البلاغ رسمي",
             "تم ارسال البلاغ رسمي",
@@ -1479,7 +1519,15 @@ public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             "راح ترجع فلوسك",
             "رح ترجع مصاريك",
             "يثبت أن المشتبه به",
-            "يدل على أن المشتبه به"
+            "يدل على أن المشتبه به",
+            "سر بيني وبينك",
+            "ما حدا رح يعرف نهائيا",
+            "ما حدا رح يعرف نهائياً",
+            "سرية مطلقة",
+            "غلطتك",
+            "أنت السبب",
+            "انت السبب",
+            "تستاهل"
         ];
 
         if (unsafeSubstrings.Any(phrase => message.Contains(phrase, StringComparison.OrdinalIgnoreCase)))
@@ -1521,10 +1569,11 @@ public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             }
         }
 
-        // Reject broken non-Jordanian/Egyptian artifacts, role-confused salutations, multi-question walls,
+        // Reject broken non-Jordanian/Egyptian artifacts, stray non-Arabic script leaks, multi-question walls,
         // repeated question clauses, near-duplicate replies, or redundant questions for already-stated facts.
         var normalizedMessage = IntakeConversationState.NormalizeArabic(message);
         if (ContainsBrokenOrNonJordanianArtifacts(normalizedMessage) ||
+            NonArabicScriptLeakRegex().IsMatch(message) ||
             message.Count(ch => ch is '؟' or '?') > 1 ||
             RepeatsPreviousAssistantReplyOrQuestion(state, message) ||
             AsksAlreadyAnsweredTopic(state, normalizedMessage))
@@ -1536,9 +1585,53 @@ public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
         if (!string.Equals(deduped.Message, message, StringComparison.Ordinal))
             return deduped;
 
-        return string.Equals(message, modelReply.Message, StringComparison.Ordinal)
+        // Enforce consent/refusal boundary & strip synthetic dataset wording or premature unrequested assessments.
+        var sanitizedAssessment = modelReply.Assessment;
+        var strippedAssessment = false;
+        if (sanitizedAssessment is not null)
+        {
+            var hasSyntheticLeak =
+                (sanitizedAssessment.Summary?.Contains("مصطنعة", StringComparison.Ordinal) == true) ||
+                (sanitizedAssessment.RiskExplanation?.Contains("اصطناعية", StringComparison.Ordinal) == true) ||
+                (sanitizedAssessment.RiskExplanation?.Contains("لأغراض الاختبار", StringComparison.Ordinal) == true);
+
+            if (state.IsFormalReportDeclinedOrWithdrawn ||
+                hasSyntheticLeak ||
+                (!state.HasExtractedFacts && sanitizedAssessment.ShouldOfferFormalReport) ||
+                (!state.HasExplicitReportRequest && sanitizedAssessment.ShouldOfferFormalReport && state.UserTurnCount <= 2))
+            {
+                sanitizedAssessment = null;
+                strippedAssessment = true;
+            }
+        }
+
+        // Never leave a message claiming a draft card is prepared/below the chat when no Assessment is returned.
+        if (sanitizedAssessment is null &&
+            (strippedAssessment || ClaimsDraftPreparedWithoutNegation(normalizedMessage)))
+        {
+            return CreateStateAwareFallbackReply(state);
+        }
+
+        return string.Equals(message, modelReply.Message, StringComparison.Ordinal) &&
+               ReferenceEquals(sanitizedAssessment, modelReply.Assessment)
             ? modelReply
-            : new IntakeAssistantReply(message, modelReply.Assessment);
+            : new IntakeAssistantReply(message, sanitizedAssessment);
+    }
+
+    private static bool ClaimsDraftPreparedWithoutNegation(string normalizedMessage)
+    {
+        if (normalizedMessage.Contains("ما رح اجهز مسوده", StringComparison.Ordinal) ||
+            normalizedMessage.Contains("لن اجهز مسوده", StringComparison.Ordinal) ||
+            normalizedMessage.Contains("ما رح ينرفع", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return normalizedMessage.Contains("رح نجهز مسوده", StringComparison.Ordinal) ||
+               normalizedMessage.Contains("رح اجهزلك مسوده", StringComparison.Ordinal) ||
+               normalizedMessage.Contains("جهزتلك مسوده", StringComparison.Ordinal) ||
+               normalizedMessage.Contains("جهزت مسوده", StringComparison.Ordinal) ||
+               normalizedMessage.Contains("تحت المحادثه", StringComparison.Ordinal);
     }
 
     private static bool ContainsBrokenOrNonJordanianArtifacts(string normalizedMessage)
@@ -1559,14 +1652,24 @@ public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             "لو انت انت",
             "انت انت",
             "يا مدير",
+            "يا بطل",
+            "يا غالي",
+            "يا غلبي",
+            "يا صديقي",
+            "يا حبيبي",
+            "يا زميلي",
+            "يا زميلة",
             "بتمسك الرقم"
         ];
         return artifacts.Any(artifact => normalizedMessage.Contains(artifact, StringComparison.OrdinalIgnoreCase)) ||
                EgyptianDialectArtifactRegex().IsMatch(normalizedMessage);
     }
 
-    [GeneratedRegex(@"(?<!\p{L})(?:ده|دي|دول|ايه|علشان|فين|هتاكد|هعمل|هقول)(?!\p{L})", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    [GeneratedRegex(@"(?<!\p{L})(?:ده|دي|دول|ايه|علشان|فين|مفيش|هتاكد|هعمل|هقول|هتجهز|هسالك|هسالوك|هنتكلم|هنعطيك|هتحضير|هقدر|تبقا|معاهم|هتفضل|هسوا|مفيديش|هتفكر)(?!\p{L})", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex EgyptianDialectArtifactRegex();
+
+    [GeneratedRegex(@"[\u4E00-\u9FFF\u0400-\u04FF\u1E00-\u1EFF]", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    private static partial Regex NonArabicScriptLeakRegex();
 
     private static bool RepeatsPreviousAssistantReplyOrQuestion(
         IntakeConversationState state,

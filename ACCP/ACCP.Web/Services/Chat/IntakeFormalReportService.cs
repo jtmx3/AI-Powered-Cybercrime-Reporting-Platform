@@ -222,6 +222,7 @@ public sealed class IntakeFormalReportService : IIntakeFormalReportService
 
         CaseRiskAssessment? validated = null;
         IntakeFormalReportDraft? requestedDraft = null;
+        IntakeConversationState? extractedState = null;
         IntakeRiskAssessment? assessment = null;
 
         if (assessmentId is { } selectedAssessmentId)
@@ -273,7 +274,8 @@ public sealed class IntakeFormalReportService : IIntakeFormalReportService
             var history = stored.Select(x => new IntakeChatMessage(
                 x.Role == IntakeMessageRole.Reporter ? IntakeChatRole.User : IntakeChatRole.Assistant,
                 x.Content)).ToArray();
-            requestedDraft = IntakeConversationState.Extract(history).BuildRequestedReportDraft();
+            extractedState = IntakeConversationState.Extract(history);
+            requestedDraft = extractedState.BuildRequestedReportDraft();
             if (requestedDraft is null)
                 throw new InvalidOperationException("لم تعد مسودة البلاغ متاحة. حدّث المحادثة وراجعها من جديد.");
 
@@ -293,11 +295,13 @@ public sealed class IntakeFormalReportService : IIntakeFormalReportService
             CaseNumber = caseNumber,
             ReporterId = reporter.Id,
             Title = validated?.Title ?? requestedDraft!.Title,
-            Description = validated?.Summary ?? requestedDraft!.Summary,
+            Description = FormatSubmittedDescription(validated?.Summary ?? requestedDraft!.Summary),
             IncidentType = validated?.IncidentType ?? requestedDraft!.IncidentType,
 
-            // لا ننشئ درجة خطورة رقمية للبلاغات التي طلبها المستخدم مباشرة.
-            SeverityLevel = validated is null ? SeverityLevel.Medium : SeverityLevel.High,
+            // لا ننشئ درجة خطورة رقمية للبلاغات التي طلبها المستخدم مباشرة، لكن نضبط مستوى الأولوية التشغيلي للموظفين.
+            SeverityLevel = validated is not null
+                ? (validated.RiskPercentage >= 90m ? SeverityLevel.Critical : SeverityLevel.High)
+                : ResolveOperationalSeverity(extractedState),
 
             Status = CaseStatus.New,
             Path = CasePath.FormalReport,
@@ -344,6 +348,50 @@ public sealed class IntakeFormalReportService : IIntakeFormalReportService
             IsRead = false,
             CreatedAtUtc = now
         });
+
+        // إشعار الموظفين الفعّالين بوصول بلاغ جديد في طابور الاستلام دون كشف أي بيانات تعريفية للمشتكي.
+        var officerRoleId = await db.Roles
+            .AsNoTracking()
+            .Where(r => r.Name == IdentityRoles.Officer)
+            .Select(r => (Guid?)r.Id)
+            .FirstOrDefaultAsync(ct);
+
+        if (officerRoleId.HasValue)
+        {
+            var officerUserIds = await db.UserRoles
+                .AsNoTracking()
+                .Where(ur => ur.RoleId == officerRoleId.Value)
+                .Select(ur => ur.UserId)
+                .Distinct()
+                .Take(200)
+                .ToListAsync(ct);
+
+            if (officerUserIds.Count > 0)
+            {
+                var officerAccounts = await db.Users
+                    .AsNoTracking()
+                    .Where(u => officerUserIds.Contains(u.Id) && u.IsActive)
+                    .Select(u => new { u.Id, u.LockoutEnabled, u.LockoutEnd })
+                    .ToListAsync(ct);
+
+                var nowOffset = DateTimeOffset.UtcNow;
+                foreach (var officerAccount in officerAccounts.Where(u =>
+                             !u.LockoutEnabled || u.LockoutEnd is null || u.LockoutEnd <= nowOffset))
+                {
+                    db.UserNotifications.Add(new UserNotification
+                    {
+                        RecipientUserId = officerAccount.Id,
+                        CyberCase = report,
+                        CyberCaseId = report.Id,
+                        Type = NotificationType.General,
+                        Title = "بلاغ جديد بانتظار الاستلام",
+                        Message = $"وصل بلاغ جديد رقم {report.CaseNumber} إلى لوحة الموظفين وهو بانتظار الاستلام.",
+                        IsRead = false,
+                        CreatedAtUtc = now
+                    });
+                }
+            }
+        }
 
         // حفظ البلاغ والموافقة والتدقيق والإشعار ضمن المعاملة نفسها.
         await db.SaveChangesAsync(ct);
@@ -433,6 +481,40 @@ public sealed class IntakeFormalReportService : IIntakeFormalReportService
                        Number: 1205 or 2601 or 2627
                    }
                };
+    }
+
+    private static SeverityLevel ResolveOperationalSeverity(IntakeConversationState? state)
+    {
+        if (state is null)
+            return SeverityLevel.Medium;
+
+        if (state.IsImmediatePhysicalDanger ||
+            (state.IsMinor && (state.HasSexualImageThreat || state.HasIntimateImageMention || state.IsGeneralBlackmailContext)))
+            return SeverityLevel.Critical;
+
+        if (state.HasSexualImageThreat ||
+            state.IsBankOtpFraudContext ||
+            state.IsGeneralBlackmailContext ||
+            state.IsHackingContext)
+            return SeverityLevel.High;
+
+        return SeverityLevel.Medium;
+    }
+
+    private static string FormatSubmittedDescription(string summary)
+    {
+        const string draftDisclaimer =
+            "مسودة أولية أُعدّت من المعلومات التي ذكرها المبلّغ في هذه المحادثة، وتحتاج مراجعته وتصحيحه قبل التقديم.";
+
+        if (!summary.StartsWith(draftDisclaimer, StringComparison.Ordinal))
+        {
+            return summary;
+        }
+
+        var body = summary[draftDisclaimer.Length..].TrimStart('\r', '\n', ' ');
+        return string.IsNullOrWhiteSpace(body)
+            ? "ملخص الواقعة المُقدَّم بعد مراجعة المبلّغ وموافقته الصريحة."
+            : "ملخص الواقعة المُقدَّم بعد مراجعة المبلّغ وموافقته الصريحة:\n" + body;
     }
 
     private static UnauthorizedAccessException NoAccess()

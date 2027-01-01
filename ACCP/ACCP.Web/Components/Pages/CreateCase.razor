@@ -3,10 +3,14 @@
 @rendermode InteractiveServer
 @implements IAsyncDisposable
 
+@using System.Security.Claims
 @using System.Security.Cryptography
+@using ACCP.Application.Cases
 @using ACCP.Application.Chat
 @using ACCP.Domain.Entities
+@using ACCP.Domain.Enums
 @using ACCP.Infrastructure.Security
+@using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.AspNetCore.Components.Forms
 @using Microsoft.JSInterop
 
@@ -16,15 +20,27 @@
 @inject NavigationManager Navigation
 @inject IIntakeAssistantWorkflow AssistantWorkflow
 @inject IIntakeFormalReportService FormalReportService
+@inject ICaseService CaseService
+@inject AuthenticationStateProvider AuthenticationStateProvider
 @inject AntiforgeryStateProvider AntiforgeryState
 @inject IJSRuntime JS
 @inject ILogger<CreateCase> Logger
 
-<PageTitle>محادثة جديدة | وَثيق</PageTitle>
+@{
+    var pageHeading = IsOfficerHandoffActive
+        ? "المحادثة المباشرة مع الموظف المختص"
+        : savedCaseId.HasValue
+            ? "متابعة البلاغ والمحادثة"
+            : messages.Count > 0 || activeConversationId.HasValue
+                ? "محادثة توثيق البلاغ"
+                : "محادثة جديدة";
+}
 
-<main class="chat-workspace" dir="rtl">
+<PageTitle>@pageHeading | وَثيق</PageTitle>
+
+<div class="chat-workspace" dir="rtl">
     <div class="chat-page-head">
-        <h1>محادثة جديدة</h1>
+        <h1>@pageHeading</h1>
         <div class="chat-head-actions">
             <a href="/conversations" class="btn btn-sm btn-outline-primary">محادثاتي</a>
             <a href="/cases" class="btn btn-sm btn-outline-secondary">بلاغاتي</a>
@@ -34,32 +50,44 @@
     <section class="chat-shell" id="wathiq-chat-shell" aria-label="المحادثة">
         <div class="drag-overlay" aria-hidden="true">
             <div class="drag-overlay-card">
-                <i class="bi bi-paperclip"></i>
+                <i class="bi bi-paperclip" aria-hidden="true"></i>
                 <strong>أفلت الصور أو الملفات الصوتية هنا</strong>
             </div>
         </div>
 
         <header class="chat-header">
             <span class="chat-bot-avatar" aria-hidden="true">
-                <i class="bi bi-shield-check"></i>
+                <i class="bi bi-shield-check" aria-hidden="true"></i>
             </span>
 
             <div class="chat-header-info">
-                <strong>المساعد الرقمي لمنصة وَثيق</strong>
-                <span>لا يُقدّم بلاغ رسمي دون موافقتك</span>
+                <strong>@(IsOfficerHandoffActive ? "المحادثة المباشرة مع الموظف المختص" : "المساعد الرقمي لمنصة وَثيق")</strong>
+                <span>@(IsOfficerHandoffActive
+                    ? "توقف المساعد الآلي لهذه المحادثة — أنت تتحدث مباشرة مع الموظف"
+                    : "لا يُقدّم بلاغ رسمي دون موافقتك")</span>
             </div>
 
             <span class="chat-status-pill @(isRecording ? "is-recording" : string.Empty)">
                 <span class="status-dot" aria-hidden="true"></span>
                 @(isRecording
                     ? $"تسجيل {FormatDuration(recordingSeconds)}"
-                    : savedCaseId.HasValue
-                        ? "تم تقديم البلاغ"
-                        : busy
-                            ? "جارٍ المعالجة…"
-                            : "متاح")
+                    : IsOfficerHandoffActive
+                        ? "الموظف متواجد (توقف البوت)"
+                        : savedCaseId.HasValue
+                            ? "بانتظار استلام الموظف"
+                            : busy
+                                ? "جارٍ المعالجة…"
+                                : "متاح")
             </span>
         </header>
+
+        @if (IsOfficerHandoffActive && linkedOfficerCase is not null)
+        {
+            <div class="chat-handoff-banner" role="status">
+                <i class="bi bi-person-check-fill" aria-hidden="true"></i>
+                <span>تم استلام البلاغ من قِبل الموظف المختص وتوقّف المساعد الآلي لهذه المحادثة. الرسائل أدناه مباشرة بينك وبين الموظف.</span>
+            </div>
+        }
 
         <div class="chat-history"
              id="wathiq-chat-history"
@@ -71,7 +99,7 @@
             <div class="chat-messages">
                 <div class="chat-row assistant">
                     <span class="msg-avatar" aria-hidden="true">
-                        <i class="bi bi-shield-check"></i>
+                        <i class="bi bi-shield-check" aria-hidden="true"></i>
                     </span>
                     <div class="msg-stack">
                         <span class="msg-speaker">المساعد</span>
@@ -90,7 +118,7 @@
 
                     <div class="chat-row @(isUser ? "user" : "assistant")" @key="@(message.MessageId?.ToString() ?? idx.ToString())">
                         <span class="msg-avatar" aria-hidden="true">
-                            <i class="bi @(isUser ? "bi-person-fill" : "bi-shield-check")"></i>
+                            <i class="bi @(isUser ? "bi-person-fill" : "bi-shield-check")" aria-hidden="true"></i>
                         </span>
                         <div class="msg-stack">
                             <span class="msg-speaker">@(isUser ? "أنت" : "المساعد")</span>
@@ -203,11 +231,31 @@
                     </div>
                 }
 
+                @if (IsOfficerHandoffActive && linkedOfficerCase is not null)
+                {
+                    @foreach (var caseMsg in linkedOfficerCase.Messages)
+                    {
+                        var sentByReporter = caseMsg.SenderType == MessageSenderType.User;
+                        <div class="chat-row @(sentByReporter ? "user" : "assistant")" @key="caseMsg.Id">
+                            <span class="msg-avatar" aria-hidden="true">
+                                <i class="bi @(sentByReporter ? "bi-person-fill" : "bi-person-badge-fill")" aria-hidden="true"></i>
+                            </span>
+                            <div class="msg-stack">
+                                <span class="msg-speaker">@(sentByReporter ? "أنت" : "الموظف المختص")</span>
+                                <div class="msg-bubble">
+                                    <div>@caseMsg.Content</div>
+                                    <div class="msg-timestamp">@caseMsg.CreatedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</div>
+                                </div>
+                            </div>
+                        </div>
+                    }
+                }
+
                 @if (busy)
                 {
                     <div class="chat-row assistant" role="status" aria-label="جارٍ المعالجة">
                         <span class="msg-avatar" aria-hidden="true">
-                            <i class="bi bi-shield-check"></i>
+                            <i class="bi bi-shield-check" aria-hidden="true"></i>
                         </span>
                         <div class="msg-stack">
                             <span class="msg-speaker">المساعد</span>
@@ -240,17 +288,79 @@
 
             @if (savedCaseId.HasValue)
             {
-                <div class="alert alert-success mb-3" role="status">
-                    <strong>تم تقديم البلاغ رقم @savedCaseNumber للموظفين المختصين.</strong>
-                    @if (!string.IsNullOrEmpty(evidenceUploadSummary))
-                    {
-                        <div class="mt-1">@evidenceUploadSummary</div>
-                    }
-                </div>
+                @if (IsOfficerHandoffActive)
+                {
+                    <div class="alert alert-success py-2 px-3 mb-2" role="status">
+                        <strong>استلم الموظف المختص البلاغ رقم @(linkedOfficerCase?.CaseNumber ?? savedCaseNumber) وتوقف المساعد الآلي لهذه المحادثة.</strong>
+                        <div class="small mt-1">يمكنك التحدث مباشرة مع الموظف هنا، ولن يتدخل المساعد الآلي في هذه المحادثة.</div>
+                    </div>
 
-                <a href="@($"/cases/{savedCaseId.Value}")" class="btn btn-success">
-                    متابعة البلاغ
-                </a>
+                    @if (!string.IsNullOrEmpty(officerChatError))
+                    {
+                        <div class="alert alert-danger py-2 px-3 mb-2" role="alert">@officerChatError</div>
+                    }
+
+                    <div class="d-flex flex-column gap-2 mb-2">
+                        <textarea id="officer-direct-message"
+                                  class="form-control"
+                                  rows="2"
+                                  maxlength="4000"
+                                  placeholder="اكتب رسالتك المباشرة إلى الموظف المختص..."
+                                  disabled="@isSendingOfficerMessage"
+                                  @bind="officerChatDraft"
+                                  @bind:event="oninput"></textarea>
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                            <div class="d-flex flex-wrap gap-2">
+                                <button type="button"
+                                        class="btn btn-primary btn-sm"
+                                        disabled="@(isSendingOfficerMessage || string.IsNullOrWhiteSpace(officerChatDraft))"
+                                        @onclick="SendDirectMessageToOfficerAsync">
+                                    @(isSendingOfficerMessage ? "جارٍ الإرسال..." : "إرسال للموظف")
+                                </button>
+                                <button type="button"
+                                        class="btn btn-outline-secondary btn-sm"
+                                        disabled="@isRefreshingOfficerCase"
+                                        @onclick="RefreshLinkedCaseAsync">
+                                    @(isRefreshingOfficerCase ? "جارٍ التحديث..." : "تحديث الرسائل")
+                                </button>
+                            </div>
+                            <div class="d-flex flex-wrap gap-2">
+                                <a href="@($"/cases/{savedCaseId.Value}#case-conversation")" class="btn btn-outline-success btn-sm">
+                                    فتح صفحة البلاغ الكاملة
+                                </a>
+                                <a href="/cases/new" class="btn btn-outline-primary btn-sm">
+                                    محادثة جديدة مع المساعد
+                                </a>
+                            </div>
+                        </div>
+                    </div>
+                }
+                else
+                {
+                    <div class="alert alert-success mb-3" role="status">
+                        <strong>تم تقديم البلاغ رقم @(linkedOfficerCase?.CaseNumber ?? savedCaseNumber) للموظفين المختصين.</strong>
+                        <div class="mt-1">تم إيقاف المساعد الآلي لهذه المحادثة. فور ضغط الموظف المختص على «استلام» ستُفتح المحادثة المباشرة معه هنا تلقائيًا.</div>
+                        @if (!string.IsNullOrEmpty(evidenceUploadSummary))
+                        {
+                            <div class="mt-1">@evidenceUploadSummary</div>
+                        }
+                    </div>
+
+                    <div class="d-flex flex-wrap gap-2">
+                        <a href="@($"/cases/{savedCaseId.Value}")" class="btn btn-success">
+                            متابعة البلاغ
+                        </a>
+                        <button type="button"
+                                class="btn btn-outline-secondary"
+                                disabled="@isRefreshingOfficerCase"
+                                @onclick="RefreshLinkedCaseAsync">
+                            @(isRefreshingOfficerCase ? "جارٍ التحقق..." : "تحديث حالة الاستلام")
+                        </button>
+                        <a href="/cases/new" class="btn btn-outline-primary">
+                            بدء محادثة جديدة مع المساعد
+                        </a>
+                    </div>
+                }
             }
             else if (!loading && !blocked)
             {
@@ -426,7 +536,7 @@
                                 {
                                     <div class="staged-chip" data-testid="sensitive-withheld-chip">
                                         <span class="staged-file-icon" aria-hidden="true">
-                                            <i class="bi bi-shield-lock"></i>
+                                            <i class="bi bi-shield-lock" aria-hidden="true"></i>
                                         </span>
                                         <div class="staged-chip-meta">
                                             <span class="staged-chip-name">@IntakeSensitiveMediaConstants.NonDescriptiveUiStatus</span>
@@ -473,7 +583,7 @@
                                             else
                                             {
                                                 <span class="staged-file-icon" aria-hidden="true">
-                                                    <i class="bi bi-file-earmark-pdf"></i>
+                                                    <i class="bi bi-file-earmark-pdf" aria-hidden="true"></i>
                                                 </span>
                                             }
                                             <div class="staged-chip-meta">
@@ -660,7 +770,7 @@
             </div>
         </div>
     }
-</main>
+</div>
 
 @code {
     private const long MaximumFileBytes = 10 * 1024 * 1024;
@@ -726,6 +836,17 @@
     private bool AtTurnFileLimit => stagedAttachments.Count >= MaximumTurnFiles;
     private int TotalSavedAttachmentCount => savedMediaByMessageId.Values.Sum(x => x.Count);
     private bool CanOfferFormalReport => requestedDraft is not null || assessment?.ShouldOfferFormalReport == true;
+
+    private CyberCase? linkedOfficerCase;
+    private Guid currentReporterId;
+    private string currentReporterEmail = string.Empty;
+    private string officerChatDraft = string.Empty;
+    private string officerChatError = string.Empty;
+    private bool isSendingOfficerMessage;
+    private bool isRefreshingOfficerCase;
+    private bool officerPollingStarted;
+    private bool IsOfficerHandoffActive =>
+        savedCaseId.HasValue && linkedOfficerCase?.AssignedOfficerId.HasValue == true;
 
     private bool CanSendCurrentTurn =>
         !string.IsNullOrWhiteSpace(draft) ||
@@ -807,6 +928,9 @@
         mediaNotice = string.Empty;
         evidenceUploadSummary = string.Empty;
         savedCaseNumber = string.Empty;
+        linkedOfficerCase = null;
+        officerChatDraft = string.Empty;
+        officerChatError = string.Empty;
         activeConversationId = null;
         savedCaseId = null;
         assessment = null;
@@ -1237,6 +1361,11 @@
 
         savedCaseId = info.CyberCaseId;
         savedCaseNumber = savedCaseId.HasValue ? "المرتبط بهذه المحادثة" : string.Empty;
+        if (savedCaseId.HasValue)
+        {
+            await RefreshLinkedCaseAsync();
+            StartOfficerHandoffPollingIfNeeded();
+        }
         blocked = !savedCaseId.HasValue && info.Status is not (
             IntakeConversationStatus.Assistant or IntakeConversationStatus.AwaitingReportDecision);
         pendingSaved = restored.Count > 0;
@@ -1666,6 +1795,9 @@
             {
                 evidenceUploadSummary = $"تم نسخ {copiedCount} من المرفقات والتسجيلات الصوتية تلقائيًا كأدلة مقيدة ضمن البلاغ.";
             }
+
+            await RefreshLinkedCaseAsync();
+            StartOfficerHandoffPollingIfNeeded();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception exception) when (IsCurrent(version))
@@ -1677,6 +1809,120 @@
         finally
         {
             if (IsCurrent(version)) busy = false;
+        }
+    }
+
+    private async Task EnsureReporterIdentityLoadedAsync()
+    {
+        if (currentReporterId != Guid.Empty)
+            return;
+
+        var authState = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        var user = authState.User;
+        if (Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out var parsedId))
+        {
+            currentReporterId = parsedId;
+            currentReporterEmail = user.FindFirstValue(ClaimTypes.Email) ?? user.Identity?.Name ?? "anonymous@local";
+        }
+    }
+
+    private async Task RefreshLinkedCaseAsync()
+    {
+        if (disposed || isRefreshingOfficerCase || !savedCaseId.HasValue)
+            return;
+
+        isRefreshingOfficerCase = true;
+        try
+        {
+            await EnsureReporterIdentityLoadedAsync();
+            if (currentReporterId == Guid.Empty)
+                return;
+
+            var previousCount = linkedOfficerCase?.Messages.Count ?? 0;
+            var wasAssigned = linkedOfficerCase?.AssignedOfficerId.HasValue == true;
+            var loaded = await CaseService.GetByIdForReporterAsync(savedCaseId.Value, currentReporterId);
+            if (loaded is not null && !disposed)
+            {
+                linkedOfficerCase = loaded;
+                if (!string.IsNullOrWhiteSpace(loaded.CaseNumber))
+                    savedCaseNumber = loaded.CaseNumber;
+                if ((!wasAssigned && loaded.AssignedOfficerId.HasValue) || loaded.Messages.Count != previousCount)
+                    shouldScrollToBottom = true;
+                StateHasChanged();
+            }
+        }
+        catch
+        {
+        }
+        finally
+        {
+            isRefreshingOfficerCase = false;
+        }
+    }
+
+    private void StartOfficerHandoffPollingIfNeeded()
+    {
+        if (officerPollingStarted || disposed)
+            return;
+
+        officerPollingStarted = true;
+        _ = PollOfficerHandoffLoopAsync(lifetime.Token);
+    }
+
+    private async Task PollOfficerHandoffLoopAsync(CancellationToken token)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(4));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(token))
+            {
+                if (!disposed && savedCaseId.HasValue && !isSendingOfficerMessage)
+                {
+                    await InvokeAsync(RefreshLinkedCaseAsync);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+    }
+
+    private async Task SendDirectMessageToOfficerAsync()
+    {
+        if (disposed || isSendingOfficerMessage || !IsOfficerHandoffActive || !savedCaseId.HasValue)
+            return;
+
+        var clean = officerChatDraft.Trim();
+        if (string.IsNullOrWhiteSpace(clean))
+            return;
+
+        isSendingOfficerMessage = true;
+        officerChatError = string.Empty;
+        try
+        {
+            await EnsureReporterIdentityLoadedAsync();
+            var sent = await CaseService.SendMessageByReporterAsync(
+                savedCaseId.Value,
+                clean,
+                currentReporterId,
+                currentReporterEmail);
+
+            if (sent is null)
+            {
+                officerChatError = "تعذر إرسال الرسالة إلى الموظف. أعد المحاولة.";
+                return;
+            }
+
+            officerChatDraft = string.Empty;
+            await RefreshLinkedCaseAsync();
+        }
+        catch
+        {
+            officerChatError = "حدث خطأ أثناء إرسال الرسالة إلى الموظف.";
+        }
+        finally
+        {
+            isSendingOfficerMessage = false;
         }
     }
 

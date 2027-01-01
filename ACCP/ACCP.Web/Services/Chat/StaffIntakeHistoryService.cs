@@ -122,6 +122,11 @@ public sealed class StaffIntakeHistoryService : IStaffIntakeHistoryService
                     .Select(x => new CyberCase
                     {
                         Id = x.Id,
+                        CaseNumber = x.CaseNumber,
+                        Title = x.Title,
+                        Description = x.Description,
+                        IncidentType = x.IncidentType,
+                        SeverityLevel = x.SeverityLevel,
                         ReporterId = x.ReporterId,
                         Path = x.Path,
                         AssignedOfficerId = x.AssignedOfficerId,
@@ -224,6 +229,11 @@ public sealed class StaffIntakeHistoryService : IStaffIntakeHistoryService
                     throw InvalidHistory();
                 }
 
+                var historyForExtraction = messages.Select(x => new IntakeChatMessage(
+                    x.Role == IntakeMessageRole.Reporter ? IntakeChatRole.User : IntakeChatRole.Assistant,
+                    x.Content)).ToArray();
+                var extractedState = IntakeConversationState.Extract(historyForExtraction);
+
                 if (stored is not null && approvedMessage is not null)
                 {
                     var basis = messages.SingleOrDefault(
@@ -236,10 +246,7 @@ public sealed class StaffIntakeHistoryService : IStaffIntakeHistoryService
                 }
                 else
                 {
-                    var history = messages.Select(x => new IntakeChatMessage(
-                        x.Role == IntakeMessageRole.Reporter ? IntakeChatRole.User : IntakeChatRole.Assistant,
-                        x.Content)).ToArray();
-                    if (IntakeConversationState.Extract(history).BuildRequestedReportDraft() is null)
+                    if (extractedState.BuildRequestedReportDraft() is null)
                         throw InvalidHistory();
 
                     var latestReporter = messages.LastOrDefault(
@@ -252,6 +259,10 @@ public sealed class StaffIntakeHistoryService : IStaffIntakeHistoryService
                         throw InvalidHistory();
                 }
 
+                var copiedEvidenceCount = await db.EvidenceItems
+                    .AsNoTracking()
+                    .CountAsync(x => x.CyberCaseId == caseId, cancellationToken);
+
                 var confirmed =
                     await _authorization.GetCurrentActorAsync(
                         cancellationToken);
@@ -261,6 +272,14 @@ public sealed class StaffIntakeHistoryService : IStaffIntakeHistoryService
                 {
                     throw NoAccess();
                 }
+
+                var detailedReport = BuildDetailedReport(
+                    cyberCase,
+                    conversation,
+                    extractedState,
+                    assessment,
+                    copiedEvidenceCount,
+                    messages.Count);
 
                 var result = new StaffIntakeHistory(
                     conversation.Id,
@@ -273,13 +292,71 @@ public sealed class StaffIntakeHistoryService : IStaffIntakeHistoryService
                             : IntakeChatRole.Assistant,
                         _piiMasking.MaskSensitiveText(x.Content),
                         x.CreatedAtUtc))
-                    .ToArray());
+                    .ToArray(),
+                    detailedReport);
 
                 await transaction.CommitAsync(
                     cancellationToken);
 
                 return result;
             });
+    }
+
+    private StaffDetailedIntakeReport BuildDetailedReport(
+        CyberCase cyberCase,
+        IntakeConversation conversation,
+        IntakeConversationState state,
+        CaseRiskAssessment? assessment,
+        int copiedEvidenceCount,
+        int intakeMessageCount)
+    {
+        var notes = new List<string>();
+        if (state.IsImmediatePhysicalDanger)
+            notes.Add("أولوية قصوى: وردت مؤشرات خطر جسدي مباشر؛ تحقق من سلامة المشتكي وتواصله مع الطوارئ (911).");
+        if (state.IsMinor)
+            notes.Add("حماية القاصرين: أفاد المشتكي بأنه قاصر؛ تعامل بلطف ودون لوم ولا تطلب صورًا خاصة أو أسرارًا، وتابع وفق إجراءات حماية القاصرين.");
+        if (state.HasSensitiveMediaWithheld)
+            notes.Add("مرفق حساس محجوب: تم حجب صورة حساسة احترازيًا قبل الحفظ والتحليل؛ لم تُخزّن ولم تُرفق في البلاغ.");
+        if (state.HasIntimateImageMention || state.IsAiModifiedImage)
+            notes.Add("محتوى صور خاصة/معدّلة: لا تطلب رفع الصور الحميمية أو المعدّلة عبر الشات؛ اعتمد على رسائل التهديد وبيانات الحساب والقنوات الرسمية.");
+        if (state.HasSharedOtp || state.MentionsCredentialRequest || state.IsBankOtpFraudContext)
+            notes.Add("احتيال مالي/بيانات دخول: لا تطلب رموز OTP أو كلمات مرور أو أرقام بطاقات؛ وجّه للتحقق من إيقاف الحساب البنكي وتوثيق إشعارات التحويل.");
+        if (copiedEvidenceCount > 0)
+            notes.Add($"يوجد ({copiedEvidenceCount}) دليل/مرفق مرتبط بالبلاغ (تبقى الأدلة المقيدة غير معروضة تلقائيًا إلا وفق الصلاحيات).");
+        notes.Add("الخصوصية: هوية حساب المشتكي محجوبة افتراضيًا، وجميع أرقام الهواتف والبريد ورموز التحقق في هذا التقرير محجوبة آليًا.");
+
+        var executiveSummary = _piiMasking.MaskSensitiveText(
+            !string.IsNullOrWhiteSpace(cyberCase.Description)
+                ? cyberCase.Description
+                : assessment?.Summary ?? state.BuildCumulativeSummary());
+
+        return new StaffDetailedIntakeReport(
+            CaseNumber: cyberCase.CaseNumber ?? string.Empty,
+            Title: _piiMasking.MaskSensitiveText(cyberCase.Title ?? assessment?.Title ?? "بلاغ إلكتروني"),
+            IncidentType: _piiMasking.MaskSensitiveText(cyberCase.IncidentType ?? assessment?.IncidentType ?? "غير محدد"),
+            SeverityLevel: cyberCase.SeverityLevel,
+            ConversationStatus: conversation.Status,
+            ExecutiveSummary: executiveSummary,
+            Platforms: state.Platforms.ToArray(),
+            DemandedAmount: state.DemandedAmount,
+            TransferredAmount: state.TransferredAmount,
+            AdditionalDemandedAmount: state.AdditionalDemandedAmount,
+            HasPaidMoney: state.HasPaidMoney,
+            IsImmediatePhysicalDanger: state.IsImmediatePhysicalDanger,
+            IsMinor: state.IsMinor,
+            ReporterAge: state.ReporterAge,
+            IsThreatOngoing: state.IsThreatOngoing,
+            IsInSafePlace: state.IsInSafePlace,
+            HasIntimateImageMention: state.HasIntimateImageMention,
+            IsAiModifiedImage: state.IsAiModifiedImage,
+            HasSensitiveMediaWithheld: state.HasSensitiveMediaWithheld,
+            HasSharedOtp: state.HasSharedOtp,
+            HasBankAccountFrozen: state.HasBankAccountFrozen,
+            MentionsCredentialRequest: state.MentionsCredentialRequest,
+            HasSavedEvidence: state.HasSavedMessagesOrEvidence,
+            CopiedEvidenceCount: copiedEvidenceCount,
+            IntakeMessageCount: intakeMessageCount,
+            OfficerGuidanceNotes: notes);
     }
 
     private static UnauthorizedAccessException NoAccess() =>

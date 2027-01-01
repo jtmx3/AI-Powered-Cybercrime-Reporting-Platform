@@ -10,21 +10,21 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0A1E34" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=wathiq6" />
+    <meta name="theme-color" content="#07182B" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=wathiq18" />
     <title>تسجيل الدخول | وَثيق</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/wathiq-tokens.css?v=wathiq14" />
-    <link rel="stylesheet" href="/wathiq-auth.css?v=wathiq14" />
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/wathiq-tokens.css?v=wathiq18" />
+    <link rel="stylesheet" href="/wathiq-auth.css?v=wathiq18" />
 </head>
 <body>
     <header class="auth-topbar">
         <div class="auth-topbar-inner">
             <a href="/" class="auth-brand" aria-label="وَثيق — الصفحة الرئيسية">
                 <svg width="28" height="28" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-                    <path d="M32 4L9 13V30.5C9 45.8 18.8 57.5 32 61C45.2 57.5 55 45.8 55 30.5V13L32 4Z" fill="#0A1E34" />
+                    <path d="M32 4L9 13V30.5C9 45.8 18.8 57.5 32 61C45.2 57.5 55 45.8 55 30.5V13L32 4Z" fill="#07182B" />
                     <path d="M32 8.5L13 16V30.5C13 43.2 21.1 53.2 32 56.3C42.9 53.2 51 43.2 51 30.5V16L32 8.5Z" stroke="#2DD4BF" stroke-opacity="0.35" stroke-width="1.8" />
                     <path d="M22.5 33L29 39.5L42.5 25" stroke="#2DD4BF" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round" />
                 </svg>
@@ -35,14 +35,52 @@
     </header>
 
     <main class="auth-main">
-        <section class="auth-card" aria-labelledby="login-title">
-            <div class="auth-card-head">
-                <span class="auth-eyebrow">حسابك في وَثيق</span>
-                <h1 id="login-title">تسجيل الدخول</h1>
-                <p class="auth-desc">أدخل بريدك الإلكتروني وكلمة المرور للوصول إلى مساحتك في وَثيق.</p>
-            </div>
+        <section class="auth-split-card" aria-labelledby="login-title">
+            <aside class="auth-showcase" aria-label="مميزات منصة وَثيق">
+                <div class="auth-showcase-top">
+                    <span class="auth-shield-badge" aria-hidden="true">
+                        <svg width="26" height="26" viewBox="0 0 64 64" fill="none">
+                            <path d="M32 5L11 13.5V30.5C11 44.5 20 55.4 32 59C44 55.4 53 44.5 53 30.5V13.5L32 5Z" stroke="#2DD4BF" stroke-width="3.5" fill="rgba(45,212,191,0.12)" />
+                            <path d="M22.5 33L29 39.5L42.5 25" stroke="#2DD4BF" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                    </span>
+                    <span class="auth-eyebrow">منصة وَثيق للإبلاغ الآمن</span>
+                    <h2>مرحبًا بعودتك إلى مساحتك الآمنة</h2>
+                    <p>تابع محادثاتك مع المساعد الذكي، راجع مسوداتك، أو تواصل مباشرة مع الموظف المختص.</p>
+                </div>
 
-            <div class="auth-card-body">
+                <ul class="auth-trust-list">
+                    <li>
+                        <span class="auth-trust-dot" aria-hidden="true">✓</span>
+                        <div>
+                            <strong>سرية وحماية مشدّدة</strong>
+                            <span>جميع الرسائل والمرفقات مشفّرة ومحجوبة عن غير المخوّلين.</span>
+                        </div>
+                    </li>
+                    <li>
+                        <span class="auth-trust-dot" aria-hidden="true">✓</span>
+                        <div>
+                            <strong>تحكم كامل بالبلاغ</strong>
+                            <span>لا يُرفع أي بلاغ رسمي إلا بعد مراجعتك وموافقتك الصريحة.</span>
+                        </div>
+                    </li>
+                    <li>
+                        <span class="auth-trust-dot" aria-hidden="true">✓</span>
+                        <div>
+                            <strong>تواصل مباشر مع المختص</strong>
+                            <span>بمجرد استلام موظف لبلاغك تتحدث معه مباشرة من نفس الصفحة.</span>
+                        </div>
+                    </li>
+                </ul>
+            </aside>
+
+            <div class="auth-form-pane">
+                <div class="auth-form-head">
+                    <span class="auth-step-tag">دخول آمن</span>
+                    <h1 id="login-title">تسجيل الدخول</h1>
+                    <p class="auth-desc">أدخل بريدك الإلكتروني وكلمة المرور للمتابعة.</p>
+                </div>
+
                 <form method="post">
                     @Html.AntiForgeryToken()
                     <input type="hidden" name="returnUrl" value="@Model.ReturnUrl" />
@@ -53,6 +91,7 @@
                         <label asp-for="Input.Email" class="auth-label">البريد الإلكتروني</label>
                         <input asp-for="Input.Email" class="auth-input" autocomplete="username"
                                dir="ltr" inputmode="email" autocapitalize="none" spellcheck="false"
+                               placeholder="name@example.com"
                                aria-describedby="login-email-error" />
                         <span asp-validation-for="Input.Email" id="login-email-error" class="auth-field-error"></span>
                     </div>
@@ -60,7 +99,8 @@
                     <div class="auth-field">
                         <label asp-for="Input.Password" class="auth-label">كلمة المرور</label>
                         <input asp-for="Input.Password" class="auth-input" autocomplete="current-password"
-                               dir="ltr" aria-describedby="login-password-error" />
+                               dir="ltr" placeholder="••••••••"
+                               aria-describedby="login-password-error" />
                         <span asp-validation-for="Input.Password" id="login-password-error" class="auth-field-error"></span>
                     </div>
 

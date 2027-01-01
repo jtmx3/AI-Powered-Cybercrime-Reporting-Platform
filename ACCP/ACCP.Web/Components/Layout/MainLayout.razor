@@ -1,11 +1,13 @@
 @inherits LayoutComponentBase
 
 <div class="wathiq-shell" dir="rtl">
+    <a href="#main-content" class="skip-link">تخطّي إلى المحتوى الرئيسي</a>
+
     <header class="wathiq-topbar">
         <NavMenu />
     </header>
 
-    <main class="wathiq-main">
+    <main id="main-content" class="wathiq-main" tabindex="-1">
         @Body
     </main>
 

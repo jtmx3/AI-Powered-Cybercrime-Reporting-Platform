@@ -14,7 +14,7 @@
 
 <PageTitle>لوحة الموظف | وَثيق</PageTitle>
 
-<main class="officer-dashboard" dir="rtl" aria-busy="@isBusy">
+<div class="officer-dashboard" dir="rtl" aria-busy="@isBusy">
     <header class="dashboard-header">
         <div>
             <span class="eyebrow">التحقيق</span>
@@ -336,7 +336,7 @@
             }
         </section>
     }
-</main>
+</div>
 
 @code {
     private const int PageSize = 10;
@@ -583,7 +583,8 @@
             "AccountHacking" => "اختراق حساب",
             "IdentityTheft" => "انتحال شخصية",
             "Threat" => "تهديد إلكتروني",
-            _ => "أخرى"
+            "Other" => "أخرى",
+            _ => string.IsNullOrWhiteSpace(incidentType) ? "أخرى" : incidentType
         };
 
     private static string GetSeverityText(SeverityLevel severity) =>

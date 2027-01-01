@@ -186,9 +186,13 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
 
                 db.IntakeConversationMessages.Add(message);
 
+                var intakeState = IntakeConversationState.Extract(
+                    historyWithImageContext);
+
                 IntakeRiskAssessment? assessment = null;
 
-                if (reply.Assessment is { } result)
+                if (reply.Assessment is { } result &&
+                    !(intakeState.IsFormalReportDeclinedOrWithdrawn && result.ShouldOfferFormalReport))
                 {
                     assessment = new IntakeRiskAssessment(
                         conversationId,
@@ -210,12 +214,10 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
 
                 conversation.UpdatedAtUtc = now;
 
-                var intakeState = IntakeConversationState.Extract(
-                    historyWithImageContext);
-
                 conversation.Status =
-                    assessment?.ShouldOfferFormalReport == true ||
-                    intakeState.CanBuildRequestedReportDraft
+                    !intakeState.IsFormalReportDeclinedOrWithdrawn &&
+                    (assessment?.ShouldOfferFormalReport == true ||
+                     intakeState.CanBuildRequestedReportDraft)
                         ? IntakeConversationStatus.AwaitingReportDecision
                         : IntakeConversationStatus.Assistant;
 

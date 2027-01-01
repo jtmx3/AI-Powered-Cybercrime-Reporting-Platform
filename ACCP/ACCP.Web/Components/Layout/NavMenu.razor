@@ -35,43 +35,37 @@
             </NotAuthorized>
         </AuthorizeView>
 
-        <nav id="wathiq-primary-nav" class="wathiq-nav-links" aria-label="التنقل الرئيسي">
-            <AuthorizeView Context="homeNavAuth">
-                <NotAuthorized>
-                    <NavLink class="wathiq-nav-link" href="" Match="NavLinkMatch.All">الرئيسية</NavLink>
-                </NotAuthorized>
-                <Authorized>
-                    @if (!IsStaffUser(homeNavAuth.User))
+        <AuthorizeView Context="navLinksAuth">
+            <Authorized>
+                <nav id="wathiq-primary-nav" class="wathiq-nav-links" aria-label="التنقل الرئيسي">
+                    @if (!IsStaffUser(navLinksAuth.User))
                     {
                         <NavLink class="wathiq-nav-link" href="" Match="NavLinkMatch.All">الرئيسية</NavLink>
                     }
-                </Authorized>
-            </AuthorizeView>
 
-            <AuthorizeView Roles="USER" Context="userRoleState">
-                <Authorized>
-                    <NavLink class="wathiq-nav-link" href="/cases/new" Match="NavLinkMatch.All">بلاغ جديد</NavLink>
-                    <NavLink class="wathiq-nav-link" href="/cases" Match="NavLinkMatch.All">بلاغاتي</NavLink>
-                    <NavLink class="wathiq-nav-link" href="/conversations" Match="NavLinkMatch.Prefix">محادثاتي</NavLink>
-                </Authorized>
-            </AuthorizeView>
+                    @if (navLinksAuth.User.IsInRole("USER"))
+                    {
+                        <NavLink class="wathiq-nav-link" href="/cases/new" Match="NavLinkMatch.All">بلاغ جديد</NavLink>
+                        <NavLink class="wathiq-nav-link" href="/cases" Match="NavLinkMatch.All">بلاغاتي</NavLink>
+                        <NavLink class="wathiq-nav-link" href="/conversations" Match="NavLinkMatch.Prefix">محادثاتي</NavLink>
+                    }
 
-            <AuthorizeView Roles="OFFICER" Context="officerRoleState">
-                <Authorized>
-                    <NavLink class="wathiq-nav-link" href="/officer/dashboard" Match="NavLinkMatch.Prefix">القضايا</NavLink>
-                </Authorized>
-            </AuthorizeView>
+                    @if (navLinksAuth.User.IsInRole("OFFICER"))
+                    {
+                        <NavLink class="wathiq-nav-link" href="/officer/dashboard" Match="NavLinkMatch.Prefix">القضايا</NavLink>
+                    }
 
-            <AuthorizeView Roles="ADMIN" Context="adminRoleState">
-                <Authorized>
-                    <NavLink class="wathiq-nav-link" href="/admin/employees" Match="NavLinkMatch.Prefix">الموظفون</NavLink>
-                    <NavLink class="wathiq-nav-link" href="/admin/workload" Match="NavLinkMatch.Prefix">توزيع القضايا</NavLink>
-                    <NavLink class="wathiq-nav-link" href="/admin/staff-requests" Match="NavLinkMatch.Prefix">الطلبات</NavLink>
-                    <NavLink class="wathiq-nav-link" href="/admin/case-reopening" Match="NavLinkMatch.Prefix">إعادة الفتح</NavLink>
-                    <NavLink class="wathiq-nav-link" href="/admin/audit-logs" Match="NavLinkMatch.Prefix">التدقيق</NavLink>
-                </Authorized>
-            </AuthorizeView>
-        </nav>
+                    @if (navLinksAuth.User.IsInRole("ADMIN"))
+                    {
+                        <NavLink class="wathiq-nav-link" href="/admin/employees" Match="NavLinkMatch.Prefix">الموظفون</NavLink>
+                        <NavLink class="wathiq-nav-link" href="/admin/workload" Match="NavLinkMatch.Prefix">توزيع القضايا</NavLink>
+                        <NavLink class="wathiq-nav-link" href="/admin/staff-requests" Match="NavLinkMatch.Prefix">الطلبات</NavLink>
+                        <NavLink class="wathiq-nav-link" href="/admin/case-reopening" Match="NavLinkMatch.Prefix">إعادة الفتح</NavLink>
+                        <NavLink class="wathiq-nav-link" href="/admin/audit-logs" Match="NavLinkMatch.Prefix">التدقيق</NavLink>
+                    }
+                </nav>
+            </Authorized>
+        </AuthorizeView>
     </div>
 
     <div class="wathiq-nav-end">
@@ -97,21 +91,33 @@
                         <span>خروج</span>
                     </button>
                 </form>
+
+                <button type="button"
+                        class="wathiq-mobile-btn"
+                        aria-expanded="false"
+                        aria-controls="wathiq-primary-nav"
+                        aria-label="القائمة"
+                        data-nav-toggle="wathiq-primary-nav">
+                    <i class="bi bi-list" aria-hidden="true"></i>
+                </button>
             </Authorized>
             <NotAuthorized>
-                <a href="/register" class="wathiq-guest-link">إنشاء حساب</a>
-                <a href="/login" data-enhance-nav="false" class="wathiq-login-btn">تسجيل الدخول</a>
+                @if (!IsHomeRoute)
+                {
+                    <a href="/" class="wathiq-back-home-btn">
+                        <i class="bi bi-arrow-right" aria-hidden="true"></i>
+                        <span>العودة للرئيسية</span>
+                    </a>
+                }
+                else
+                {
+                    <span class="wathiq-trust-pill">
+                        <i class="bi bi-shield-lock-fill" aria-hidden="true"></i>
+                        <span>منصة آمنة ومشفّرة</span>
+                    </span>
+                }
             </NotAuthorized>
         </AuthorizeView>
-
-        <button type="button"
-                class="wathiq-mobile-btn"
-                aria-expanded="false"
-                aria-controls="wathiq-primary-nav"
-                aria-label="القائمة"
-                data-nav-toggle="wathiq-primary-nav">
-            <i class="bi bi-list" aria-hidden="true"></i>
-        </button>
     </div>
 </div>
 
@@ -148,9 +154,22 @@
                     if (!componentDisposed) await InvokeAsync(StateHasChanged);
                 }
             }
-            else { unreadCount = 0; }
+            else
+            {
+                unreadCount = 0;
+                if (!componentDisposed) await InvokeAsync(StateHasChanged);
+            }
         }
         catch { unreadCount = 0; }
+    }
+
+    private bool IsHomeRoute
+    {
+        get
+        {
+            var relative = NavigationManager.ToBaseRelativePath(NavigationManager.Uri).Split('?', '#')[0].Trim('/');
+            return string.IsNullOrEmpty(relative);
+        }
     }
 
     private static bool IsStaffUser(ClaimsPrincipal user) =>

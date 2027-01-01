@@ -27,6 +27,17 @@
     overflow-wrap: anywhere;
 }
 
+.audit-logs-page .audit-actor-cell {
+    overflow-wrap: normal;
+}
+
+.audit-logs-page .audit-actor-email {
+    display: inline-block;
+    white-space: nowrap;
+    font-weight: 600;
+    color: var(--w-navy-deep);
+}
+
 .audit-logs-page .audit-details-cell {
     min-width: 240px;
 }

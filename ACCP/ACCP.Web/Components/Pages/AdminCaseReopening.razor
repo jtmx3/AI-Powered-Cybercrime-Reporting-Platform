@@ -10,7 +10,7 @@
 
 <PageTitle>إعادة فتح القضايا | وَثيق</PageTitle>
 
-<main class="wathiq-page admin-reopen-page" dir="rtl">
+<div class="wathiq-page admin-reopen-page" dir="rtl">
     <header class="wathiq-page-header">
         <div>
             <span class="eyebrow">إدارة النظام</span>
@@ -140,7 +140,7 @@
             <button class="btn btn-outline-secondary" type="button" disabled="@(busy || !hasMore)" @onclick="NextAsync">التالي</button>
         </nav>
     }
-</main>
+</div>
 
 @code {
     private readonly CancellationTokenSource lifetime = new();
