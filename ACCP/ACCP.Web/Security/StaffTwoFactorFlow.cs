@@ -11,18 +11,78 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace ACCP.Web.Security;
 
 public static class StaffTwoFactorFlow
 {
-    private const string CookieName = "ACCP.StaffEnrollment";
+    public const string StaffEnrollmentCookieBaseName = "ACCP.StaffEnrollment";
+    public const string PendingTwoFactorCookieBaseName = "ACCP.PendingTwoFactor";
+    public const string TwoFactorEnrollmentCookieBaseName = "ACCP.TwoFactorEnrollment";
+
     private const string Purpose =
         "ACCP.StaffEnrollment.PasswordVerified.v1";
 
     public static readonly TimeSpan EnrollmentLifetime =
         TimeSpan.FromMinutes(15);
     private static readonly TimeSpan Lifetime = EnrollmentLifetime;
+
+    public static bool IsDevelopment(HttpContext context) =>
+        context.RequestServices?.GetService<IWebHostEnvironment>()?.IsDevelopment() == true;
+
+    public static string GetHelperCookieName(string baseName, bool isDevelopment) =>
+        isDevelopment ? baseName : "__Host-" + baseName;
+
+    public static string GetHelperCookieName(HttpContext context, string baseName) =>
+        GetHelperCookieName(baseName, IsDevelopment(context));
+
+    public static CookieOptions CreateHelperCookieOptions(
+        HttpContext context,
+        TimeSpan maxAge,
+        bool isDevelopment) => new()
+        {
+            HttpOnly = true,
+            Secure = !isDevelopment || context.Request.IsHttps,
+            SameSite = SameSiteMode.Strict,
+            IsEssential = true,
+            Path = "/",
+            Domain = null,
+            MaxAge = maxAge
+        };
+
+    public static CookieOptions CreateHelperCookieOptions(
+        HttpContext context,
+        TimeSpan maxAge) =>
+        CreateHelperCookieOptions(context, maxAge, IsDevelopment(context));
+
+    public static void AppendHelperCookie(
+        HttpContext context,
+        string baseName,
+        string value,
+        TimeSpan maxAge) =>
+        context.Response.Cookies.Append(
+            GetHelperCookieName(context, baseName),
+            value,
+            CreateHelperCookieOptions(context, maxAge));
+
+    public static bool TryGetHelperCookie(
+        HttpContext context,
+        string baseName,
+        out string? value) =>
+        context.Request.Cookies.TryGetValue(
+            GetHelperCookieName(context, baseName),
+            out value);
+
+    public static void DeleteHelperCookie(
+        HttpContext context,
+        string baseName)
+    {
+        var options = CreateHelperCookieOptions(context, TimeSpan.Zero);
+        context.Response.Cookies.Delete(
+            GetHelperCookieName(context, baseName),
+            options);
+    }
 
     public static async Task BeginEnrollmentAsync(
         HttpContext context,
@@ -64,18 +124,19 @@ public static class StaffTwoFactorFlow
 
         context.User = new ClaimsPrincipal(new ClaimsIdentity());
 
-        DeleteCookie(context, "ACCP.PendingTwoFactor");
-        DeleteCookie(context, "ACCP.TwoFactorEnrollment");
+        DeleteHelperCookie(context, PendingTwoFactorCookieBaseName);
+        DeleteHelperCookie(context, TwoFactorEnrollmentCookieBaseName);
 
         var payload = JsonSerializer.Serialize(
             new EnrollmentTicket(
                 current.Id,
                 current.SecurityStamp!));
 
-        context.Response.Cookies.Append(
-            CookieName,
+        AppendHelperCookie(
+            context,
+            StaffEnrollmentCookieBaseName,
             Protector(context).Protect(payload, Lifetime),
-            CookieOptions(context));
+            Lifetime);
     }
 
     public static async Task<ApplicationUser?>
@@ -124,7 +185,7 @@ public static class StaffTwoFactorFlow
     }
 
     public static void ClearEnrollment(HttpContext context) =>
-        DeleteCookie(context, CookieName);
+        DeleteHelperCookie(context, StaffEnrollmentCookieBaseName);
 
     public static bool HasCompletedTwoFactor(
         ClaimsPrincipal principal) =>
@@ -165,7 +226,23 @@ public static class StaffTwoFactorFlow
         });
     }
 
-    private static bool IsStaticAssetRequest(PathString path)
+    private static readonly HashSet<string> KnownRootStaticAssets = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "/app.css",
+        "/ACCP.Web.styles.css",
+        "/wathiq-tokens.css",
+        "/wathiq-auth.css",
+        "/wathiq-brand.css",
+        "/favicon.svg",
+        "/favicon.png",
+        "/favicon.ico",
+        "/wathiq-crest.svg",
+        "/wathiq-emblem.svg"
+    };
+
+    // Match only explicit static asset prefixes and known root assets instead of arbitrary
+    // extension suffixes so crafted *.css / *.png URLs never bypass MFA enforcement (L-06 / NEW-M-02).
+    public static bool IsStaticAssetRequest(PathString path)
     {
         var value = path.Value;
         if (string.IsNullOrEmpty(value))
@@ -178,13 +255,7 @@ public static class StaffTwoFactorFlow
             || value.StartsWith("/lib/", StringComparison.OrdinalIgnoreCase)
             || value.StartsWith("/css/", StringComparison.OrdinalIgnoreCase)
             || value.StartsWith("/js/", StringComparison.OrdinalIgnoreCase)
-            || value.EndsWith(".css", StringComparison.OrdinalIgnoreCase)
-            || value.EndsWith(".js", StringComparison.OrdinalIgnoreCase)
-            || value.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)
-            || value.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
-            || value.EndsWith(".ico", StringComparison.OrdinalIgnoreCase)
-            || value.EndsWith(".woff2", StringComparison.OrdinalIgnoreCase)
-            || value.EndsWith(".map", StringComparison.OrdinalIgnoreCase);
+            || KnownRootStaticAssets.Contains(value);
     }
 
     private static async Task<bool>
@@ -294,8 +365,9 @@ public static class StaffTwoFactorFlow
     private static EnrollmentTicket? ReadTicket(
         HttpContext context)
     {
-        if (!context.Request.Cookies.TryGetValue(
-                CookieName,
+        if (!TryGetHelperCookie(
+                context,
+                StaffEnrollmentCookieBaseName,
                 out var value) ||
             string.IsNullOrWhiteSpace(value) ||
             value.Length > 4096)
@@ -331,27 +403,6 @@ public static class StaffTwoFactorFlow
             .GetRequiredService<IDataProtectionProvider>()
             .CreateProtector(Purpose)
             .ToTimeLimitedDataProtector();
-
-    private static CookieOptions CookieOptions(
-        HttpContext context) => new()
-        {
-            HttpOnly = true,
-            Secure = context.Request.IsHttps,
-            SameSite = SameSiteMode.Strict,
-            IsEssential = true,
-            Path = "/",
-            MaxAge = Lifetime
-        };
-
-    private static void DeleteCookie(
-        HttpContext context,
-        string name)
-    {
-        var options = CookieOptions(context);
-        options.MaxAge = TimeSpan.Zero;
-
-        context.Response.Cookies.Delete(name, options);
-    }
 
     private sealed record EnrollmentTicket(
         Guid UserId,

@@ -3,12 +3,15 @@ using System.Data;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ACCP.Application.Auditing;
 using ACCP.Application.Chat;
+using ACCP.Application.Security;
 using ACCP.Domain.Entities;
 using ACCP.Domain.Enums;
 using ACCP.Infrastructure.Data;
 using ACCP.Infrastructure.Identity;
 using ACCP.Infrastructure.Security;
+using ACCP.Infrastructure.Services;
 using ACCP.Web.Security;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -119,6 +122,13 @@ public sealed class IntakeFormalReportService : IIntakeFormalReportService
                 var db = scope.ServiceProvider
                     .GetRequiredService<AccpDbContext>();
 
+                var auditService = scope.ServiceProvider
+                    .GetService<IAuditService>()
+                    ?? new AuditService(
+                        db,
+                        scope.ServiceProvider.GetService<IPiiMaskingService>(),
+                        scope.ServiceProvider.GetService<ISecretKeyProvider>());
+
                 return await db.Database
                     .CreateExecutionStrategy()
                     .ExecuteAsync(async () =>
@@ -147,6 +157,7 @@ public sealed class IntakeFormalReportService : IIntakeFormalReportService
 
                         var result = await SubmitCoreAsync(
                             db,
+                            auditService,
                             conversation,
                             reporter,
                             assessmentId,
@@ -174,6 +185,7 @@ public sealed class IntakeFormalReportService : IIntakeFormalReportService
 
     private static async Task<IntakeFormalReportInfo> SubmitCoreAsync(
         AccpDbContext db,
+        IAuditService auditService,
         IntakeConversation conversation,
         ApplicationUser reporter,
         Guid? assessmentId,
@@ -319,23 +331,6 @@ public sealed class IntakeFormalReportService : IIntakeFormalReportService
             IntakeConversationStatus.AwaitingOfficer;
         conversation.UpdatedAtUtc = now;
 
-        db.AuditLogs.Add(new AuditLog
-        {
-            Action = AuditAction.CaseCreated,
-            ActorUserId = reporter.Id,
-            ActorEmail = null,
-            ActorRole = IdentityRoles.User,
-            CyberCaseId = report.Id,
-            EntityType = nameof(CyberCase),
-            EntityId = report.Id,
-            Description = assessment is null
-                ? $"تم إنشاء البلاغ {report.CaseNumber} بعد مراجعة المشتكي للمسودة وموافقته الصريحة."
-                : $"تم إنشاء البلاغ {report.CaseNumber} بموافقة المشتكي اعتمادًا على التقييم {assessment.Id:D}.",
-            CorrelationId = conversation.Id.ToString("D"),
-            IsSuccessful = true,
-            CreatedAtUtc = now
-        });
-
         db.UserNotifications.Add(new UserNotification
         {
             RecipientUserId = reporter.Id,
@@ -393,8 +388,26 @@ public sealed class IntakeFormalReportService : IIntakeFormalReportService
             }
         }
 
-        // حفظ البلاغ والموافقة والتدقيق والإشعار ضمن المعاملة نفسها.
+        // حفظ البلاغ والموافقة والإشعارات أولاً ثم ختم سجل التدقيق عبر سلسلة الحيازة ضمن المعاملة نفسها.
         await db.SaveChangesAsync(ct);
+
+        await auditService.WriteAsync(
+            new AuditLogRequest
+            {
+                Action = AuditAction.CaseCreated,
+                ActorUserId = null,
+                ActorEmail = null,
+                ActorRole = IdentityRoles.User,
+                CyberCaseId = report.Id,
+                EntityType = nameof(CyberCase),
+                EntityId = report.Id,
+                Description = assessment is null
+                    ? $"تم إنشاء البلاغ {report.CaseNumber} بعد مراجعة المشتكي للمسودة وموافقته الصريحة."
+                    : $"تم إنشاء البلاغ {report.CaseNumber} بموافقة المشتكي اعتمادًا على التقييم {assessment.Id:D}.",
+                CorrelationId = conversation.Id.ToString("N"),
+                IsSuccessful = true
+            },
+            ct);
 
         return ToInfo(
             conversation,

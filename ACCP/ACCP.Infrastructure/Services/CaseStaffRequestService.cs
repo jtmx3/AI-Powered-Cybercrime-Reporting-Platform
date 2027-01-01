@@ -315,7 +315,7 @@ public sealed class CaseStaffRequestService : ICaseStaffRequestService
                         Description =
                             $"وافق المدير على طلب {GetRequestTypeText(request.RequestType)} " +
                             $"للقضية {request.CyberCase.CaseNumber}، " +
-                            $"وحدد الموظف {target.Email}."
+                            $"وحدد الموظف {target.Id:D}."
                     });
 
                     return TransactionOutcome<bool>.Commit(true);
@@ -604,7 +604,7 @@ public sealed class CaseStaffRequestService : ICaseStaffRequestService
             EntityId = request.CyberCaseId,
             Description =
                 $"حوّل المدير مسؤولية القضية من الموظف " +
-                $"{previousOfficerId} إلى {target.Email}."
+                $"{previousOfficerId:D} إلى {target.Id:D}."
         });
     }
 
@@ -659,7 +659,7 @@ public sealed class CaseStaffRequestService : ICaseStaffRequestService
             EntityType = nameof(CaseCollaborator),
             EntityId = collaborator.Id,
             Description =
-                $"أضاف المدير الموظف {target.Email} كمشارك " +
+                $"أضاف المدير الموظف {target.Id:D} كمشارك " +
                 $"في القضية {request.CyberCase.CaseNumber}."
         });
     }

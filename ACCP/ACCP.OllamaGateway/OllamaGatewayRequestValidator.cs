@@ -22,6 +22,11 @@ public static class OllamaGatewayRequestValidator
 
         try
         {
+            // L-01: Reject duplicate JSON object property names to prevent parser-differential attacks
+            // between .NET JsonDocument and Ollama's Go JSON decoder.
+            if (HasDuplicateJsonKeys(payload))
+                return false;
+
             using var document = JsonDocument.Parse(payload);
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object ||
@@ -41,6 +46,7 @@ public static class OllamaGatewayRequestValidator
             var hasImages = false;
             var totalCharacters = 0;
             var totalImageBase64Chars = 0;
+            var messageIndex = 0;
 
             foreach (var message in messages.EnumerateArray())
             {
@@ -53,13 +59,19 @@ public static class OllamaGatewayRequestValidator
                     content.ValueKind != JsonValueKind.String)
                     return false;
 
+                var roleValue = role.GetString();
+
+                // L-01: Permit at most one "system" message and ONLY at index 0.
+                if (string.Equals(roleValue, "system", StringComparison.Ordinal) && messageIndex != 0)
+                    return false;
+
                 totalCharacters += content.GetString()?.Length ?? 0;
                 if (totalCharacters > 100_000)
                     return false;
 
                 if (message.TryGetProperty("images", out var imagesElement))
                 {
-                    if (!string.Equals(role.GetString(), "user", StringComparison.Ordinal) ||
+                    if (!string.Equals(roleValue, "user", StringComparison.Ordinal) ||
                         imagesElement.ValueKind != JsonValueKind.Array ||
                         imagesElement.GetArrayLength() is < 1 or > MaxVisionImages)
                         return false;
@@ -77,8 +89,14 @@ public static class OllamaGatewayRequestValidator
                         totalImageBase64Chars += b64.Length;
                         if (totalImageBase64Chars > MaxVisionBase64Characters)
                             return false;
+
+                        // L-01: Validate Base64 encoding and PNG/JPEG/WebP image magic header bytes.
+                        if (!IsValidBase64ImagePayload(b64))
+                            return false;
                     }
                 }
+
+                messageIndex++;
             }
 
             var requestedModel = modelElement.GetString();
@@ -127,5 +145,60 @@ public static class OllamaGatewayRequestValidator
         {
             return false;
         }
+    }
+
+    private static bool HasDuplicateJsonKeys(ReadOnlySpan<byte> payload)
+    {
+        var reader = new Utf8JsonReader(payload, new JsonReaderOptions
+        {
+            CommentHandling = JsonCommentHandling.Disallow,
+            AllowTrailingCommas = false,
+            MaxDepth = 16
+        });
+
+        var objectKeys = new Stack<HashSet<string>>();
+        while (reader.Read())
+        {
+            switch (reader.TokenType)
+            {
+                case JsonTokenType.StartObject:
+                    objectKeys.Push(new HashSet<string>(StringComparer.Ordinal));
+                    break;
+                case JsonTokenType.EndObject:
+                    if (objectKeys.Count > 0)
+                        objectKeys.Pop();
+                    break;
+                case JsonTokenType.PropertyName:
+                    var name = reader.GetString() ?? string.Empty;
+                    if (objectKeys.Count > 0 && !objectKeys.Peek().Add(name))
+                        return true;
+                    break;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsValidBase64ImagePayload(string base64)
+    {
+        var maxDecodedLength = ((base64.Length / 4) * 3) + 4;
+        if (maxDecodedLength <= 0 || maxDecodedLength > 4_500_000)
+            return false;
+
+        var buffer = new byte[maxDecodedLength];
+        if (!Convert.TryFromBase64String(base64, buffer, out var bytesWritten) || bytesWritten < 3)
+            return false;
+
+        var span = buffer.AsSpan(0, bytesWritten);
+        bool isPng = span.Length >= 8
+            && span[0] == 0x89 && span[1] == 0x50 && span[2] == 0x4E && span[3] == 0x47
+            && span[4] == 0x0D && span[5] == 0x0A && span[6] == 0x1A && span[7] == 0x0A;
+        bool isJpeg = span.Length >= 3
+            && span[0] == 0xFF && span[1] == 0xD8 && span[2] == 0xFF;
+        bool isWebp = span.Length >= 12
+            && span[0] == 0x52 && span[1] == 0x49 && span[2] == 0x46 && span[3] == 0x46
+            && span[8] == 0x57 && span[9] == 0x45 && span[10] == 0x42 && span[11] == 0x50;
+
+        return isPng || isJpeg || isWebp;
     }
 }

@@ -1,3 +1,5 @@
+using ACCP.Application.Auditing;
+using ACCP.Domain.Enums;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -33,6 +35,9 @@ public static class IdentitySeeder
                 .GetRequiredService<
                     UserManager<ApplicationUser>>();
 
+        IAuditService? auditService =
+            scope.ServiceProvider.GetService<IAuditService>();
+
         string[] roleNames =
         [
             IdentityRoles.User,
@@ -58,14 +63,17 @@ public static class IdentitySeeder
         }
 
         await SeedAdminFromEnvironmentAsync(
-            userManager);
+            userManager,
+            auditService);
 
         await ResetOfficerPasswordFromEnvironmentAsync(
-            userManager);
+            userManager,
+            auditService);
     }
 
     private static async Task SeedAdminFromEnvironmentAsync(
-        UserManager<ApplicationUser> userManager)
+        UserManager<ApplicationUser> userManager,
+        IAuditService? auditService)
     {
         string? adminEmail =
             Environment.GetEnvironmentVariable(
@@ -98,6 +106,7 @@ public static class IdentitySeeder
             await userManager.FindByEmailAsync(
                 adminEmail!);
 
+        var createdNewAdmin = false;
         if (adminUser is null)
         {
             adminUser = new ApplicationUser
@@ -119,11 +128,15 @@ public static class IdentitySeeder
             EnsureSucceeded(
                 createResult,
                 "تعذر إنشاء حساب المدير.");
+            createdNewAdmin = true;
         }
 
-        if (!adminUser.IsActive)
+        var reactivatedAdmin = false;
+        if (!adminUser.IsActive || !adminUser.EmailConfirmed)
         {
+            reactivatedAdmin = !adminUser.IsActive;
             adminUser.IsActive = true;
+            adminUser.EmailConfirmed = true;
 
             IdentityResult updateResult =
                 await userManager.UpdateAsync(
@@ -139,6 +152,7 @@ public static class IdentitySeeder
                 adminUser,
                 IdentityRoles.Admin);
 
+        var grantedAdminRole = false;
         if (!isAdmin)
         {
             IdentityResult addToRoleResult =
@@ -149,11 +163,39 @@ public static class IdentitySeeder
             EnsureSucceeded(
                 addToRoleResult,
                 "تعذر منح الحساب صلاحية المدير.");
+            grantedAdminRole = true;
+        }
+
+        // L-05 / NEW-M-07: Emit sealed SYSTEM audit entries for startup admin creation, reactivation, or promotion.
+        if (auditService is not null && (createdNewAdmin || reactivatedAdmin || grantedAdminRole))
+        {
+            var action = createdNewAdmin
+                ? AuditAction.AccountCreated
+                : AuditAction.AccountActivated;
+
+            var description = createdNewAdmin
+                ? "تم إنشاء حساب المدير وتفعيله عبر متغيرات التهيئة عند بدء التشغيل."
+                : grantedAdminRole
+                    ? "تم منح صلاحية المدير وتفعيل الحساب عبر متغيرات التهيئة عند بدء التشغيل."
+                    : "تمت إعادة تفعيل حساب المدير عبر متغيرات التهيئة عند بدء التشغيل.";
+
+            await auditService.WriteAsync(new AuditLogRequest
+            {
+                Action = action,
+                ActorUserId = null,
+                ActorEmail = null,
+                ActorRole = "SYSTEM",
+                EntityType = nameof(ApplicationUser),
+                EntityId = adminUser.Id,
+                Description = description,
+                IsSuccessful = true
+            });
         }
     }
 
     private static async Task ResetOfficerPasswordFromEnvironmentAsync(
-        UserManager<ApplicationUser> userManager)
+        UserManager<ApplicationUser> userManager,
+        IAuditService? auditService)
     {
         string? officerEmail =
             Environment.GetEnvironmentVariable(
@@ -210,6 +252,12 @@ public static class IdentitySeeder
                 $"حساب الموظف {officerEmail} غير فعال.");
         }
 
+        if (newPassword!.Length < 12)
+        {
+            throw new InvalidOperationException(
+                "كلمة مرور الموظف في ACCP_OFFICER_RESET_PASSWORD يجب ألا تقل عن 12 حرفًا.");
+        }
+
         string resetToken =
             await userManager.GeneratePasswordResetTokenAsync(
                 officer);
@@ -223,6 +271,21 @@ public static class IdentitySeeder
         EnsureSucceeded(
             resetResult,
             $"تعذر إعادة تعيين كلمة مرور الموظف {officerEmail}.");
+
+        if (auditService is not null)
+        {
+            await auditService.WriteAsync(new AuditLogRequest
+            {
+                Action = AuditAction.AccountPasswordReset,
+                ActorUserId = null,
+                ActorEmail = null,
+                ActorRole = "SYSTEM",
+                EntityType = nameof(ApplicationUser),
+                EntityId = officer.Id,
+                Description = "تمت إعادة تعيين كلمة مرور حساب موظف عبر متغيرات التهيئة عند بدء التشغيل.",
+                IsSuccessful = true
+            });
+        }
     }
 
     private static void EnsureSucceeded(

@@ -155,20 +155,25 @@ public static class AuditHashChain
             entry.Id.ToString("N"),
             ((int)entry.Action).ToString(CultureInfo.InvariantCulture),
             entry.ActorUserId?.ToString("N") ?? string.Empty,
-            entry.ActorEmail ?? string.Empty,
-            entry.ActorRole ?? string.Empty,
+            SanitizeCanonicalField(entry.ActorEmail),
+            SanitizeCanonicalField(entry.ActorRole),
             entry.CyberCaseId?.ToString("N") ?? string.Empty,
-            entry.EntityType ?? string.Empty,
+            SanitizeCanonicalField(entry.EntityType),
             entry.EntityId?.ToString("N") ?? string.Empty,
-            entry.Description ?? string.Empty,
+            SanitizeCanonicalField(entry.Description),
             entry.IsSuccessful ? "1" : "0",
-            entry.FailureReason ?? string.Empty,
-            entry.IpAddress ?? string.Empty,
-            entry.UserAgent ?? string.Empty,
-            originalCorrelationId ?? string.Empty,
+            SanitizeCanonicalField(entry.FailureReason),
+            SanitizeCanonicalField(entry.IpAddress),
+            SanitizeCanonicalField(entry.UserAgent),
+            SanitizeCanonicalField(originalCorrelationId),
             timestamp,
             previousHash);
     }
+
+    public static string SanitizeCanonicalField(string? value) =>
+        string.IsNullOrEmpty(value)
+            ? string.Empty
+            : value.Replace("\u001F", string.Empty, StringComparison.Ordinal);
 
     private static bool IsLowercaseHex(string value)
     {

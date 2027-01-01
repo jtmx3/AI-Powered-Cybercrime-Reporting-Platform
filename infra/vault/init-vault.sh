@@ -21,5 +21,7 @@ else
     MASTER_KEY="$(head -c 32 /dev/urandom | base64 | tr -d '\n')"
 fi
 
-vault kv put secret/wathiq/kms master_key_base64="${MASTER_KEY}" >/dev/null
+# NEW-M-07: Pipe the master key over stdin so it never appears in /proc/<pid>/cmdline.
+printf '{"master_key_base64":"%s"}' "${MASTER_KEY}" | vault kv put secret/wathiq/kms - >/dev/null
+unset MASTER_KEY
 echo "[vault-init] Seeded 256-bit AES master key into HashiCorp Vault (secret/wathiq/kms)."

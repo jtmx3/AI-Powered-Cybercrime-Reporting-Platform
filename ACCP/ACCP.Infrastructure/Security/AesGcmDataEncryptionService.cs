@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
 using ACCP.Application.Security;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace ACCP.Infrastructure.Security;
 
@@ -17,6 +19,8 @@ public sealed class AesGcmDataEncryptionService : IDataEncryptionService
     public const string IntakeAttachmentPurpose = "intake-attachment-at-rest";
     public const string DatabaseFieldPurpose = "database-field-at-rest";
 
+    public const string AllowLegacyPlaintextReadConfigKey = "Security:Encryption:AllowLegacyPlaintextRead";
+
     private static readonly byte[] BinaryMagic = Encoding.ASCII.GetBytes("WATHIQE1");
     private const string StringPrefix = "enc:v1:";
     private const int NonceSize = 12; // 96-bit standard GCM nonce
@@ -24,9 +28,30 @@ public sealed class AesGcmDataEncryptionService : IDataEncryptionService
 
     private readonly ISecretKeyProvider _keyProvider;
 
+    public bool AllowLegacyPlaintextRead { get; }
+
     public AesGcmDataEncryptionService(ISecretKeyProvider keyProvider)
+        : this(keyProvider, allowLegacyPlaintextRead: false)
+    {
+    }
+
+    public AesGcmDataEncryptionService(
+        ISecretKeyProvider keyProvider,
+        bool allowLegacyPlaintextRead)
     {
         _keyProvider = keyProvider ?? throw new ArgumentNullException(nameof(keyProvider));
+        AllowLegacyPlaintextRead = allowLegacyPlaintextRead;
+    }
+
+    [ActivatorUtilitiesConstructor]
+    public AesGcmDataEncryptionService(
+        ISecretKeyProvider keyProvider,
+        IConfiguration configuration)
+        : this(
+            keyProvider,
+            (configuration ?? throw new ArgumentNullException(nameof(configuration)))
+                .GetValue<bool>(AllowLegacyPlaintextReadConfigKey))
+    {
     }
 
     public bool IsEncryptedPayload(ReadOnlySpan<byte> payload) =>
@@ -61,10 +86,20 @@ public sealed class AesGcmDataEncryptionService : IDataEncryptionService
 
     public byte[] DecryptBytes(ReadOnlySpan<byte> payload, string purpose)
     {
+        if (payload.IsEmpty)
+        {
+            return [];
+        }
+
         if (!IsEncryptedPayload(payload))
         {
-            // Backward-compatible read for legacy unencrypted files stored prior to hardening.
-            return payload.ToArray();
+            if (AllowLegacyPlaintextRead)
+            {
+                return payload.ToArray();
+            }
+
+            throw new CryptographicException(
+                "Binary payload is missing the required WATHIQE1 encrypted envelope header.");
         }
 
         var key = _keyProvider.DeriveKey(purpose, 32);
@@ -95,11 +130,8 @@ public sealed class AesGcmDataEncryptionService : IDataEncryptionService
     {
         ArgumentNullException.ThrowIfNull(plaintext);
 
-        if (IsEncryptedString(plaintext))
-        {
-            return plaintext;
-        }
-
+        // Always encrypt plaintext verbatim; never short-circuit on caller-supplied "enc:v1:" prefixes,
+        // which would otherwise persist unencrypted data and trigger CryptographicException on read (NEW-H-01).
         var key = _keyProvider.DeriveKey(purpose, 32);
         try
         {
@@ -128,13 +160,32 @@ public sealed class AesGcmDataEncryptionService : IDataEncryptionService
     {
         ArgumentNullException.ThrowIfNull(value);
 
-        if (!IsEncryptedString(value))
+        if (value.Length == 0)
         {
-            // Backward-compatible read for pre-existing plaintext rows.
-            return value;
+            return string.Empty;
         }
 
-        var raw = Convert.FromBase64String(value[StringPrefix.Length..]);
+        if (!IsEncryptedString(value))
+        {
+            if (AllowLegacyPlaintextRead)
+            {
+                return value;
+            }
+
+            throw new CryptographicException(
+                "String payload is missing the required enc:v1: encrypted envelope prefix.");
+        }
+
+        byte[] raw;
+        try
+        {
+            raw = Convert.FromBase64String(value[StringPrefix.Length..]);
+        }
+        catch (FormatException ex)
+        {
+            throw new CryptographicException("Encrypted string payload is not valid Base64.", ex);
+        }
+
         if (raw.Length < NonceSize + TagSize)
         {
             throw new CryptographicException("Encrypted string payload is malformed.");

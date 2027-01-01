@@ -3,6 +3,7 @@ using ACCP.Application.Chat;
 using ACCP.Domain.Entities;
 using ACCP.Infrastructure.Data;
 using ACCP.Infrastructure.Identity;
+using ACCP.Infrastructure.Security;
 using ACCP.Web.Security;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -145,7 +146,9 @@ public sealed class IntakeConversationService : IIntakeConversationService
         RequireId(conversationId);
         RequireId(operationId);
 
-        var text = content?.Trim() ?? string.Empty;
+        // NEW-L-01: Strip reserved internal OCR/system markers from untrusted reporter text
+        // so users cannot spoof system screening states or inject fake OCR analysis blocks.
+        var text = StripReservedSystemMarkers(content)?.Trim() ?? string.Empty;
 
         if (text.Length is < 2 or > 3000 ||
             text.Any(c => char.IsControl(c) &&
@@ -309,6 +312,34 @@ public sealed class IntakeConversationService : IIntakeConversationService
                 Number: 1205 or 2601 or 2627
             }
         };
+
+    public static string? StripReservedSystemMarkers(string? input)
+    {
+        if (string.IsNullOrEmpty(input))
+        {
+            return input;
+        }
+
+        string[] reservedMarkers =
+        [
+            IntakeSensitiveMediaConstants.WithheldSystemMarker,
+            IntakeSensitiveMediaConstants.UnavailableSystemMarker,
+            IntakeSensitiveMediaConstants.DecodeFailedSystemMarker,
+            IntakeConversationState.ImageAnalysisFailedMarker,
+            IntakeConversationState.ImageAnalysisSucceededMarker
+        ];
+
+        var cleaned = input;
+        foreach (var marker in reservedMarkers)
+        {
+            if (cleaned.Contains(marker, StringComparison.Ordinal))
+            {
+                cleaned = cleaned.Replace(marker, string.Empty, StringComparison.Ordinal);
+            }
+        }
+
+        return cleaned;
+    }
 
     private static void RequireId(Guid id)
     {

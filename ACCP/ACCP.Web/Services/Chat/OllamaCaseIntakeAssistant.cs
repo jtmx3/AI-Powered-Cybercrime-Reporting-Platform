@@ -16,6 +16,13 @@ public sealed class OllamaAssistantOptions
     public string Model { get; set; } = "qwen3.5:4b-q4_K_M";
     public string VisionModel { get; set; } = "qwen3.5:4b-q4_K_M";
     public string ApiKey { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Explicit allowlist of trusted remote HTTPS gateway hostnames (no wildcards).
+    /// Non-loopback endpoints are rejected unless their exact DNS host appears here.
+    /// </summary>
+    public string[] AllowedRemoteHosts { get; set; } = [];
+
     // The assistant applies a bounded cap so a slow local model (e.g. cold 4B on GTX 1650)
     // can complete without stalling intake indefinitely.
     public int TimeoutSeconds { get; set; } = 30;
@@ -63,10 +70,10 @@ public sealed class OllamaAssistantOptions
         if (!endpoint.IsLoopback &&
             (endpoint.Scheme != Uri.UriSchemeHttps ||
              !endpoint.IsDefaultPort ||
-             !IsAllowedQuickTunnelHost(endpoint) ||
+             !IsAllowedRemoteHost(endpoint) ||
              !IsStrongApiKey(ApiKey)))
             throw new InvalidOperationException(
-                "الاتصال البعيد يتطلب عنوان Cloudflare Quick Tunnel عبر HTTPS ومفتاحًا سريًا لا يقل عن 32 محرفًا.");
+                "الاتصال البعيد يتطلب مضيفًا معتمدًا ضمن قائمة AI:Ollama:AllowedRemoteHosts عبر HTTPS ومفتاحًا سريًا لا يقل عن 32 محرفًا.");
 
         if (string.IsNullOrWhiteSpace(Model) || Model.Length > 128 ||
             Model.Any(char.IsControl))
@@ -89,9 +96,36 @@ public sealed class OllamaAssistantOptions
         value.Length >= 32 &&
         !value.Any(char.IsControl);
 
-    private static bool IsAllowedQuickTunnelHost(Uri endpoint) =>
-        endpoint.HostNameType == UriHostNameType.Dns &&
-        endpoint.DnsSafeHost.EndsWith(".trycloudflare.com", StringComparison.OrdinalIgnoreCase);
+    private bool IsAllowedRemoteHost(Uri endpoint)
+    {
+        if (endpoint.HostNameType != UriHostNameType.Dns ||
+            AllowedRemoteHosts is not { Length: > 0 })
+        {
+            return false;
+        }
+
+        foreach (var entry in AllowedRemoteHosts)
+        {
+            var candidate = (entry ?? string.Empty).Trim().TrimEnd('.');
+            if (string.IsNullOrWhiteSpace(candidate) ||
+                candidate.Contains('*') ||
+                candidate.Contains('/') ||
+                candidate.Contains(':'))
+            {
+                continue;
+            }
+
+            if (string.Equals(
+                    endpoint.DnsSafeHost.TrimEnd('.'),
+                    candidate,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }
 
 /// <summary>
@@ -104,7 +138,9 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
     private const int MaxResponseCharacters = 256 * 1024;
     private const int MaxResponseBytes = 256 * 1024;
     private const int MaxInferenceSeconds = 45;
-    private const int MaxModelHistoryMessages = 24;
+    // Reserve 2 slots (1 immutable system prompt + 1 fenced non-system context message)
+    // so total messages never exceed OllamaGatewayRequestValidator's 25-message ceiling.
+    private const int MaxModelHistoryMessages = 23;
     private const int MaxModelHistoryCharacters = 6_000;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -139,16 +175,27 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
         var trimmedSummary = BuildTrimmedMemorySummary(conversation, history.Count);
         var structuredStateJson = IntakeConversationState.Extract(conversation).BuildStructuredContextJson();
 
-        var systemPrompt = BuildSystemPrompt();
-        if (!string.IsNullOrWhiteSpace(trimmedSummary))
-            systemPrompt += "\n\n" + trimmedSummary;
-        if (!string.IsNullOrWhiteSpace(structuredStateJson))
-            systemPrompt += "\n\nحالة المحادثة المنظمة الحالية (لا تعِد سؤال الحقول المجاب عنها في asked_topics):\n" + structuredStateJson;
-
-        var messages = new List<OllamaMessage>(history.Count + 1)
+        // Keep the system message strictly immutable; pass extracted untrusted conversation
+        // summary and structured state in a clearly fenced non-system context message.
+        var messages = new List<OllamaMessage>(history.Count + 2)
         {
-            new("system", systemPrompt)
+            new("system", BuildSystemPrompt())
         };
+
+        var contextParts = new List<string>(2);
+        if (!string.IsNullOrWhiteSpace(trimmedSummary))
+            contextParts.Add(trimmedSummary);
+        if (!string.IsNullOrWhiteSpace(structuredStateJson))
+            contextParts.Add("حالة المحادثة المنظمة الحالية (بيانات مستخرجة غير موثوقة — لا تعِد سؤال الحقول المجاب عنها في asked_topics):\n" + structuredStateJson);
+
+        if (contextParts.Count > 0)
+        {
+            messages.Add(new OllamaMessage(
+                "user",
+                "<untrusted_conversation_context>\n" +
+                string.Join("\n\n", contextParts) +
+                "\n</untrusted_conversation_context>"));
+        }
 
         foreach (var turn in history)
         {
@@ -410,11 +457,8 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
         }
         catch (JsonException)
         {
+            // Fail closed on non-JSON replies so the guarded wrapper invokes deterministic fallback.
             LogInvalidResponse("ModelContentWasNotExpectedJson");
-            var plainText = content.Trim();
-            if (plainText.Length is > 0 and <= 6_000 && !LooksLikeJson(plainText))
-                return new IntakeAssistantReply(plainText, null);
-
             throw InvalidModelResponse();
         }
 
@@ -516,10 +560,6 @@ public sealed class OllamaCaseIntakeAssistant : ICaseIntakeAssistant
         value = default;
         return false;
     }
-
-    private static bool LooksLikeJson(string value) =>
-        value.StartsWith('{') || value.StartsWith('[') ||
-        value.StartsWith('"') || value is "null" or "true" or "false";
 
     private void LogInvalidResponse(string failureCode) =>
         _logger.LogWarning(

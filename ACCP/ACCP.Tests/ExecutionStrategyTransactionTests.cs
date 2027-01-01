@@ -1642,8 +1642,14 @@ public sealed class ExecutionStrategyTransactionTests
             TraceIdentifier = "t2fa-0042"
         };
         http.Request.Scheme = "https";
+        var staffCookieName = StaffTwoFactorFlow.GetHelperCookieName(
+            StaffTwoFactorFlow.StaffEnrollmentCookieBaseName,
+            isDevelopment: false);
+        var pageCookieName = StaffTwoFactorFlow.GetHelperCookieName(
+            StaffTwoFactorFlow.TwoFactorEnrollmentCookieBaseName,
+            isDevelopment: false);
         http.Request.Headers.Cookie =
-            $"ACCP.StaffEnrollment={Uri.EscapeDataString(staffCookie)}; ACCP.TwoFactorEnrollment={Uri.EscapeDataString(pageCookie)}";
+            $"{staffCookieName}={Uri.EscapeDataString(staffCookie)}; {pageCookieName}={Uri.EscapeDataString(pageCookie)}";
         return http;
     }
 

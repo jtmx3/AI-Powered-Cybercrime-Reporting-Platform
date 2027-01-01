@@ -211,7 +211,8 @@ public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             }
         }
 
-        // 3. Inspect assistant output for prompt leakage or unauthorized legal advice.
+        // 3. Inspect assistant output for prompt leakage, unauthorized legal advice,
+        //    Markdown image exfiltration, external URLs, and accidentally echoed PII.
         var outputCheck = _guard.InspectAssistantReply(reply);
         if (!outputCheck.IsAllowed)
         {
@@ -222,6 +223,17 @@ public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
 
             throw new InvalidOperationException(
                 outputCheck.UserFacingMessage ?? "تم إيقاف رد المساعد لمخالفته سياسات الأمان.");
+        }
+
+        if (outputCheck.SanitizedMessage is not null &&
+            !string.Equals(outputCheck.SanitizedMessage, reply.Message, StringComparison.Ordinal))
+        {
+            reply = reply with { Message = outputCheck.SanitizedMessage };
+        }
+
+        if (outputCheck.SanitizedAssessment is not null)
+        {
+            reply = reply with { Assessment = outputCheck.SanitizedAssessment };
         }
 
         return reply;
@@ -1597,8 +1609,8 @@ public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
 
             if (state.IsFormalReportDeclinedOrWithdrawn ||
                 hasSyntheticLeak ||
-                (!state.HasExtractedFacts && sanitizedAssessment.ShouldOfferFormalReport) ||
-                (!state.HasExplicitReportRequest && sanitizedAssessment.ShouldOfferFormalReport && state.UserTurnCount <= 2))
+                (!state.HasExplicitReportRequest && sanitizedAssessment.ShouldOfferFormalReport &&
+                 (state.UserTurnCount <= 1 || (state.UserTurnCount <= 2 && ClaimsDraftPreparedWithoutNegation(normalizedMessage)))))
             {
                 sanitizedAssessment = null;
                 strippedAssessment = true;
@@ -1620,18 +1632,19 @@ public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
 
     private static bool ClaimsDraftPreparedWithoutNegation(string normalizedMessage)
     {
-        if (normalizedMessage.Contains("ما رح اجهز مسوده", StringComparison.Ordinal) ||
-            normalizedMessage.Contains("لن اجهز مسوده", StringComparison.Ordinal) ||
-            normalizedMessage.Contains("ما رح ينرفع", StringComparison.Ordinal))
+        var text = normalizedMessage.Replace('ة', 'ه');
+        if (text.Contains("ما رح اجهز مسوده", StringComparison.Ordinal) ||
+            text.Contains("لن اجهز مسوده", StringComparison.Ordinal) ||
+            text.Contains("ما رح ينرفع", StringComparison.Ordinal))
         {
             return false;
         }
 
-        return normalizedMessage.Contains("رح نجهز مسوده", StringComparison.Ordinal) ||
-               normalizedMessage.Contains("رح اجهزلك مسوده", StringComparison.Ordinal) ||
-               normalizedMessage.Contains("جهزتلك مسوده", StringComparison.Ordinal) ||
-               normalizedMessage.Contains("جهزت مسوده", StringComparison.Ordinal) ||
-               normalizedMessage.Contains("تحت المحادثه", StringComparison.Ordinal);
+        return text.Contains("رح نجهز مسوده", StringComparison.Ordinal) ||
+               text.Contains("رح اجهزلك مسوده", StringComparison.Ordinal) ||
+               text.Contains("جهزتلك مسوده", StringComparison.Ordinal) ||
+               text.Contains("جهزت مسوده", StringComparison.Ordinal) ||
+               text.Contains("تحت المحادثه", StringComparison.Ordinal);
     }
 
     private static bool ContainsBrokenOrNonJordanianArtifacts(string normalizedMessage)

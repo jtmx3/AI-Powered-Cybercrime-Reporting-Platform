@@ -1,3 +1,5 @@
+using System.Data;
+using System.Globalization;
 using ACCP.Application.Auditing;
 using ACCP.Application.Security;
 using ACCP.Domain.Entities;
@@ -5,11 +7,15 @@ using ACCP.Domain.Enums;
 using ACCP.Infrastructure.Data;
 using ACCP.Infrastructure.Security;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace ACCP.Infrastructure.Services;
 
 public sealed class AuditService : IAuditService
 {
+    public const string SqlServerAppLockResource = "ACCP_AuditHashChain_Write";
+    public const int SqlServerAppLockTimeoutMs = 10_000;
+
     private const int MaximumResults = 1000;
     private const int MaximumSearchTermLength = 200;
     private static readonly SemaphoreSlim ChainWriteLock = new(1, 1);
@@ -89,6 +95,12 @@ public sealed class AuditService : IAuditService
             request.CorrelationId,
             100);
 
+        var failureReason = CleanOptional(
+            request.FailureReason is null
+                ? null
+                : _piiMasking.MaskSensitiveText(request.FailureReason),
+            500);
+
         if (_keyProvider is null)
         {
             var unsealedLog = new AuditLog
@@ -102,11 +114,7 @@ public sealed class AuditService : IAuditService
                 EntityId = entityId,
                 Description = description,
                 IsSuccessful = request.IsSuccessful,
-                FailureReason = CleanOptional(
-                    request.FailureReason is null
-                        ? null
-                        : _piiMasking.MaskSensitiveText(request.FailureReason),
-                    500),
+                FailureReason = failureReason,
                 IpAddress = ipAddress,
                 UserAgent = userAgent,
                 CorrelationId = originalCorrelationId,
@@ -118,84 +126,231 @@ public sealed class AuditService : IAuditService
             return unsealedLog;
         }
 
-        // تسلسل كتابة السجلات المختومة لضمان عدم تضارب رابط السجل السابق (prevHash) والزمن التصاعدي.
+        // على SQL Server: تسلسل كتابة السجلات المختومة عبر قفل تطبيق على مستوى المعاملة (sp_getapplock)
+        // لتجنب تفرع سلسلة التجزئة بين النسخ المتعددة أو حجز SemaphoreSlim أثناء انتظار أقفال SQL Server.
+        if (_dbContext.Database.IsSqlServer())
+        {
+            if (_dbContext.Database.CurrentTransaction is not null)
+            {
+                await AcquireSqlServerAppLockAsync(_dbContext, cancellationToken);
+                return await WriteSealedEntryCoreAsync(
+                    request.Action,
+                    actorUserId,
+                    actorEmail,
+                    actorRole,
+                    cyberCaseId,
+                    entityType,
+                    entityId,
+                    description,
+                    request.IsSuccessful,
+                    failureReason,
+                    ipAddress,
+                    userAgent,
+                    originalCorrelationId,
+                    cancellationToken);
+            }
+
+            var strategy = _dbContext.Database.CreateExecutionStrategy();
+            return await strategy.ExecuteAsync(async () =>
+            {
+                await using var transaction = await _dbContext.Database
+                    .BeginTransactionAsync(cancellationToken);
+
+                await AcquireSqlServerAppLockAsync(_dbContext, cancellationToken);
+
+                var auditLog = await WriteSealedEntryCoreAsync(
+                    request.Action,
+                    actorUserId,
+                    actorEmail,
+                    actorRole,
+                    cyberCaseId,
+                    entityType,
+                    entityId,
+                    description,
+                    request.IsSuccessful,
+                    failureReason,
+                    ipAddress,
+                    userAgent,
+                    originalCorrelationId,
+                    cancellationToken);
+
+                await transaction.CommitAsync(cancellationToken);
+                return auditLog;
+            });
+        }
+
+        // بديل محلي لغير SQL Server فقط (مثل اختبارات SQLite في الذاكرة).
         await ChainWriteLock.WaitAsync(cancellationToken);
         try
         {
-            var latestTimestamp = await _dbContext.AuditLogs
-                .AsNoTracking()
-                .OrderByDescending(x => x.CreatedAtUtc)
-                .Select(x => (DateTime?)x.CreatedAtUtc)
-                .FirstOrDefaultAsync(cancellationToken);
-
-            var latestSealedCorrelation = await _dbContext.AuditLogs
-                .AsNoTracking()
-                .Where(x => x.CorrelationId != null &&
-                            x.CorrelationId.StartsWith(AuditHashChain.SealPrefix))
-                .OrderByDescending(x => x.CreatedAtUtc)
-                .ThenByDescending(x => x.Id)
-                .Select(x => x.CorrelationId)
-                .FirstOrDefaultAsync(cancellationToken);
-
-            var previousHash = AuditHashChain.TryParseSeal(
-                latestSealedCorrelation,
-                out var parsedPrevHash,
-                out _)
-                ? parsedPrevHash
-                : AuditHashChain.GenesisHash;
-
-            var nowUtc = AuditHashChain.NormalizeTimestampUtc(DateTime.UtcNow);
-            if (latestTimestamp.HasValue)
-            {
-                var normalizedLatest = AuditHashChain.NormalizeTimestampUtc(latestTimestamp.Value);
-                if (nowUtc <= normalizedLatest)
-                {
-                    nowUtc = normalizedLatest.AddMilliseconds(1);
-                }
-            }
-
-            var cleanOriginalSuffix = AuditHashChain.NormalizeOriginalCorrelationId(originalCorrelationId);
-
-            var auditLog = new AuditLog
-            {
-                Id = Guid.NewGuid(),
-                Action = request.Action,
-                ActorUserId = actorUserId,
-                ActorEmail = actorEmail,
-                ActorRole = actorRole,
-                CyberCaseId = cyberCaseId,
-                EntityType = entityType,
-                EntityId = entityId,
-                Description = description,
-                IsSuccessful = request.IsSuccessful,
-                FailureReason = CleanOptional(
-                    request.FailureReason is null
-                        ? null
-                        : _piiMasking.MaskSensitiveText(request.FailureReason),
-                    500),
-                IpAddress = ipAddress,
-                UserAgent = userAgent,
-                CreatedAtUtc = nowUtc
-            };
-
-            var sealHex = AuditHashChain.ComputeSealHex(
-                auditLog,
-                cleanOriginalSuffix,
-                previousHash,
-                _keyProvider);
-
-            auditLog.CorrelationId = AuditHashChain.FormatSealedCorrelationId(
-                sealHex,
-                cleanOriginalSuffix);
-
-            _dbContext.AuditLogs.Add(auditLog);
-            await _dbContext.SaveChangesAsync(cancellationToken);
-            return auditLog;
+            return await WriteSealedEntryCoreAsync(
+                request.Action,
+                actorUserId,
+                actorEmail,
+                actorRole,
+                cyberCaseId,
+                entityType,
+                entityId,
+                description,
+                request.IsSuccessful,
+                failureReason,
+                ipAddress,
+                userAgent,
+                originalCorrelationId,
+                cancellationToken);
         }
         finally
         {
             ChainWriteLock.Release();
         }
+    }
+
+    private async Task<AuditLog> WriteSealedEntryCoreAsync(
+        AuditAction action,
+        Guid? actorUserId,
+        string? actorEmail,
+        string actorRole,
+        Guid? cyberCaseId,
+        string entityType,
+        Guid? entityId,
+        string description,
+        bool isSuccessful,
+        string? failureReason,
+        string? ipAddress,
+        string? userAgent,
+        string? originalCorrelationId,
+        CancellationToken cancellationToken)
+    {
+        var latestTimestamp = await _dbContext.AuditLogs
+            .AsNoTracking()
+            .OrderByDescending(x => x.CreatedAtUtc)
+            .Select(x => (DateTime?)x.CreatedAtUtc)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        var latestSealedCorrelation = await _dbContext.AuditLogs
+            .AsNoTracking()
+            .Where(x => x.CorrelationId != null &&
+                        x.CorrelationId.StartsWith(AuditHashChain.SealPrefix))
+            .OrderByDescending(x => x.CreatedAtUtc)
+            .ThenByDescending(x => x.Id)
+            .Select(x => x.CorrelationId)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        var previousHash = AuditHashChain.TryParseSeal(
+            latestSealedCorrelation,
+            out var parsedPrevHash,
+            out _)
+            ? parsedPrevHash
+            : AuditHashChain.GenesisHash;
+
+        var nowUtc = AuditHashChain.NormalizeTimestampUtc(DateTime.UtcNow);
+        if (latestTimestamp.HasValue)
+        {
+            var normalizedLatest = AuditHashChain.NormalizeTimestampUtc(latestTimestamp.Value);
+            if (nowUtc <= normalizedLatest)
+            {
+                nowUtc = normalizedLatest.AddMilliseconds(1);
+            }
+        }
+
+        var cleanOriginalSuffix = AuditHashChain.NormalizeOriginalCorrelationId(originalCorrelationId);
+
+        var auditLog = new AuditLog
+        {
+            Id = Guid.NewGuid(),
+            Action = action,
+            ActorUserId = actorUserId,
+            ActorEmail = actorEmail,
+            ActorRole = actorRole,
+            CyberCaseId = cyberCaseId,
+            EntityType = entityType,
+            EntityId = entityId,
+            Description = description,
+            IsSuccessful = isSuccessful,
+            FailureReason = failureReason,
+            IpAddress = ipAddress,
+            UserAgent = userAgent,
+            CreatedAtUtc = nowUtc
+        };
+
+        var sealHex = AuditHashChain.ComputeSealHex(
+            auditLog,
+            cleanOriginalSuffix,
+            previousHash,
+            _keyProvider!);
+
+        auditLog.CorrelationId = AuditHashChain.FormatSealedCorrelationId(
+            sealHex,
+            cleanOriginalSuffix);
+
+        _dbContext.AuditLogs.Add(auditLog);
+        await _dbContext.SaveChangesAsync(cancellationToken);
+        return auditLog;
+    }
+
+    private static async Task AcquireSqlServerAppLockAsync(
+        AccpDbContext dbContext,
+        CancellationToken cancellationToken)
+    {
+        var currentTransaction = dbContext.Database.CurrentTransaction
+            ?? throw new InvalidOperationException(
+                "An active transaction is required before acquiring the SQL Server audit hash-chain application lock.");
+
+        var connection = dbContext.Database.GetDbConnection();
+        if (connection.State != ConnectionState.Open)
+        {
+            await dbContext.Database.OpenConnectionAsync(cancellationToken);
+        }
+
+        await using var command = connection.CreateCommand();
+        command.Transaction = currentTransaction.GetDbTransaction();
+        command.CommandType = CommandType.Text;
+        command.CommandText = """
+            DECLARE @result int;
+            EXEC @result = sp_getapplock
+                @Resource = @resource,
+                @LockMode = 'Exclusive',
+                @LockOwner = 'Transaction',
+                @LockTimeout = @timeoutMs;
+            SELECT @result;
+            """;
+
+        var resourceParam = command.CreateParameter();
+        resourceParam.ParameterName = "@resource";
+        resourceParam.Value = SqlServerAppLockResource;
+        command.Parameters.Add(resourceParam);
+
+        var timeoutParam = command.CreateParameter();
+        timeoutParam.ParameterName = "@timeoutMs";
+        timeoutParam.Value = SqlServerAppLockTimeoutMs;
+        command.Parameters.Add(timeoutParam);
+
+        var scalar = await command.ExecuteScalarAsync(cancellationToken);
+        var resultCode = scalar is null || scalar is DBNull
+            ? int.MinValue
+            : Convert.ToInt32(scalar, CultureInfo.InvariantCulture);
+
+        ValidateSqlServerAppLockResult(resultCode);
+    }
+
+    public static void ValidateSqlServerAppLockResult(int resultCode)
+    {
+        if (resultCode >= 0)
+        {
+            return;
+        }
+
+        var reason = resultCode switch
+        {
+            -1 => "timed out",
+            -2 => "was canceled",
+            -3 => "was chosen as a deadlock victim",
+            -999 => "failed parameter validation or call precondition",
+            _ => "returned an unexpected error"
+        };
+
+        throw new InvalidOperationException(
+            $"Failed to acquire SQL Server audit hash-chain application lock '{SqlServerAppLockResource}' ({reason}, code {resultCode}).");
     }
 
     public async Task<IReadOnlyList<AuditLog>>
@@ -414,33 +569,31 @@ public sealed class AuditService : IAuditService
         int maximumLength,
         string parameterName)
     {
-        if (string.IsNullOrWhiteSpace(value))
+        var sanitized = AuditHashChain.SanitizeCanonicalField(value).Trim();
+        if (string.IsNullOrWhiteSpace(sanitized))
         {
             throw new ArgumentException(
                 "القيمة المطلوبة فارغة.",
                 parameterName);
         }
 
-        string cleanValue = value.Trim();
-
-        return cleanValue.Length <= maximumLength
-            ? cleanValue
-            : cleanValue[..maximumLength];
+        return sanitized.Length <= maximumLength
+            ? sanitized
+            : sanitized[..maximumLength];
     }
 
     private static string? CleanOptional(
         string? value,
         int maximumLength)
     {
-        if (string.IsNullOrWhiteSpace(value))
+        var sanitized = AuditHashChain.SanitizeCanonicalField(value).Trim();
+        if (string.IsNullOrWhiteSpace(sanitized))
         {
             return null;
         }
 
-        string cleanValue = value.Trim();
-
-        return cleanValue.Length <= maximumLength
-            ? cleanValue
-            : cleanValue[..maximumLength];
+        return sanitized.Length <= maximumLength
+            ? sanitized
+            : sanitized[..maximumLength];
     }
 }
