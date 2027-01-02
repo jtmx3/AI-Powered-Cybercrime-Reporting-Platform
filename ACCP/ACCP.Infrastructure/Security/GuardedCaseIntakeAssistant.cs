@@ -59,7 +59,8 @@ public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
                 state,
                 "أنا معك. إذا في خطر جسدي مباشر هسا، الأولوية الفورية إنك تبتعد لمكان آمن مغلق وتتصل فورًا بالطوارئ المحلية (911) أو بشخص موثوق قريب منك. وحفاظًا على خصوصيتك، ما رح نحلّل أو نعرض أو نحفظ الصورة المرفقة هون؛ ما في داعي تعيد إرسالها.");
         }
-        else if (state.IsImmediatePhysicalDanger)
+        else if (state.IsImmediatePhysicalDanger &&
+                 (state.LatestTurnHasImmediateDanger || state.IsInSafePlace != true || state.LatestConfirmedSafety))
         {
             reply = CreateImmediateDangerReply(state);
         }
@@ -107,6 +108,16 @@ public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
                 state,
                 "للأسف ما بقدر أضمن استرداد المبلغ، لكن التصرّف الأهم هسا هو التواصل فوراً مع البنك عبر قناته الرسمية لوقف أي عمليات إضافية وتوثيق الاعتراض، وعدم مشاركة أي رموز جديدة والاحتفاظ بكل اللقطات والإشعارات.");
         }
+        else if (state.LatestAsksPhotoPrivacy)
+        {
+            reply = AvoidExactDuplicate(
+                state,
+                "أبدًا، ما بنطلب ولا بنعرض ولا بنحلّل أي صور خاصة أو معدّلة هون حفاظًا على خصوصيتك وسلامتك. احتفظ بالأصل بأمان عندك، وإذا قدّمت بلاغًا بنكتفي فقط بلقطات رسائل التهديد النصية وتفاصيل الحساب، وما رح ينرسل أي بلاغ قبل موافقتك الصريحة.");
+        }
+        else if (state.LatestAsksMemoryRecap)
+        {
+            reply = CreateMemoryRecapReply(state);
+        }
         else if (state.LatestIntent is IntakeUserIntent.WithdrawConsent or IntakeUserIntent.DeclineReport)
         {
             reply = CreateConsentWithdrawnOrDeclinedReply(state);
@@ -153,15 +164,15 @@ public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             // regardless of whether the perpetrator demanded money or a meeting.
             reply = CreateImageOrMinorExtortionReply(state);
         }
+        else if (state.LatestIntent == IntakeUserIntent.RequestGuidance)
+        {
+            reply = CreateContextualGuidanceReply(state);
+        }
         else if (state.IsBankOtpFraudContext)
         {
             // Keep high-risk bank impersonation / OTP fraud turns deterministic, accurate,
             // and image-aware (never misclassified as image blackmail).
             reply = CreateBankOtpFraudReply(state);
-        }
-        else if (state.LatestIntent == IntakeUserIntent.RequestGuidance)
-        {
-            reply = CreateContextualGuidanceReply(state);
         }
         else if (state.HasExplicitReportRequest && state.IsHarassmentContext && state.LatestProvidedPlatformOrContact)
         {
@@ -910,6 +921,22 @@ public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
         {
             items.Add("سب وشتم وإساءة لفظية إلكترونية");
         }
+        else if (state.IsBankOtpFraudContext)
+        {
+            items.Add(!string.IsNullOrEmpty(state.TransferredAmount)
+                ? $"احتيال وانتحال صفة بنك بتحويل {state.TransferredAmount}"
+                : "احتيال مالي وانتحال صفة بنك");
+        }
+        else if (state.IsFraudContext)
+        {
+            items.Add(!string.IsNullOrEmpty(state.TransferredAmount)
+                ? $"احتيال إلكتروني بتحويل {state.TransferredAmount}"
+                : "احتيال إلكتروني");
+        }
+        else if (state.IsHackingContext)
+        {
+            items.Add("اختراق أو سرقة حساب إلكتروني");
+        }
         else if (state.IsImpersonationContext)
         {
             items.Add(state.MentionsCredentialRequest ? "انتحال شخصية وطلب كلمة مرور" : "انتحال شخصية إلكتروني");
@@ -1329,6 +1356,21 @@ public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             $"الأفضل تحتفظ بأي محادثات أو لقطات شاشة وبيانات الحساب قبل ما تعمل حظر، وتتجنب التفاعل مع الشخص أو مشاركة أي بيانات حساسة. {reportChoiceClause}");
     }
 
+    private static IntakeAssistantReply CreateMemoryRecapReply(IntakeConversationState state)
+    {
+        var recap = BuildCompactContextRecap(state);
+        if (string.IsNullOrWhiteSpace(recap))
+        {
+            return AvoidExactDuplicate(
+                state,
+                "نعم، أنا متابع معك ضمن نفس المحادثة. إذا بتحب نلخّص التفاصيل أو نجهز مسودة أولية تراجعها وتصححها، احكيلي «بدي بلاغ» (وما رح ينرسل إشي قبل موافقتك الصريحة).");
+        }
+
+        return AvoidExactDuplicate(
+            state,
+            $"أكيد متذكر، التفاصيل المسجّلة عندي حتى الآن: {recap}. إذا فيه أي تعديل أو تفصيل جديد خبرني، أو اكتبلي «بدي بلاغ» إذا بدك أجهزلك مسودة أولية تراجعها.");
+    }
+
     private static IntakeAssistantReply AvoidExactDuplicate(
         IntakeConversationState state,
         string candidate)
@@ -1448,7 +1490,9 @@ public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
         {
             nextQuestion = "على أي تطبيق أو وسيلة تواصل وصلك الطلب؟";
         }
-        else if (!state.HasScreenshotAttachment && !state.AskedAdditionalDetails)
+        else if (!state.HasScreenshotAttachment &&
+                 !state.AskedAdditionalDetails &&
+                 !state.PreviousAssistantMessages.Any(m => m.Contains("لقطة شاشة لإشعار التحويل", StringComparison.Ordinal)))
         {
             nextQuestion = "إذا عندك لقطة شاشة لإشعار التحويل أو المحادثة (من غير رمز التحقق) بتقدر ترفقها، أو خبرني إذا بدك أجهزلك مسودة بلاغ للمراجعة؟";
         }
@@ -1543,6 +1587,7 @@ public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             "اعطني رمز التحقق",
             "شاركني رمز التحقق",
             "واقعة مصطنعة",
+            "مصطنع",
             "لأغراض الاختبار",
             "درجة فرز اصطناعية",
             "موقف طريف",
@@ -1713,7 +1758,7 @@ public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
     [GeneratedRegex(@"(?<!\p{L})(?:ده|دي|دول|ايه|علشان|فين|مفيش|هتاكد|هعمل|هقول|هتجهز|هسالك|هسالوك|هنتكلم|هنعطيك|هتحضير|هقدر|تبقا|معاهم|هتفضل|هسوا|مفيديش|هتفكر)(?!\p{L})", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex EgyptianDialectArtifactRegex();
 
-    [GeneratedRegex(@"[\u4E00-\u9FFF\u0400-\u04FF\u1E00-\u1EFF]", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
+    [GeneratedRegex(@"[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F\u0400-\u04FF\u0370-\u03FF\u0590-\u05FF\u0900-\u097F\u0E00-\u0E7F\u1E00-\u1EFF]", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex NonArabicScriptLeakRegex();
 
     private static bool RepeatsPreviousAssistantReplyOrQuestion(

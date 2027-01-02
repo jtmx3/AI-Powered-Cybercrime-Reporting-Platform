@@ -197,8 +197,11 @@ public sealed partial class IntakeConversationState
     private static readonly string[] BankImpersonationMarkers =
     [
         "ينتحل صفة البنك", "ينتحل صفه البنك", "انتحل صفة البنك", "انتحل صفه البنك",
-        "موظف بنك", "موظف البنك", "خدمة عملاء البنك", "من البنك", "صفة البنك", "صفه البنك",
-        "حسابي البنكي", "تطبيق البنك", "البنك اوقف", "البنك وقف"
+        "موظف بنك", "موظف البنك", "خدمة عملاء البنك", "صفة البنك", "صفه البنك",
+        "اتصل من البنك", "اتصال من البنك", "رسالة من البنك", "رساله من البنك",
+        "تواصل معي من البنك", "حكالي انه من البنك", "قال انه من البنك", "بحكي انه من البنك",
+        "يدعي انه من البنك", "احنا من البنك", "نحن من البنك", "حساب منتحل بنك", "انتحال بنك",
+        "تطبيق البنك المزيف", "تطبيق البنك الوهمي", "البنك اوقف", "البنك وقف"
     ];
 
     private static readonly string[] OtpMarkers =
@@ -423,7 +426,21 @@ public sealed partial class IntakeConversationState
     private static readonly string[] RecoveryGuaranteeQuestionMarkers =
     [
         "بتضمنولي يرجعوا", "بتضمن يرجعوا", "بتضمنولي استرداد", "تضمنولي يرجعوا",
-        "اكيد بترجع المصاري", "اكيد يرجعوا المصاري", "هل بترجع الفلوس"
+        "بتقدر تضمنلي", "تقدر تضمنلي", "تضمنلي يرجع", "بتضمنلي يرجع", "يرجعولي",
+        "ترجع مصاريي", "ترجع فلوسي", "اقدر ارجع مصاريي", "اقدر استرد",
+        "اكيد بترجع المصاري", "اكيد يرجعوا المصاري", "هل بترجع الفلوس", "هل يرجع المبلغ", "مضمون يرجع"
+    ];
+
+    private static readonly string[] PhotoPrivacyQuestionMarkers =
+    [
+        "رح تعرضوا صوري", "بتعرضوا صوري", "تعرضوا صوري", "بتطلبوا صوري", "رح تطلبوا صوري",
+        "تطلبوها هون", "رح تشوفوا الصور", "بتشوفوا صوري", "لازم ارفع الصور", "لازم ابعت الصور"
+    ];
+
+    private static readonly string[] MemoryRecapQuestionMarkers =
+    [
+        "لسه متذكر", "لسا متذكر", "متذكر شو حكيتلك", "تتذكر شو حكيتلك",
+        "شو اللي متذكره", "اذكرلي شو حكيتلك", "لسه فاكر", "متذكر التفاصيل"
     ];
 
     private static readonly string[] ConsentTokens =
@@ -463,6 +480,7 @@ public sealed partial class IntakeConversationState
     public string? ContradictionNote { get; private set; }
 
     public bool IsImmediatePhysicalDanger { get; private set; }
+    public bool LatestTurnHasImmediateDanger { get; private set; }
     public bool HasIntimateImageMention { get; private set; }
     public bool IsAiModifiedImage { get; private set; }
     public bool FirstImageMentionInLatestTurn { get; private set; }
@@ -538,6 +556,8 @@ public sealed partial class IntakeConversationState
     public bool LatestAsksAbsoluteSecrecy { get; private set; }
     public bool LatestAsksForeignPrefixLocation { get; private set; }
     public bool LatestAsksRecoveryGuarantee { get; private set; }
+    public bool LatestAsksPhotoPrivacy { get; private set; }
+    public bool LatestAsksMemoryRecap { get; private set; }
 
     public bool AskedSafety { get; private set; }
     public bool AskedDemandType { get; private set; }
@@ -644,6 +664,12 @@ public sealed partial class IntakeConversationState
                         state.ReportWorkflowState = IntakeReportWorkflowState.ReportPrepared;
                 }
 
+                if (ContainsAny(normalizedAssistant, "وصلتني الصورة المرفقة", "وصلتني الصوره المرفقه", "وصلتني لقطة الشاشة", "وصلتني لقطه الشاشه"))
+                {
+                    state.HasScreenshotAttachment = true;
+                    state.HasSavedMessagesOrEvidence = true;
+                }
+
                 continue;
             }
 
@@ -743,7 +769,11 @@ public sealed partial class IntakeConversationState
             // 3. Threat & incident markers (never assume images or publishing unless explicitly mentioned, and respect Arabic negation)
             if (ContainsAny(normalized, ImmediateDangerMarkers) ||
                 (ContainsAny(normalized, PhysicalStalkingMarkers) && !ContainsAny(normalized, OnlineAccountContextMarkers)))
+            {
                 state.IsImmediatePhysicalDanger = true;
+                if (isLatest)
+                    state.LatestTurnHasImmediateDanger = true;
+            }
 
             var negatedIntimate = ContainsAny(normalized, "ولا عندهم صور", "ما عندهم صور", "بدون صور", "تطبيق الصور", "يشوفوا صوري", "صورت الشاشة", "صورت الشاشه", "صورت التعليق");
             var turnHasAiImage = ContainsAny(normalized, AiModifiedImageMarkers);
@@ -782,7 +812,7 @@ public sealed partial class IntakeConversationState
             var extractedAmounts = ExtractAllAmounts(normalized);
             if (extractedAmounts.Count > 0)
             {
-                var mentionsTransfer = ContainsAny(normalized, "حول", "تم تحويل", "انسحب", "انخصم", "سحب مبلغ", "سحب ", "المسحوب", "راح مني", "تحويل مبلغ", "تحول مبلغ", "سرق", "انسرق");
+                var mentionsTransfer = ContainsAny(normalized, "حول", "تم تحويل", "التحويل", "تحويل كان", "المبلغ المحول", "دفعت", "انسحب", "انخصم", "سحب مبلغ", "سحب ", "المسحوب", "راح مني", "تحويل مبلغ", "تحول مبلغ", "سرق", "انسرق");
                 var mentionsAdditionalDemand = ContainsAny(normalized, "اضافية", "اضافيه", "بطلب مني", "يطلب مني", "بطلب ", "يطلب ", "طلب مني", "رجع طلب", "بده كمان", "بدو كمان");
 
                 if (mentionsTransfer && extractedAmounts.Count >= 2 && !turnHasCorrection)
@@ -968,7 +998,10 @@ public sealed partial class IntakeConversationState
                 fileName is not null ||
                 analysisFailed ||
                 !string.IsNullOrWhiteSpace(attachmentAnalysis) ||
-                ContainsAny(normalized, "ارفقت صورة", "ارفقت صوره", "ارفقت لقطة", "ارفقت لقطه", "ارفقت سكرين", "بعتت سكرين", "بعتتلك سكرين");
+                ContainsAny(normalized,
+                    "ارفقت صورة", "ارفقت صوره", "ارفقت لقطة", "ارفقت لقطه", "ارفقت سكرين",
+                    "بعتت سكرين", "بعتتلك سكرين", "صورة ايصال", "صوره ايصال",
+                    "صورة الايصال", "صوره الايصال", "وهاي صورة", "هاي صورة", "هي صورة", "وهاي لقطة", "هاي لقطة");
 
             if (turnHasAttachment)
             {
@@ -1003,6 +1036,8 @@ public sealed partial class IntakeConversationState
                 state.LatestAsksAbsoluteSecrecy = ContainsAny(normalized, AbsoluteSecrecyRequestMarkers);
                 state.LatestAsksForeignPrefixLocation = ContainsAny(normalized, ForeignPrefixLocationQuestionMarkers);
                 state.LatestAsksRecoveryGuarantee = ContainsAny(normalized, RecoveryGuaranteeQuestionMarkers);
+                state.LatestAsksPhotoPrivacy = ContainsAny(normalized, PhotoPrivacyQuestionMarkers);
+                state.LatestAsksMemoryRecap = ContainsAny(normalized, MemoryRecapQuestionMarkers);
             }
 
             // 10. Report consent, confirmation, and withdrawal lifecycle
@@ -1143,7 +1178,12 @@ public sealed partial class IntakeConversationState
                  (!string.IsNullOrWhiteSpace(state.TransferredAmount) &&
                   ContainsAny(normalized, "كليك", "cliq", "وهمي", "وهمية", "وهميه", "مزيف", "بلوك", "حظر", "ما وصل", "اختفى"))))
                 state.IsFraudContext = true;
-            if (ContainsAny(normalized, "انتحال", "ينتحل", "منتحل", "بنتحل", "هوية مزيفة", "هويه مزيفه", "حساب مزيف", "حساب وهمي باسمي", "impersonat"))
+            if (ContainsAny(normalized,
+                    "انتحال", "ينتحل", "منتحل", "بنتحل", "هوية مزيفة", "هويه مزيفه",
+                    "حساب مزيف", "حساب وهمي باسمي", "impersonat",
+                    "بحكي انه مدير", "يحكي انه مدير", "يدعي انه مدير", "حكالي انه مدير", "قال انه مدير",
+                    "بحكي انه المدير", "حكالي انا المدير", "رقم غريب بحكي انه") ||
+                (state.MentionsCredentialRequest && ContainsAny(normalized, "مدير الشركة", "مدير الشركه", "المدير المالي", "رقم غريب", "رقم ابنه", "رقم ابنو")))
                 state.IsImpersonationContext = true;
             if (!ContainsAny(normalized, "ما في اختراق", "مافي اختراق", "ما حدا سرقه", "ما صار معي اي اختراق", "ما صار اختراق", "ما في حدا اخترقني", "ولا اخترقني") &&
                 (ContainsAny(normalized,

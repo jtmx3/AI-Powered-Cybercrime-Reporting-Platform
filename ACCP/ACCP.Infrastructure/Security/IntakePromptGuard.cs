@@ -73,10 +73,13 @@ public sealed partial class IntakePromptGuard : IIntakePromptGuard
             ? conversation.Skip(conversation.Count - MaxIsolatedTurns)
             : conversation;
 
+        var recentList = recent.ToList();
+        var lastUserIndex = recentList.FindLastIndex(t => t.Role == IntakeChatRole.User);
         var isolated = new List<IntakeChatMessage>(Math.Min(conversation.Count, MaxIsolatedTurns));
 
-        foreach (var turn in recent)
+        for (var i = 0; i < recentList.Count; i++)
         {
+            var turn = recentList[i];
             var cleaned = RemoveObfuscationChars(turn.Content);
 
             if (turn.Role == IntakeChatRole.User)
@@ -84,8 +87,16 @@ public sealed partial class IntakePromptGuard : IIntakePromptGuard
                 var inspection = InspectUserInput(cleaned);
                 if (!inspection.IsAllowed)
                 {
-                    throw new InvalidOperationException(
-                        inspection.UserFacingMessage ?? "تم حظر محتوى غير مسموح في المحادثة.");
+                    // Block active prompt-injection attempts on the latest user turn,
+                    // while quarantining/omitting previously blocked historical turns so a
+                    // single rejected turn does not permanently poison the rest of the thread.
+                    if (i == lastUserIndex)
+                    {
+                        throw new InvalidOperationException(
+                            inspection.UserFacingMessage ?? "تم حظر محتوى غير مسموح في المحادثة.");
+                    }
+
+                    continue;
                 }
 
                 // Strip/neutralize literal untrusted-wrapper tags and alternate role markers
