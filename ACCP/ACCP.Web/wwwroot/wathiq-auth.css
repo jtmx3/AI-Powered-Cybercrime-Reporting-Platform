@@ -14,9 +14,11 @@ html, body {
     font-family: var(--w-font);
     background: var(--w-bg-canvas, var(--w-bg));
     color: var(--w-text);
-    font-size: 14.5px;
-    line-height: 1.75;
+    font-size: 15.5px;
+    line-height: 1.82;
+    letter-spacing: 0;
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
 }
 
 body {
@@ -50,9 +52,9 @@ a:hover { color: var(--w-navy-deep); }
 .auth-topbar::before {
     content: "";
     display: block;
-    height: 3px;
+    height: 2px;
     width: 100%;
-    background: linear-gradient(90deg, var(--w-navy-deep) 0%, var(--w-teal) 58%, var(--w-gold, #C5933A) 100%);
+    background: linear-gradient(90deg, var(--w-navy-deep) 0%, var(--w-teal) 70%, var(--w-gold, #B8862D) 100%);
 }
 
 .auth-topbar-inner {

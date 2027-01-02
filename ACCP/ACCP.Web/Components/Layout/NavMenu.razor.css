@@ -1,68 +1,68 @@
 .wathiq-nav-wrap {
-    max-width: 1160px;
+    max-width: 1180px;
     margin: 0 auto;
-    padding: 0 1.35rem;
-    min-height: 66px;
+    padding: 0 1.5rem;
+    min-height: 68px;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 1rem;
+    gap: 1.25rem;
     position: relative;
 }
 
 .wathiq-nav-start {
     display: flex;
     align-items: center;
-    gap: 1.65rem;
+    gap: 1.85rem;
     min-width: 0;
 }
 
 .wathiq-brand {
     display: inline-flex;
     align-items: center;
-    gap: 0.6rem;
+    gap: 0.65rem;
     text-decoration: none;
-    color: var(--w-navy-deep, #07182B);
+    color: var(--w-navy-deep, #0B1B2E);
     flex-shrink: 0;
     padding: 0.25rem 0.35rem;
     border-radius: 10px;
-    transition: transform 0.16s ease;
+    transition: opacity 0.16s ease;
 }
 
 .wathiq-brand:hover {
-    color: var(--w-navy-deep, #07182B);
-    transform: translateY(-1px);
+    color: var(--w-navy-deep, #0B1B2E);
+    opacity: 0.9;
 }
 
 .wathiq-brand-icon {
     display: block;
     flex-shrink: 0;
-    filter: drop-shadow(0 2px 5px rgba(7, 24, 43, 0.16));
+    filter: drop-shadow(0 2px 5px rgba(11, 27, 46, 0.14));
 }
 
 .wathiq-brand-name {
     font-family: var(--w-font-display, var(--w-font));
-    font-size: 1.28rem;
+    font-size: 1.32rem;
     font-weight: 800;
-    color: var(--w-navy-deep, #07182B);
-    line-height: 1;
-    letter-spacing: -0.015em;
+    color: var(--w-navy-deep, #0B1B2E);
+    line-height: 1.1;
+    letter-spacing: 0;
 }
 
 .wathiq-nav-links {
     display: flex;
     align-items: center;
-    gap: 0.3rem;
+    gap: 0.32rem;
 }
 
 ::deep a.wathiq-nav-link {
     display: inline-flex;
     align-items: center;
     height: 38px;
-    padding: 0 0.9rem;
+    padding: 0 0.95rem;
     border-radius: 10px;
-    color: var(--w-text-muted, #47586B) !important;
-    font-size: 0.875rem;
+    color: var(--w-text-muted, #44556B) !important;
+    font-size: 0.9rem;
     font-weight: 600;
     text-decoration: none;
     border: 1px solid transparent;
@@ -71,15 +71,15 @@
 }
 
 ::deep a.wathiq-nav-link:hover {
-    color: var(--w-navy-deep, #07182B) !important;
-    background-color: rgba(13, 37, 63, 0.05);
+    color: var(--w-navy-deep, #0B1B2E) !important;
+    background-color: rgba(11, 27, 46, 0.045);
 }
 
 ::deep a.wathiq-nav-link.active {
-    color: var(--w-teal, #0B7A72) !important;
+    color: var(--w-teal, #0F766E) !important;
     font-weight: 700;
-    background-color: var(--w-teal-bg, #ECFDF9);
-    border-color: var(--w-teal-border, #99E2D8);
+    background-color: var(--w-teal-bg, #F0FDFA);
+    border-color: var(--w-teal-border, #A7E8DF);
 }
 
 .wathiq-nav-end {

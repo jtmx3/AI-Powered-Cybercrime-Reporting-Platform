@@ -1,46 +1,47 @@
 /* ==========================================================================
-   WATHIQ — SOVEREIGN DIGITAL SHIELD DESIGN TOKENS (SINGLE SOURCE OF TRUTH)
-   Loaded by both Blazor pages (App.razor -> app.css) and Razor auth pages
-   (Pages/Account/*.cshtml -> wathiq-auth.css).
+   WATHIQ — MODERN SOVEREIGN CIVIC DESIGN TOKENS (v20)
+   Deep Obsidian-Navy · Royal Jade-Emerald · Warm Alabaster · Antique Brass
+   Single source of truth for Blazor pages (app.css) & Auth pages (wathiq-auth.css).
    ========================================================================== */
 
 :root {
     color-scheme: light;
 
-    /* Sovereign Midnight Navy & Shield Emerald-Teal Palette */
-    --w-navy-deep:        #07182B;
-    --w-navy:             #0D253F;
-    --w-navy-2:           #16385E;
+    /* Primary Sovereign Ink & Architectural Navy */
+    --w-navy-deep:        #0B1B2E;
+    --w-navy:             #122842;
+    --w-navy-2:           #1B3B5E;
 
-    --w-teal:             #0B7A72;
-    --w-teal-hover:       #0D9488;
+    /* Signature Royal Jade-Emerald Accent (WCAG AA/AAA calibrated) */
+    --w-teal:             #0F766E;
+    --w-teal-hover:       #0D5F59;
     --w-teal-light:       #2DD4BF;
     --w-teal-light-hover: #5EEAD4;
-    --w-teal-bg:          #ECFDF9;
-    --w-teal-border:      #99E2D8;
+    --w-teal-bg:          #F0FDFA;
+    --w-teal-border:      #A7E8DF;
 
-    /* Subtle Civic Brass / Gold Institutional Accent */
-    --w-gold:             #C5933A;
-    --w-gold-soft:        rgba(197, 147, 58, 0.16);
-    --w-on-dark-muted:    #C8D7E6;
+    /* Restrained Jordanian Civic Brass Accent */
+    --w-gold:             #B8862D;
+    --w-gold-soft:        rgba(184, 134, 45, 0.14);
+    --w-on-dark-muted:    #CBD7E6;
 
-    /* Layered Neutral Surfaces & Borders */
-    --w-bg:               #F2F6FA;
-    --w-bg-canvas:        radial-gradient(1200px 540px at 88% -12%, rgba(13, 148, 136, 0.065), transparent 58%),
-                          radial-gradient(900px 460px at 10% 0%, rgba(13, 37, 63, 0.05), transparent 55%),
-                          #F2F6FA;
+    /* Calm Mineral Alabaster Surfaces & Crisp Hairline Borders */
+    --w-bg:               #F5F7FA;
+    --w-bg-canvas:        radial-gradient(1100px 460px at 90% -14%, rgba(15, 118, 110, 0.055), transparent 56%),
+                          radial-gradient(860px 420px at 8% -4%, rgba(184, 134, 45, 0.04), transparent 54%),
+                          #F5F7FA;
     --w-white:            #FFFFFF;
-    --w-subtle:           #F7FAFD;
-    --w-header-bg:        #F8FBFD;
-    --w-border:           #DCE5F0;
-    --w-border-input:     #C5D2E0;
+    --w-subtle:           #F9FAFC;
+    --w-header-bg:        #FAFBFD;
+    --w-border:           #E3E8F0;
+    --w-border-input:     #CBD4E1;
 
-    /* High-Contrast Accessible Typography */
-    --w-text:             #0D253F;
-    --w-text-muted:       #47586B;
-    --w-text-subtle:      #64748B;
+    /* High-Contrast Accessible Arabic Typography */
+    --w-text:             #0F1D2F;
+    --w-text-muted:       #44556B;
+    --w-text-subtle:      #62748B;
 
-    /* Semantic Feedback */
+    /* Semantic Feedback Palette */
     --w-warn-bg:          #FFFBEB;
     --w-warn-text:        #78350F;
     --w-warn-border:      #FDE68A;
@@ -52,16 +53,17 @@
     --w-danger-bd:        #FECACA;
     --w-danger-light:     #FCA5A5;
 
-    /* Radii, Layered Elevation & Arabic Typography Pairing */
-    --w-radius-sm:        9px;
-    --w-radius-md:        14px;
-    --w-radius-lg:        20px;
+    /* Balanced Structural Radii & Ambient Layered Elevation */
+    --w-radius-sm:        10px;
+    --w-radius-md:        16px;
+    --w-radius-lg:        22px;
 
-    --w-shadow-xs:        0 1px 2px rgba(7, 24, 43, 0.05);
-    --w-shadow-sm:        0 1px 2px rgba(7, 24, 43, 0.04), 0 6px 18px -6px rgba(7, 24, 43, 0.07);
-    --w-shadow-md:        0 2px 6px rgba(7, 24, 43, 0.05), 0 16px 38px -12px rgba(7, 24, 43, 0.12);
-    --w-shadow-lg:        0 8px 20px rgba(7, 24, 43, 0.12), 0 28px 56px -16px rgba(7, 24, 43, 0.22);
+    --w-shadow-xs:        0 1px 2px rgba(11, 27, 46, 0.04);
+    --w-shadow-sm:        0 1px 2px rgba(11, 27, 46, 0.04), 0 4px 14px -4px rgba(11, 27, 46, 0.06);
+    --w-shadow-md:        0 2px 8px rgba(11, 27, 46, 0.05), 0 14px 32px -12px rgba(11, 27, 46, 0.11);
+    --w-shadow-lg:        0 10px 24px -8px rgba(11, 27, 46, 0.14), 0 28px 56px -18px rgba(11, 27, 46, 0.2);
 
-    --w-font-display:     "Cairo", "IBM Plex Sans Arabic", system-ui, -apple-system, "Segoe UI", sans-serif;
+    /* Editorial Arabic Type Pairing: Alexandria (Display) + IBM Plex Sans Arabic (Body/UI) */
+    --w-font-display:     "Alexandria", "IBM Plex Sans Arabic", system-ui, -apple-system, "Segoe UI", sans-serif;
     --w-font:             "IBM Plex Sans Arabic", system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
 }
