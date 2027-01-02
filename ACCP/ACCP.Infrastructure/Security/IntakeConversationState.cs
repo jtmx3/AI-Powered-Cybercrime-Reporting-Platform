@@ -1146,7 +1146,12 @@ public sealed partial class IntakeConversationState
             if (ContainsAny(normalized, "انتحال", "ينتحل", "منتحل", "بنتحل", "هوية مزيفة", "هويه مزيفه", "حساب مزيف", "حساب وهمي باسمي", "impersonat"))
                 state.IsImpersonationContext = true;
             if (!ContainsAny(normalized, "ما في اختراق", "مافي اختراق", "ما حدا سرقه", "ما صار معي اي اختراق", "ما صار اختراق", "ما في حدا اخترقني", "ولا اخترقني") &&
-                ContainsAny(normalized, "اختراق", "تهكير", "دخل على حساب", "حسابي انسرق", "انسرق حسابي", "انسرق حساب", "المخترق", "سرق حسابي", "اخترقوا حسابي", "استولى على حسابي", "غير كلمة السر", "غير باسورد", "hacked"))
+                (ContainsAny(normalized,
+                    "اختراق", "تهكير", "دخل على حساب", "حسابي انسرق", "انسرق حسابي", "انسرق حساب",
+                    "المخترق", "سرق حسابي", "اخترقوا حسابي", "استولى على حسابي",
+                    "غير كلمة السر", "غيروا كلمة السر", "غير كلمة المرور", "غيروا كلمة المرور",
+                    "غير باسورد", "غيروا باسورد", "غيروا الايميل", "hacked") ||
+                 (ContainsAny(normalized, "حسابي", "حساب ") && ContainsAny(normalized, "انسرق", "اتهكر", "انخترق"))))
                 state.IsHackingContext = true;
             if (!ContainsAny(normalized, NegatedThreatMarkers) &&
                 ContainsAny(normalized, "هدد", "بهدد", "تهديد", "تهديدات", "يؤذيني", "ياذيني", "يضرني", "ايذائي", "threat"))
