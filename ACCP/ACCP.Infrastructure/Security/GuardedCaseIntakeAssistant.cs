@@ -167,6 +167,12 @@ public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
         {
             reply = CreateStateAwareFallbackReply(state);
         }
+        else if (state.LatestTurnHasAudioAttachment && state.LatestAudioTranscriptionFailed && !state.HasExtractedFacts)
+        {
+            reply = AvoidExactDuplicate(
+                state,
+                "وصلني التسجيل الصوتي وحفظناه بأمان ضمن المحادثة، لكن تعذّر تفريغ الكلام آليًا في هذه اللحظة. ممكن تكتبلي باختصار شو صار وعلى أي تطبيق عشان أساعدك وأوثّق التفاصيل بدقة؟");
+        }
         else if (state.LatestTurnHasAttachment && (state.LatestAttachmentAnalysisFailed || !string.IsNullOrWhiteSpace(state.LatestAttachmentAnalysisSummary)))
         {
             reply = CreateStateAwareFallbackReply(state);

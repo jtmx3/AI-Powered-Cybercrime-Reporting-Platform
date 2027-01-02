@@ -367,6 +367,12 @@ export async function startVoiceRecording(dotNetRef, preferredDeviceId) {
         releaseRecordingResources();
 
         if (!shouldSave || recordedChunks.length === 0 || !ref) {
+            if (shouldSave && ref) {
+                ref.invokeMethodAsync(
+                    "OnVoiceRecordingFailed",
+                    "لم يُلتقط صوت كافٍ في التسجيل. حاول التحدث لمدة ثانية على الأقل."
+                ).catch(() => {});
+            }
             return;
         }
 

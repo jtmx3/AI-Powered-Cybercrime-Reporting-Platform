@@ -15,9 +15,17 @@ public sealed record IntakeAttachmentInfo(
 
 public sealed record IntakeVisionImage(string ContentType, byte[] Data, string OriginalFileName = "");
 
+public sealed record IntakeAudioAttachment(string ContentType, byte[] Data, string OriginalFileName = "", int? DurationSeconds = null);
+
 public static class IntakeVisionImageLimits
 {
     public const int MaximumImages = 2;
+    public const int MaximumTotalBytes = 4 * 1024 * 1024;
+}
+
+public static class IntakeAudioLimits
+{
+    public const int MaximumAudioClips = 2;
     public const int MaximumTotalBytes = 4 * 1024 * 1024;
 }
 
@@ -39,6 +47,12 @@ public interface IIntakeAttachmentService
         Guid conversationId,
         Guid messageId,
         CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<IntakeAudioAttachment>> ReadAudioForMessageAsync(
+        Guid conversationId,
+        Guid messageId,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<IntakeAudioAttachment>>([]);
 
     Task<int> PurgeMessageImagesAsync(
         Guid conversationId,

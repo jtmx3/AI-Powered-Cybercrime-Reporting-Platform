@@ -244,4 +244,86 @@ public static class OllamaGatewayRequestValidator
         decodedBytes = bytesWritten == buffer.Length ? buffer : span.ToArray();
         return true;
     }
+
+    public static bool TryExtractAudioTranscribePayload(
+        byte[] payload,
+        out byte[] audioBytes,
+        out string extension)
+    {
+        audioBytes = [];
+        extension = string.Empty;
+        ArgumentNullException.ThrowIfNull(payload);
+
+        if (payload.Length == 0 || payload.Length > MaxVisionRequestBytes)
+            return false;
+
+        try
+        {
+            if (HasDuplicateJsonKeys(payload))
+                return false;
+
+            using var document = JsonDocument.Parse(payload);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                root.EnumerateObject().Any(property => property.Name is not ("audioBase64" or "extension")) ||
+                !root.TryGetProperty("audioBase64", out var b64Element) ||
+                b64Element.ValueKind != JsonValueKind.String ||
+                !root.TryGetProperty("extension", out var extElement) ||
+                extElement.ValueKind != JsonValueKind.String)
+                return false;
+
+            var ext = (extElement.GetString() ?? string.Empty).Trim().ToLowerInvariant();
+            if (ext is not (".wav" or ".mp3" or ".ogg" or ".oga" or ".webm" or ".m4a"))
+                return false;
+
+            var b64 = b64Element.GetString();
+            if (string.IsNullOrWhiteSpace(b64) || b64.Length > MaxVisionBase64Characters)
+                return false;
+
+            if (!TryDecodeValidAudioPayload(b64, ext, out audioBytes))
+                return false;
+
+            extension = ext;
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static bool TryDecodeValidAudioPayload(string base64, string extension, out byte[] decodedBytes)
+    {
+        decodedBytes = [];
+        var maxDecodedLength = ((base64.Length / 4) * 3) + 4;
+        if (maxDecodedLength <= 0 || maxDecodedLength > 4_500_000)
+            return false;
+
+        var buffer = new byte[maxDecodedLength];
+        if (!Convert.TryFromBase64String(base64, buffer, out var bytesWritten) || bytesWritten < 4)
+            return false;
+
+        var span = buffer.AsSpan(0, bytesWritten);
+        bool matches = extension switch
+        {
+            ".wav" => span.Length >= 12
+                && span[0] == 0x52 && span[1] == 0x49 && span[2] == 0x46 && span[3] == 0x46
+                && span[8] == 0x57 && span[9] == 0x41 && span[10] == 0x56 && span[11] == 0x45,
+            ".mp3" => (span.Length >= 3 && span[0] == 0x49 && span[1] == 0x44 && span[2] == 0x33)
+                || (span.Length >= 2 && span[0] == 0xFF && (span[1] & 0xE0) == 0xE0),
+            ".ogg" or ".oga" => span.Length >= 4
+                && span[0] == 0x4F && span[1] == 0x67 && span[2] == 0x67 && span[3] == 0x53,
+            ".webm" => span.Length >= 4
+                && span[0] == 0x1A && span[1] == 0x45 && span[2] == 0xDF && span[3] == 0xA3,
+            ".m4a" => span.Length >= 8
+                && span[4] == 0x66 && span[5] == 0x74 && span[6] == 0x79 && span[7] == 0x70,
+            _ => false
+        };
+
+        if (!matches)
+            return false;
+
+        decodedBytes = bytesWritten == buffer.Length ? buffer : span.ToArray();
+        return true;
+    }
 }

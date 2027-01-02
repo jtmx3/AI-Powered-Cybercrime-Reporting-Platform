@@ -730,7 +730,7 @@
                                         class="pill-send-btn"
                                         aria-label="إرسال"
                                         title="إرسال"
-                                        disabled="@(busy || isRecording || isReadingFiles || !CanSendCurrentTurn)">
+                                        disabled="@(busy || isRecording || isFinalizingRecording || isReadingFiles || !CanSendCurrentTurn)">
                                     <i class="bi bi-arrow-up" aria-hidden="true"></i>
                                 </button>
                             </div>
@@ -826,6 +826,7 @@
     private string lightboxTitle = string.Empty;
 
     private bool isRecording;
+    private bool isFinalizingRecording;
     private int recordingSeconds;
     private int voiceAudioLevel;
     private string selectedMicDeviceId = string.Empty;
@@ -1234,12 +1235,20 @@
         if (!isRecording) return;
 
         isRecording = false;
+        isFinalizingRecording = save;
         voiceAudioLevel = 0;
 
         if (mediaModule is not null)
         {
             try { await mediaModule.InvokeVoidAsync("stopVoiceRecording", save); }
-            catch { }
+            catch
+            {
+                isFinalizingRecording = false;
+            }
+        }
+        else
+        {
+            isFinalizingRecording = false;
         }
     }
 
@@ -1275,16 +1284,27 @@
     [JSInvokable]
     public Task OnVoiceRecordingCompleted(string clipId, string objectUrl, int durationSeconds, string mimeType, string fileName, long fileSizeBytes)
     {
-        if (disposed || string.IsNullOrWhiteSpace(clipId) || string.IsNullOrWhiteSpace(objectUrl))
-            return Task.CompletedTask;
-
         isRecording = false;
+        isFinalizingRecording = false;
+
+        if (disposed || string.IsNullOrWhiteSpace(clipId) || string.IsNullOrWhiteSpace(objectUrl))
+            return InvokeAsync(StateHasChanged);
 
         if (stagedVoices.Count < MaximumVoicesPerTurn)
         {
             stagedVoices.Add(new StagedVoiceClip(clipId, objectUrl, Math.Max(1, durationSeconds), mimeType, fileName, fileSizeBytes));
         }
 
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnVoiceRecordingFailed(string reason)
+    {
+        isRecording = false;
+        isFinalizingRecording = false;
+        if (!disposed && !string.IsNullOrWhiteSpace(reason))
+            mediaNotice = reason;
         return InvokeAsync(StateHasChanged);
     }
 
@@ -1399,7 +1419,7 @@
 
     private async Task SendMessage()
     {
-        if (busy || loading || blocked || pendingReply || reviewing || isRecording || isReadingFiles ||
+        if (busy || loading || blocked || pendingReply || reviewing || isRecording || isFinalizingRecording || isReadingFiles ||
             savedCaseId.HasValue || disposed)
         {
             return;

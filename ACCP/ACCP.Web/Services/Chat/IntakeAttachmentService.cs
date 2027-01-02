@@ -375,6 +375,103 @@ public sealed class IntakeAttachmentService : IIntakeAttachmentService
         return result;
     }
 
+    public async Task<IReadOnlyList<IntakeAudioAttachment>> ReadAudioForMessageAsync(
+        Guid conversationId,
+        Guid messageId,
+        CancellationToken cancellationToken = default)
+    {
+        if (conversationId == Guid.Empty || messageId == Guid.Empty)
+            return [];
+
+        await using var scope = _scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AccpDbContext>();
+        var reporterId = await RequireReporterAsync(db, cancellationToken);
+
+        var ownsReporterMessage = await db.IntakeConversationMessages
+            .AsNoTracking()
+            .AnyAsync(x =>
+                x.Id == messageId &&
+                x.ConversationId == conversationId &&
+                x.Role == IntakeMessageRole.Reporter &&
+                x.AuthorUserId == reporterId &&
+                x.Conversation.ReporterId == reporterId,
+                cancellationToken);
+
+        if (!ownsReporterMessage)
+            throw new UnauthorizedAccessException("تعذر التحقق من الرسالة أو ملكية المحادثة.");
+
+        var audioQuery = db.IntakeMessageAttachments
+            .AsNoTracking()
+            .Where(x =>
+                x.ConversationId == conversationId &&
+                x.MessageId == messageId &&
+                x.ReporterId == reporterId &&
+                x.Kind == IntakeAttachmentKind.Audio);
+
+        var attachments = await audioQuery
+            .OrderBy(x => x.CreatedAtUtc)
+            .Take(IntakeAudioLimits.MaximumAudioClips)
+            .Select(x => new
+            {
+                x.ContentType,
+                x.OriginalFileName,
+                x.FileSizeBytes,
+                x.DurationSeconds,
+                x.Sha256Hash,
+                x.Data
+            })
+            .ToListAsync(cancellationToken);
+
+        if (attachments.Count == 0)
+            return [];
+
+        var result = new List<IntakeAudioAttachment>(attachments.Count);
+        long totalBytes = 0;
+
+        foreach (var attachment in attachments)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (attachment.FileSizeBytes <= 0 ||
+                checked(totalBytes + attachment.FileSizeBytes) > IntakeAudioLimits.MaximumTotalBytes)
+                continue;
+
+            var plainBytes = _encryptionService is not null
+                ? _encryptionService.DecryptBytes(
+                    attachment.Data,
+                    AesGcmDataEncryptionService.IntakeAttachmentPurpose)
+                : attachment.Data;
+
+            if (plainBytes.Length == 0 ||
+                plainBytes.LongLength != attachment.FileSizeBytes ||
+                !CryptographicOperations.FixedTimeEquals(
+                    Convert.FromHexString(attachment.Sha256Hash),
+                    SHA256.HashData(plainBytes)))
+            {
+                CryptographicOperations.ZeroMemory(plainBytes);
+                throw new InvalidDataException("تعذر التحقق من سلامة الملف الصوتي المرفق.");
+            }
+
+            var extension = Path.GetExtension(attachment.OriginalFileName).ToLowerInvariant();
+            var (kind, contentType) = DetectAndValidateFile(plainBytes, extension);
+            if (kind != IntakeAttachmentKind.Audio ||
+                !string.Equals(contentType, attachment.ContentType, StringComparison.Ordinal))
+            {
+                CryptographicOperations.ZeroMemory(plainBytes);
+                throw new InvalidDataException("محتوى الملف الصوتي المرفق غير صالح للتفريغ.");
+            }
+
+            totalBytes += plainBytes.LongLength;
+            result.Add(new IntakeAudioAttachment(
+                contentType,
+                plainBytes,
+                attachment.OriginalFileName,
+                attachment.DurationSeconds));
+        }
+
+        return result;
+    }
+
     public async Task<int> PurgeMessageImagesAsync(
         Guid conversationId,
         Guid messageId,

@@ -60,18 +60,93 @@ builder.Services.Configure<OnnxSensitiveMediaOptions>(options =>
     options.ContentRootPath = builder.Environment.ContentRootPath;
 });
 builder.Services.AddSingleton<FalconsaiOnnxNsfwClassifier>();
+builder.Services.AddSingleton(sp =>
+    new LocalWhisperAudioTranscriber(builder.Environment.ContentRootPath));
 
 var app = builder.Build();
 var inferenceGate = new SemaphoreSlim(1, 1);
 var requestTimes = new Queue<DateTimeOffset>();
 var rateLimitLock = new object();
 var nsfwClassifier = app.Services.GetRequiredService<FalconsaiOnnxNsfwClassifier>();
+var audioTranscriber = app.Services.GetRequiredService<LocalWhisperAudioTranscriber>();
 
 app.MapGet("/healthz", () => Results.Ok(new
 {
     status = "ready",
-    imageScreening = nsfwClassifier.IsAvailable
+    imageScreening = nsfwClassifier.IsAvailable,
+    audioTranscription = audioTranscriber.IsAvailable
 }));
+
+app.MapPost("/api/transcribe-audio", async (HttpContext context) =>
+{
+    if (!HasValidBearerToken(context.Request.Headers.Authorization, gatewayToken!))
+        return Results.Unauthorized();
+
+    if (!string.Equals(context.Request.ContentType?.Split(';')[0].Trim(),
+            "application/json", StringComparison.OrdinalIgnoreCase))
+        return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+
+    if (context.Request.ContentLength is > maxRequestBytes)
+        return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+
+    byte[] payload;
+    try
+    {
+        payload = await ReadBoundedBodyAsync(context.Request.Body, maxRequestBytes, context.RequestAborted);
+    }
+    catch (InvalidDataException)
+    {
+        return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+    }
+
+    if (!OllamaGatewayRequestValidator.TryExtractAudioTranscribePayload(payload, out var audioBytes, out var extension))
+        return Results.BadRequest(new { error = "Unsupported audio transcription request." });
+
+    try
+    {
+        var now = DateTimeOffset.UtcNow;
+        lock (rateLimitLock)
+        {
+            while (requestTimes.TryPeek(out var oldest) && now - oldest >= TimeSpan.FromMinutes(1))
+                requestTimes.Dequeue();
+
+            if (requestTimes.Count >= maxRequestsPerMinute)
+            {
+                context.Response.Headers.RetryAfter = "60";
+                return Results.StatusCode(StatusCodes.Status429TooManyRequests);
+            }
+
+            requestTimes.Enqueue(now);
+        }
+
+        var transcript = await audioTranscriber.TranscribeAsync(audioBytes, extension, context.RequestAborted);
+        if (transcript is null)
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+        return Results.Ok(new
+        {
+            available = true,
+            transcript
+        });
+    }
+    catch (InvalidDataException)
+    {
+        return Results.BadRequest(new { error = "Invalid audio payload." });
+    }
+    catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+    {
+        return Results.StatusCode(StatusCodes.Status504GatewayTimeout);
+    }
+    catch (Exception)
+    {
+        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    }
+    finally
+    {
+        CryptographicOperations.ZeroMemory(audioBytes);
+        CryptographicOperations.ZeroMemory(payload);
+    }
+});
 
 app.MapPost("/api/screen-image", async (HttpContext context) =>
 {

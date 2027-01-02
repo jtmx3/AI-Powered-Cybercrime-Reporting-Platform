@@ -20,6 +20,7 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
     private readonly ICaseIntakeAssistant _assistant;
     private readonly IIntakeAttachmentService _attachments;
     private readonly IIntakeImageAnalyzer _imageAnalyzer;
+    private readonly IIntakeAudioTranscriber? _audioTranscriber;
     private readonly IIntakeSensitiveMediaGate _sensitiveMediaGate;
     private readonly IPiiMaskingService _piiMasking;
     private readonly ILogger<IntakeAssistantWorkflow> _logger;
@@ -32,13 +33,15 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
         IIntakeImageAnalyzer imageAnalyzer,
         ILogger<IntakeAssistantWorkflow> logger,
         IIntakeSensitiveMediaGate? sensitiveMediaGate = null,
-        IPiiMaskingService? piiMasking = null)
+        IPiiMaskingService? piiMasking = null,
+        IIntakeAudioTranscriber? audioTranscriber = null)
     {
         _scopes = scopes;
         _authorization = authorization;
         _assistant = assistant;
         _attachments = attachments;
         _imageAnalyzer = imageAnalyzer;
+        _audioTranscriber = audioTranscriber;
         _logger = logger;
         _sensitiveMediaGate = sensitiveMediaGate ?? new LocalIntakeSensitiveMediaGate();
         _piiMasking = piiMasking ?? new PiiMaskingService();
@@ -116,6 +119,12 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
             conversationId,
             snapshot.ReporterMessageId,
             snapshot.History,
+            cancellationToken);
+
+        historyWithImageContext = await AddCurrentMessageAudioContextAsync(
+            conversationId,
+            snapshot.ReporterMessageId,
+            historyWithImageContext,
             cancellationToken);
 
         // استدعاء المساعد خارج معاملة قاعدة البيانات.
@@ -357,6 +366,85 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
         var updated = history.ToArray();
         updated[^1] = current with { Content = current.Content + "\n\n" + context };
         return updated;
+    }
+
+    private async Task<IReadOnlyList<IntakeChatMessage>> AddCurrentMessageAudioContextAsync(
+        Guid conversationId,
+        Guid reporterMessageId,
+        IReadOnlyList<IntakeChatMessage> history,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<IntakeAudioAttachment> audioClips;
+        try
+        {
+            audioClips = await _attachments.ReadAudioForMessageAsync(
+                conversationId,
+                reporterMessageId,
+                cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(
+                "Reading audio attachments for the current intake message failed. Error type: {ErrorType}.",
+                exception.GetType().Name);
+            return history;
+        }
+
+        if (audioClips.Count == 0)
+            return history;
+
+        string? rawTranscript = null;
+        try
+        {
+            if (_audioTranscriber is not null)
+            {
+                rawTranscript = await _audioTranscriber.TranscribeAsync(audioClips, cancellationToken);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(
+                "Audio transcription is unavailable for the current intake message. Error type: {ErrorType}.",
+                exception.GetType().Name);
+        }
+        finally
+        {
+            ZeroAudioBuffers(audioClips);
+        }
+
+        var sanitizedTranscript = IntakePromptGuard.NeutralizeUntrustedAudioTranscript(
+            rawTranscript,
+            _piiMasking);
+
+        var context = string.IsNullOrWhiteSpace(sanitizedTranscript)
+            ? IntakeConversationState.AudioTranscriptionFailedMarker + "]"
+            : IntakeConversationState.AudioTranscriptionSucceededMarker + "\n" + sanitizedTranscript + "\n]";
+
+        var current = history[^1];
+        var updated = history.ToArray();
+        updated[^1] = current with { Content = current.Content + "\n\n" + context };
+        return updated;
+    }
+
+    private static void ZeroAudioBuffers(IReadOnlyList<IntakeAudioAttachment> clips)
+    {
+        foreach (var clip in clips)
+        {
+            if (clip.Data is { Length: > 0 })
+                CryptographicOperations.ZeroMemory(clip.Data);
+        }
     }
 
     public static string SanitizeOcrAnalysis(

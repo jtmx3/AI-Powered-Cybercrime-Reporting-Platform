@@ -214,39 +214,65 @@ public sealed partial class IntakePromptGuard : IIntakePromptGuard
     /// </summary>
     public static string NeutralizeUntrustedOcrText(
         string? rawAnalysis,
-        IPiiMaskingService? piiMasking = null)
+        IPiiMaskingService? piiMasking = null) =>
+        NeutralizeUntrustedAttachmentText(
+            rawAnalysis,
+            "(عبارة توجيه محجوبة من نص الصورة)",
+            "(تم حجب نص موجه مشبوه داخل الصورة المرفقة)",
+            piiMasking);
+
+    /// <summary>
+    /// Sanitizes untrusted automatic speech-to-text transcripts before injecting them into
+    /// the reporter's turn: masks spoken PII, strips role/boundary tags, and quarantines
+    /// any spoken prompt-injection attempts so audio never hijacks or self-DoSes the turn.
+    /// </summary>
+    public static string NeutralizeUntrustedAudioTranscript(
+        string? rawTranscript,
+        IPiiMaskingService? piiMasking = null) =>
+        NeutralizeUntrustedAttachmentText(
+            rawTranscript,
+            "(عبارة توجيه محجوبة من التسجيل الصوتي)",
+            "(تم حجب عبارة موجهة مشبوهة داخل التسجيل الصوتي المرفق)",
+            piiMasking);
+
+    private static string NeutralizeUntrustedAttachmentText(
+        string? rawText,
+        string quarantinePlaceholder,
+        string fallbackQuarantine,
+        IPiiMaskingService? piiMasking)
     {
-        if (string.IsNullOrWhiteSpace(rawAnalysis))
+        if (string.IsNullOrWhiteSpace(rawText))
         {
             return string.Empty;
         }
 
         var masker = piiMasking ?? new PiiMaskingService();
-        var cleaned = RemoveObfuscationChars(rawAnalysis);
+        var cleaned = RemoveObfuscationChars(rawText);
         cleaned = StripBoundaryAndRoleMarkers(cleaned);
         cleaned = masker.MaskSensitiveText(cleaned);
-        cleaned = NeutralizeInjectionPatterns(cleaned);
+        cleaned = NeutralizeInjectionPatterns(cleaned, quarantinePlaceholder);
         cleaned = cleaned
             .Replace("[", string.Empty, StringComparison.Ordinal)
             .Replace("]", string.Empty, StringComparison.Ordinal);
 
         // Re-check after bracket removal so newly adjacent tokens can never trip InspectUserInput.
-        cleaned = NeutralizeInjectionPatterns(cleaned);
+        cleaned = NeutralizeInjectionPatterns(cleaned, quarantinePlaceholder);
         if (EnglishInjectionRegex().IsMatch(cleaned) ||
             ArabicInjectionRegex().IsMatch(cleaned) ||
             RoleSpoofingRegex().IsMatch(cleaned) ||
             RiskManipulationRegex().IsMatch(cleaned))
         {
-            cleaned = "(تم حجب نص موجه مشبوه داخل الصورة المرفقة)";
+            cleaned = fallbackQuarantine;
         }
 
         cleaned = MultiSpaceRegex().Replace(cleaned, " ").Trim();
         return cleaned;
     }
 
-    private static string NeutralizeInjectionPatterns(string text)
+    private static string NeutralizeInjectionPatterns(
+        string text,
+        string quarantinePlaceholder = "(عبارة توجيه محجوبة من نص الصورة)")
     {
-        const string quarantinePlaceholder = "(عبارة توجيه محجوبة من نص الصورة)";
         var result = EnglishInjectionRegex().Replace(text, quarantinePlaceholder);
         result = ArabicInjectionRegex().Replace(result, quarantinePlaceholder);
         result = RoleSpoofingRegex().Replace(result, quarantinePlaceholder);

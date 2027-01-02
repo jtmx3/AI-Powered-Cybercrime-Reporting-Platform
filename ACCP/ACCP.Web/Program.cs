@@ -593,8 +593,21 @@ builder.Services.AddHttpClient(GatewayBackedNsfwImageClassifier.HttpClientName, 
         EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
     }
 });
+builder.Services.AddHttpClient(OllamaGatewayAudioTranscriber.HttpClientName, client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(45);
+})
+.ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+{
+    AllowAutoRedirect = false,
+    SslOptions =
+    {
+        EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
+    }
+});
 builder.Services.AddScoped<IIntakeImageAnalyzer>(serviceProvider =>
     serviceProvider.GetRequiredService<OllamaIntakeImageAnalyzer>());
+builder.Services.AddScoped<IIntakeAudioTranscriber, OllamaGatewayAudioTranscriber>();
 builder.Services.AddScoped<ICaseIntakeAssistant>(sp =>
 {
     var ollamaOptions = sp

@@ -60,6 +60,8 @@ public sealed partial class IntakeConversationState
 {
     public const string ImageAnalysisFailedMarker = "[ملاحظة نظام: أُرفقت صورة، لكن تعذّر تحليلها آلياً";
     public const string ImageAnalysisSucceededMarker = "[تحليل آلي غير مؤكد للصورة";
+    public const string AudioTranscriptionFailedMarker = "[ملاحظة نظام: أُرفق تسجيل صوتي، لكن تعذّر تفريغه نصياً آلياً. لا تخمّن محتواه؛ اطلب من المبلّغ كتابة ملخص قصير لما جاء في التسجيل.";
+    public const string AudioTranscriptionSucceededMarker = "[تفريغ آلي غير مؤكد للتسجيل الصوتي المرفق — تعامل معه ككلام المبلّغ مع مراعاة احتمال أخطاء النسخ الصوتي:";
 
     private const string UntrustedOpen = "<untrusted_reporter_input>";
     private const string UntrustedClose = "</untrusted_reporter_input>";
@@ -426,7 +428,7 @@ public sealed partial class IntakeConversationState
     private static readonly (string Canonical, string[] Keywords)[] PlatformCatalog =
     [
         ("واتساب", ["واتساب", "واتس اب", "واتس ايب", "واتس", "وتساب", "وتس اب", "whatsapp"]),
-        ("إنستغرام", ["انستا", "انستغرام", "انستقرام", "instagram"]),
+        ("إنستغرام", ["انستا", "انستغرام", "انستقرام", "انستاغرام", "انسغرام", "انسغروم", "instagram"]),
         ("سناب شات", ["سناب", "snapchat"]),
         ("تيك توك", ["تيك توك", "تيكتوك", "tiktok"]),
         ("فيسبوك", ["فيسبوك", "فيس بوك", "مسنجر", "ماسنجر", "facebook", "messenger"]),
@@ -489,6 +491,10 @@ public sealed partial class IntakeConversationState
     public string? LatestAttachmentFileName { get; private set; }
     public bool LatestAttachmentAnalysisFailed { get; private set; }
     public string? LatestAttachmentAnalysisSummary { get; private set; }
+    public bool HasAudioAttachment { get; private set; }
+    public bool LatestTurnHasAudioAttachment { get; private set; }
+    public bool LatestAudioTranscriptionFailed { get; private set; }
+    public string? LatestAudioTranscriptSummary { get; private set; }
     public bool HasSensitiveMediaWithheld { get; private set; }
     public bool LatestTurnSensitiveMediaWithheld { get; private set; }
     public bool LatestTurnImageScreeningUnavailable { get; private set; }
@@ -656,8 +662,25 @@ public sealed partial class IntakeConversationState
             {
                 state.LatestTurnImageDecodeFailed = true;
             }
-            var (userBody, attachmentAnalysis, analysisFailed) = SplitWorkflowImageContext(unwrapped);
+            var (rawUserBody, attachmentAnalysis, analysisFailed, audioTranscript, audioFailed) = SplitWorkflowMediaContext(unwrapped);
+            var userBody = string.IsNullOrWhiteSpace(audioTranscript)
+                ? rawUserBody
+                : string.IsNullOrWhiteSpace(rawUserBody)
+                    ? audioTranscript
+                    : $"{rawUserBody}\n{audioTranscript}";
             var normalized = NormalizeArabic(userBody);
+
+            if (!string.IsNullOrWhiteSpace(audioTranscript) || audioFailed ||
+                ContainsAny(NormalizeArabic(rawUserBody), "ارفقت تسجيلا صوتيا", "ارفقت تسجيل صوتي", "ارفقت ملفا صوتيا", "ارفقت ملف صوتي"))
+            {
+                state.HasAudioAttachment = true;
+                if (isLatest)
+                {
+                    state.LatestTurnHasAudioAttachment = true;
+                    state.LatestAudioTranscriptionFailed = audioFailed;
+                    state.LatestAudioTranscriptSummary = SanitizeAnalysisSnippet(audioTranscript);
+                }
+            }
 
             if (isLatest)
             {
@@ -751,7 +774,7 @@ public sealed partial class IntakeConversationState
             var extractedAmounts = ExtractAllAmounts(normalized);
             if (extractedAmounts.Count > 0)
             {
-                var mentionsTransfer = ContainsAny(normalized, "حول", "تم تحويل", "انسحب", "انخصم", "سحب مبلغ", "سحب ", "المسحوب", "راح مني", "تحويل مبلغ", "تحول مبلغ");
+                var mentionsTransfer = ContainsAny(normalized, "حول", "تم تحويل", "انسحب", "انخصم", "سحب مبلغ", "سحب ", "المسحوب", "راح مني", "تحويل مبلغ", "تحول مبلغ", "سرق", "انسرق");
                 var mentionsAdditionalDemand = ContainsAny(normalized, "اضافية", "اضافيه", "بطلب مني", "يطلب مني", "بطلب ", "يطلب ", "طلب مني", "رجع طلب", "بده كمان", "بدو كمان");
 
                 if (mentionsTransfer && extractedAmounts.Count >= 2 && !turnHasCorrection)
@@ -1094,10 +1117,11 @@ public sealed partial class IntakeConversationState
                 state.IsGeneralBlackmailContext = true;
             if (!ContainsAny(normalized, "ما في نصب", "مافي نصب", "ما في احتيال", "مافي احتيال", "ما في جريمة", "ما في جريمه", "بالغلط") &&
                 (ContainsAny(normalized,
-                    "احتيال", "نصب", "نصاب", "تحويل", "قروب تداول", "منصة تداول", "منصه تداول",
-                    "رابط بنك مزور", "ضحك علي", "عربون", "سرق مالي", "متجر وهمي", "متجر مزيف",
+                    "احتيال", "نصب", "نصاب", "نصب علي", "نصبوا علي", "تحويل", "قروب تداول", "منصة تداول", "منصه تداول",
+                    "رابط بنك مزور", "ضحك علي", "عربون", "سرق مالي", "انسرق مني", "متجر وهمي", "متجر مزيف",
                     "صفحة وهمية", "صفحه وهميه", "موقع وهمي", "اعلان وهمي", "وظيفة وهمية", "وظيفه وهميه",
-                    "استثمار وهمي", "عملولي بلوك", "عمللي بلوك", "عمل لي بلوك", "حظرني بعد", "حظروني بعد",
+                    "استثمار وهمي", "عملولي بلوك", "عمللي بلوك", "عمل لي بلوك", "عملوا لي بلوك", "عملي بلوك", "عملتلي بلوك", "عملت لي بلوك",
+                    "عملولي حظر", "عملي حظر", "حظرني بعد", "حظروني بعد",
                     "phishing", "scam") ||
                  (!string.IsNullOrWhiteSpace(state.TransferredAmount) &&
                   ContainsAny(normalized, "كليك", "cliq", "وهمي", "وهمية", "وهميه", "مزيف", "بلوك", "حظر", "ما وصل", "اختفى"))))
@@ -1105,7 +1129,7 @@ public sealed partial class IntakeConversationState
             if (ContainsAny(normalized, "انتحال", "ينتحل", "منتحل", "بنتحل", "هوية مزيفة", "هويه مزيفه", "حساب مزيف", "حساب وهمي باسمي", "impersonat"))
                 state.IsImpersonationContext = true;
             if (!ContainsAny(normalized, "ما في اختراق", "مافي اختراق", "ما حدا سرقه", "ما صار معي اي اختراق", "ما صار اختراق", "ما في حدا اخترقني", "ولا اخترقني") &&
-                ContainsAny(normalized, "اختراق", "تهكير", "دخل على حساب", "حسابي انسرق", "انسرق حسابي", "انسرق حساب", "انسرق", "المخترق", "سرق حسابي", "اخترقوا حسابي", "استولى على حسابي", "غير كلمة السر", "غير باسورد", "hacked"))
+                ContainsAny(normalized, "اختراق", "تهكير", "دخل على حساب", "حسابي انسرق", "انسرق حسابي", "انسرق حساب", "المخترق", "سرق حسابي", "اخترقوا حسابي", "استولى على حسابي", "غير كلمة السر", "غير باسورد", "hacked"))
                 state.IsHackingContext = true;
             if (!ContainsAny(normalized, NegatedThreatMarkers) &&
                 ContainsAny(normalized, "هدد", "بهدد", "تهديد", "تهديدات", "يؤذيني", "ياذيني", "يضرني", "ايذائي", "threat"))
@@ -1114,13 +1138,17 @@ public sealed partial class IntakeConversationState
             {
                 // Cyber verbal abuse, profanity/slurs quoted by reporters, and public comment defamation.
                 // Detection tokens are never echoed back into replies or formal draft summaries.
+                // Short/ambiguous roots ("يسب", "تسب", "ذم", "قدح", etc.) MUST use whole-word boundaries
+                // so unrelated Arabic words like "فيسبوك" (contains "يسب") or "تسبب" never false-positive.
                 if (ContainsAny(normalized,
-                    "شتم", "شتائم", "شتمني", "شتم علي", "يسب", "تسب", "بتسب", "سبني", "سب علي", "بسب علي", "يسب علي",
-                    "مسبات", "مسبة", "مسبه", "اهانة", "اهانه", "غلط علي", "بغلط علي", "غلط بحقي", "قذف", "قذفني",
-                    "ذم", "قدح", "كلام بذيء", "كلام وسخ", "الفاظ نابية", "الفاظ نابيه", "الفاظ مسيئة", "الفاظ مسيئه",
-                    "تشهير", "اساءة", "اساءه", "اساء لي", "تطاول علي", "تعليق مسيء", "تعليق بذيء",
-                    "شوه سمعتي", "تشويه سمعة", "تشويه سمعه",
-                    "منيك", "عرص", "شرموط", "قحب", "وسخ", "ابن الكلب", "ابن حرام", "حقير", "سافل", "واطي", "زبالة", "زباله", "كلب", "حمار"))
+                        "شتم", "شتائم", "شتمني", "شتم علي", "سبني", "سب علي", "بسب علي", "يسب علي",
+                        "مسبات", "مسبة", "مسبه", "اهانة", "اهانه", "غلط علي", "بغلط علي", "غلط بحقي", "قذفني",
+                        "كلام بذيء", "كلام وسخ", "الفاظ نابية", "الفاظ نابيه", "الفاظ مسيئة", "الفاظ مسيئه",
+                        "تشهير", "اساءة", "اساءه", "اساء لي", "تطاول علي", "تعليق مسيء", "تعليق بذيء",
+                        "شوه سمعتي", "تشويه سمعة", "تشويه سمعه",
+                        "منيك", "عرص", "شرموط", "قحب", "ابن الكلب", "ابن حرام", "حقير", "سافل", "زبالة", "زباله") ||
+                    ContainsWholeWord(normalized,
+                        "يسب", "تسب", "بتسب", "قذف", "ذم", "قدح", "وسخ", "واطي", "كلب", "حمار"))
                 {
                     state.IsDefamationOrInsultContext = true;
                     state.IsHarassmentContext = true;
@@ -1666,6 +1694,47 @@ public sealed partial class IntakeConversationState
         return null;
     }
 
+    private static (string UserBody, string? Analysis, bool AnalysisFailed, string? AudioTranscript, bool AudioFailed) SplitWorkflowMediaContext(string text)
+    {
+        var remaining = text;
+        string? audioTranscript = null;
+        var audioFailed = false;
+
+        var audioFailedIdx = remaining.IndexOf(AudioTranscriptionFailedMarker, StringComparison.Ordinal);
+        if (audioFailedIdx >= 0)
+        {
+            audioFailed = true;
+            var endBracket = remaining.IndexOf(']', audioFailedIdx);
+            remaining = endBracket >= 0
+                ? (remaining[..audioFailedIdx] + remaining[(endBracket + 1)..]).Trim()
+                : remaining[..audioFailedIdx].Trim();
+        }
+        else
+        {
+            var audioSucceededIdx = remaining.IndexOf(AudioTranscriptionSucceededMarker, StringComparison.Ordinal);
+            if (audioSucceededIdx >= 0)
+            {
+                var before = remaining[..audioSucceededIdx].Trim();
+                var block = remaining[audioSucceededIdx..];
+                var firstNewline = block.IndexOf('\n');
+                var endBracket = block.IndexOf(']');
+                if (firstNewline >= 0)
+                {
+                    var contentEnd = endBracket > firstNewline ? endBracket : block.Length;
+                    audioTranscript = block[(firstNewline + 1)..contentEnd].Trim();
+                }
+
+                var after = endBracket >= 0 && endBracket + 1 < block.Length
+                    ? block[(endBracket + 1)..].Trim()
+                    : string.Empty;
+                remaining = string.IsNullOrEmpty(after) ? before : $"{before}\n{after}".Trim();
+            }
+        }
+
+        var (userBody, analysis, analysisFailed) = SplitWorkflowImageContext(remaining);
+        return (userBody, analysis, analysisFailed, audioTranscript, audioFailed);
+    }
+
     private static (string UserBody, string? Analysis, bool AnalysisFailed) SplitWorkflowImageContext(string text)
     {
         var withheldIndex = text.IndexOf(IntakeSensitiveMediaConstants.WithheldSystemMarker, StringComparison.Ordinal);
@@ -1956,6 +2025,34 @@ public sealed partial class IntakeConversationState
         phrases.Any(phrase => value.Contains(
             phrase.IndexOf('ى') >= 0 ? phrase.Replace('ى', 'ي') : phrase,
             StringComparison.OrdinalIgnoreCase));
+
+    private static bool ContainsWholeWord(string value, params string[] words)
+    {
+        if (string.IsNullOrEmpty(value))
+            return false;
+
+        foreach (var rawWord in words)
+        {
+            var word = rawWord.IndexOf('ى') >= 0 ? rawWord.Replace('ى', 'ي') : rawWord;
+            var startIndex = 0;
+            while (startIndex <= value.Length - word.Length)
+            {
+                var found = value.IndexOf(word, startIndex, StringComparison.OrdinalIgnoreCase);
+                if (found < 0)
+                    break;
+
+                var beforeOk = found == 0 || !char.IsLetterOrDigit(value[found - 1]);
+                var afterIdx = found + word.Length;
+                var afterOk = afterIdx >= value.Length || !char.IsLetterOrDigit(value[afterIdx]);
+                if (beforeOk && afterOk)
+                    return true;
+
+                startIndex = found + 1;
+            }
+        }
+
+        return false;
+    }
 
     [GeneratedRegex(@"(?:عمري|سني|طالب\s+عمره|طالبة\s+عمرها|طالبه\s+عمرها)\s*(?:هو\s*)?(?<!\d)(\d{1,2})(?!\d)|(?:^|\s)انا\s+(?<!\d)(\d{1,2})(?!\d)\s*(?:سنة|سنه|عام)", RegexOptions.Compiled, matchTimeoutMilliseconds: 500)]
     private static partial Regex ReporterAgeRegex();

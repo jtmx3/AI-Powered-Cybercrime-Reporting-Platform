@@ -7,4 +7,7 @@
   <ItemGroup>
     <ProjectReference Include="..\ACCP.Infrastructure\ACCP.Infrastructure.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Content Include="scripts\wathiq_stt_worker.py" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>
