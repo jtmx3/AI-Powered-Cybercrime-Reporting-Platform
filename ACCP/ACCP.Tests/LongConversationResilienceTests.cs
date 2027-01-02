@@ -188,6 +188,46 @@ public sealed class LongConversationResilienceTests
         Assert.DoesNotContain("خوفك من ردة فعل الأهل", safeReply.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void EvidenceMetadataSanitizer_M4aMetadataStripping_ZeroesUdtaInPlaceWithoutShiftingMdatOffset()
+    {
+        using var ms = new MemoryStream();
+        // ftyp (20 bytes)
+        ms.Write([0, 0, 0, 20]);
+        ms.Write(System.Text.Encoding.ASCII.GetBytes("ftypM4A \0\0\0\0isom"));
+        // moov with mvhd (20 bytes) + udta containing secret metadata (38 bytes) -> moov = 66 bytes
+        var secret = System.Text.Encoding.ASCII.GetBytes("SECRET_IPHONE_GPS_31.95_35.91!");
+        var udtaSize = 8 + secret.Length;
+        var moovSize = 8 + 20 + udtaSize;
+        var buf = new byte[4];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(buf, (uint)moovSize);
+        ms.Write(buf);
+        ms.Write(System.Text.Encoding.ASCII.GetBytes("moov"));
+        ms.Write([0, 0, 0, 20]);
+        ms.Write(System.Text.Encoding.ASCII.GetBytes("mvhd"));
+        ms.Write(new byte[12]);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(buf, (uint)udtaSize);
+        ms.Write(buf);
+        ms.Write(System.Text.Encoding.ASCII.GetBytes("udta"));
+        ms.Write(secret);
+        // Trailing mdat at exact known offset
+        var originalMdatOffset = (int)ms.Length;
+        ms.Write([0, 0, 0, 12]);
+        ms.Write(System.Text.Encoding.ASCII.GetBytes("mdat"));
+        ms.Write([0xAA, 0xBB, 0xCC, 0xDD]);
+
+        var original = ms.ToArray();
+        var sanitized = EvidenceMetadataSanitizer.SanitizeAndValidate(original, ".m4a");
+        var sanitizedLatin1 = System.Text.Encoding.Latin1.GetString(sanitized);
+
+        // 1. Privacy metadata MUST be completely erased.
+        Assert.DoesNotContain("SECRET_IPHONE_GPS", sanitizedLatin1, StringComparison.Ordinal);
+        // 2. Total length and exact 'mdat' byte offset MUST remain identical so stco/co64 chunk offsets stay valid!
+        Assert.Equal(original.Length, sanitized.Length);
+        Assert.Equal("mdat", System.Text.Encoding.ASCII.GetString(sanitized, originalMdatOffset + 4, 4));
+        Assert.Contains("free", sanitizedLatin1, StringComparison.Ordinal);
+    }
+
     private sealed class StubAssistant(Func<IReadOnlyList<IntakeChatMessage>, IntakeAssistantReply> handler) : ICaseIntakeAssistant
     {
         public Task<IntakeAssistantReply> ReplyAsync(

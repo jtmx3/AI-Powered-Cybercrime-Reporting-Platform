@@ -857,7 +857,11 @@ public static partial class EvidenceMetadataSanitizer
 
             if (StrippedIsoBmffMetadataBoxes.Contains(boxType))
             {
+                // Replace privacy-leaking metadata boxes in-place with a zero-filled ISO-BMFF
+                // 'free' box of the exact same byte length so all stco/co64 chunk offsets to
+                // 'mdat' remain 100% valid for real M4A playback and speech-to-text decoding.
                 strippedAny = true;
+                WriteZeroedFreeBox(output, rawSize, (int)boxSize);
                 offset += (int)boxSize;
                 continue;
             }
@@ -916,6 +920,7 @@ public static partial class EvidenceMetadataSanitizer
             if (StrippedIsoBmffMetadataBoxes.Contains(boxType))
             {
                 strippedAny = true;
+                WriteZeroedFreeBox(childBuffer, rawSize, (int)boxSize);
                 childOffset += (int)boxSize;
                 continue;
             }
@@ -935,6 +940,35 @@ public static partial class EvidenceMetadataSanitizer
         Buffer.BlockCopy(data, parentOffset + 4, result, 4, 4);
         Buffer.BlockCopy(childBuffer.GetBuffer(), 0, result, 8, (int)childBuffer.Length);
         return result;
+    }
+
+    private static void WriteZeroedFreeBox(MemoryStream destination, uint rawSize, int boxSize)
+    {
+        Span<byte> header = stackalloc byte[16];
+        if (rawSize == 1 && boxSize >= 16)
+        {
+            BinaryPrimitives.WriteUInt32BigEndian(header[..4], 1u);
+            header[4] = (byte)'f';
+            header[5] = (byte)'r';
+            header[6] = (byte)'e';
+            header[7] = (byte)'e';
+            BinaryPrimitives.WriteUInt64BigEndian(header.Slice(8, 8), (ulong)boxSize);
+            destination.Write(header);
+            var remaining = boxSize - 16;
+            if (remaining > 0)
+                destination.Write(new byte[remaining], 0, remaining);
+            return;
+        }
+
+        BinaryPrimitives.WriteUInt32BigEndian(header[..4], rawSize == 0 ? 0u : (uint)boxSize);
+        header[4] = (byte)'f';
+        header[5] = (byte)'r';
+        header[6] = (byte)'e';
+        header[7] = (byte)'e';
+        destination.Write(header[..8]);
+        var padLength = boxSize - 8;
+        if (padLength > 0)
+            destination.Write(new byte[padLength], 0, padLength);
     }
 
     private static byte[] ValidateOgg(byte[] data)
