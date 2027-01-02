@@ -1154,8 +1154,34 @@ public sealed partial class GuardedCaseIntakeAssistant : ICaseIntakeAssistant
             return CreateGeneralBlackmailReply(state);
         }
 
+        if (state.IsHackingContext &&
+            !state.IsBankOtpFraudContext &&
+            string.IsNullOrWhiteSpace(state.TransferredAmount) &&
+            state.HasPaidMoney != true)
+        {
+            var platformText = state.Platforms.Count > 0 ? $" على {string.Join(" و", state.Platforms)}" : string.Empty;
+            var question = state.Platforms.Count == 0
+                ? "أي نوع حساب تأثر؟"
+                : state.HasSavedMessagesOrEvidence is null && !state.AskedSavedEvidence
+                    ? "هل استعدت الوصول إليه أو احتفظت بإشعارات الدخول أو لقطات شاشة؟"
+                    : "هل تحب أجهزلك مسودة بلاغ للمراجعة بالتفاصيل اللي ذكرتها؟";
+            return AvoidExactDuplicate(
+                state,
+                $"فهمت عليك، هذا اختراق لحسابك{platformText}. لن أطلب كلمة مرور أو رمز تحقق. أول خطوة حاول استرجاع الحساب من الدعم الرسمي، أمّن بريدك الإلكتروني المرتبط وفعّل التحقق الثنائي، ونبّه معارفك ما يضغطوا على أي روابط من الحساب. {question}");
+        }
+
         if (state.IsFraudContext)
         {
+            var didNotClickPhishing = state.LatestUserMessageNormalized.Contains("ما كبست", StringComparison.Ordinal) ||
+                                      state.LatestUserMessageNormalized.Contains("ما ضغطت", StringComparison.Ordinal) ||
+                                      state.LatestUserMessageNormalized.Contains("لم اضغط", StringComparison.Ordinal);
+            if (didNotClickPhishing && state.HasPaidMoney != true && string.IsNullOrWhiteSpace(state.TransferredAmount))
+            {
+                return AvoidExactDuplicate(
+                    state,
+                    "تصرفك ممتاز إنك ما كبست على الرابط ولا شاركت بيانات بطاقتك؛ هذه محاولة تصيّد احتيالي. لا تفتح الرابط واحتفظ بلقطة شاشة للرسالة ورقم أو اسم المرسل إذا بدك توثّقها أو تبلّغ عنها.");
+            }
+
             var question = state.HasPaidMoney is null && !state.AskedPaidMoney
                 ? "هل حوّلت مالًا أو شاركت بيانات دفع، أم كانت محاولة فقط؟"
                 : state.Platforms.Count == 0 && !state.AskedPlatformOrContact

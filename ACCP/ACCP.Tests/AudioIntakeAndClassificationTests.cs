@@ -104,6 +104,74 @@ public sealed class AudioIntakeAndClassificationTests
     }
 
     [Fact]
+    public async Task GuardedAssistant_HackedInstagramSendingScamLinks_RoutesToHackingNotPaymentFraud()
+    {
+        var guarded = new GuardedCaseIntakeAssistant(
+            new StubInnerAssistant(),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var reply = await guarded.ReplyAsync(
+        [
+            new IntakeChatMessage(
+                IntakeChatRole.User,
+                "حسابي على إنستغرام انسرق وغيروا كلمة السر والإيميل وصاروا يبعتوا روابط نصب لأصحابي")
+        ]);
+
+        Assert.Contains("اختراق", reply.Message);
+        Assert.Contains("إنستغرام", reply.Message);
+        Assert.DoesNotContain("هل حوّلت مالًا", reply.Message);
+    }
+
+    [Fact]
+    public void IntakeConversationState_TikTokOnlineStalking_IsHarassmentNotImmediatePhysicalDanger()
+    {
+        var state = IntakeConversationState.Extract(
+        [
+            new IntakeChatMessage(
+                IntakeChatRole.User,
+                "في حساب وهمي على تيك توك بلاحقني وببعتلي رسائل مضايقة وتنمر كل يوم")
+        ]);
+
+        Assert.False(state.IsImmediatePhysicalDanger);
+        Assert.True(state.IsHarassmentContext);
+        Assert.Contains("تيك توك", state.Platforms);
+    }
+
+    [Fact]
+    public async Task GuardedAssistant_SmsPhishingNotClicked_GivesPhishingGuidance()
+    {
+        var guarded = new GuardedCaseIntakeAssistant(
+            new StubInnerAssistant(),
+            new IntakePromptGuard(new PiiMaskingService()),
+            NullLogger<GuardedCaseIntakeAssistant>.Instance);
+
+        var reply = await guarded.ReplyAsync(
+        [
+            new IntakeChatMessage(
+                IntakeChatRole.User,
+                "وصلتني رسالة SMS فيها رابط مزور باسم شركة شحن وطلبوا بيانات بطاقتي بس ما كبست عليه")
+        ]);
+
+        Assert.Contains("تصيّد", reply.Message);
+        Assert.DoesNotContain("احكيلي شو صار باختصار", reply.Message);
+    }
+
+    [Fact]
+    public void IntakeConversationState_EvidenceAnswerAfterPaymentQuestion_DoesNotMisbindPaidMoney()
+    {
+        var state = IntakeConversationState.Extract(
+        [
+            new IntakeChatMessage(IntakeChatRole.User, "في شخص على واتساب ببتزني وبده 300 دينار عشان ما يفضحني، وأنا بمكان آمن"),
+            new IntakeChatMessage(IntakeChatRole.Assistant, "وصلتني؛ بطلب منك مصاري (300 دينار) مقابل عدم النشر. هل دفعت له أي مبلغ لهلأ؟"),
+            new IntakeChatMessage(IntakeChatRole.User, "آه عندي الرسائل ورقمو محفوظين")
+        ]);
+
+        Assert.True(state.HasSavedMessagesOrEvidence);
+        Assert.Null(state.HasPaidMoney);
+    }
+
+    [Fact]
     public async Task GuardedAssistant_VoiceTranscriptionFailedWithoutTextFacts_DoesNotHallucinate()
     {
         var inner = new StubInnerAssistant();

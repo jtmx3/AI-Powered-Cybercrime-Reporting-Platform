@@ -70,13 +70,19 @@ public sealed partial class IntakeConversationState
     private static readonly string[] ImmediateDangerMarkers =
     [
         "قتل", "سلاح", "رح يعتدي", "رايح يعتدي", "جاي يعتدي", "يعتدي علي", "اعتداء مباشر", "خطر مباشر",
-        "تهديد مباشر", "يجي لعندي", "جاي لعندي", "قادم لبيتي", "يلاحقني", "بلاحقني",
+        "تهديد مباشر", "يجي لعندي", "جاي لعندي", "قادم لبيتي",
         "عند باب البيت", "عند باب الدار", "تحت باب", "قدام البيت", "برا البيت بهددني",
         "واقف عند بوابة", "واقف عند بوابه", "واقف بالكراج", "واقف قبالي", "واقف بشارع",
         "بهجم علي", "يهجم علي", "بخبط علي الباب", "بخبط على الباب", "يقتحم البيت",
         "يؤذيني", "يؤذي اهلي", "تهديد بالضرب", "يضربني", "بستناني برا",
         "طابق مكتبي", "دخل المبني هسا", "دخل المبنى هسا"
     ];
+
+    private static readonly string[] PhysicalStalkingMarkers =
+        ["يلاحقني", "بلاحقني", "بلحقني", "يلحقني"];
+
+    private static readonly string[] OnlineAccountContextMarkers =
+        ["حساب وهمي", "حساب مزيف", "ببعتلي رسائل", "يبعتلي رسائل", "تعليقات", "تنمر", "مضايقة", "مضايقه", "انستا", "تيك توك", "فيسبوك", "سناب"];
 
     private static readonly string[] IntimateImageMarkers =
     [
@@ -735,7 +741,8 @@ public sealed partial class IntakeConversationState
             }
 
             // 3. Threat & incident markers (never assume images or publishing unless explicitly mentioned, and respect Arabic negation)
-            if (ContainsAny(normalized, ImmediateDangerMarkers))
+            if (ContainsAny(normalized, ImmediateDangerMarkers) ||
+                (ContainsAny(normalized, PhysicalStalkingMarkers) && !ContainsAny(normalized, OnlineAccountContextMarkers)))
                 state.IsImmediatePhysicalDanger = true;
 
             var negatedIntimate = ContainsAny(normalized, "ولا عندهم صور", "ما عندهم صور", "بدون صور", "تطبيق الصور", "يشوفوا صوري", "صورت الشاشة", "صورت الشاشه", "صورت التعليق");
@@ -1075,11 +1082,18 @@ public sealed partial class IntakeConversationState
                 var misboundContactToScreenRecording = providedPlatformOrContactInTurn &&
                     lastAssistantTopic == QuestionTopic.ScreenRecording &&
                     !ContainsAny(normalized, ScreenRecordingMarkers);
+                var explicitlyAboutSavedEvidence = ContainsAny(normalized, SavedEvidenceMarkers) ||
+                                                   ContainsAny(normalized, PerpetratorPhoneMarkers);
+                var misboundEvidenceToPaidMoney = explicitlyAboutSavedEvidence &&
+                    lastAssistantTopic == QuestionTopic.PaidMoney &&
+                    !ContainsAny(normalized, PaidMoneyPositiveMarkers) &&
+                    !ContainsAny(normalized, PaidMoneyNegativeMarkers);
                 var pushbackToFormalOffer = turnHasAlreadyAnswered &&
                     lastAssistantTopic == QuestionTopic.FormalReportOffer;
 
                 if (!misboundOngoingToEvidence &&
                     !misboundContactToScreenRecording &&
+                    !misboundEvidenceToPaidMoney &&
                     !pushbackToFormalOffer)
                 {
                     ApplyShortAnswer(state, lastAssistantTopic, polarity.Value, isLatest);
@@ -1119,7 +1133,9 @@ public sealed partial class IntakeConversationState
             if (!ContainsAny(normalized, "ما في نصب", "مافي نصب", "ما في احتيال", "مافي احتيال", "ما في جريمة", "ما في جريمه", "بالغلط") &&
                 (ContainsAny(normalized,
                     "احتيال", "نصب", "نصاب", "نصب علي", "نصبوا علي", "تحويل", "قروب تداول", "منصة تداول", "منصه تداول",
-                    "رابط بنك مزور", "ضحك علي", "عربون", "سرق مالي", "انسرق مني", "متجر وهمي", "متجر مزيف",
+                    "رابط بنك مزور", "رابط مزور", "رابط وهمي", "رابط مشبوه", "رابط احتيالي", "رابط تصيد",
+                    "بيانات بطاقتي", "بيانات البطاقة", "بيانات البطاقه",
+                    "ضحك علي", "عربون", "سرق مالي", "انسرق مني", "متجر وهمي", "متجر مزيف",
                     "صفحة وهمية", "صفحه وهميه", "موقع وهمي", "اعلان وهمي", "وظيفة وهمية", "وظيفه وهميه",
                     "استثمار وهمي", "عملولي بلوك", "عمللي بلوك", "عمل لي بلوك", "عملوا لي بلوك", "عملي بلوك", "عملتلي بلوك", "عملت لي بلوك",
                     "عملولي حظر", "عملي حظر", "حظرني بعد", "حظروني بعد",
