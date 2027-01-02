@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import wave
 
 import numpy as np
@@ -60,33 +61,43 @@ def decode_audio_to_float32_16k(audio_path: str, ffmpeg_exe: str | None) -> np.n
     if not ffmpeg_exe:
         raise RuntimeError("ffmpeg_not_found")
 
-    proc = subprocess.run(
-        [
-            ffmpeg_exe,
-            "-nostdin",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-i",
-            audio_path,
-            "-ar",
-            "16000",
-            "-ac",
-            "1",
-            "-f",
-            "s16le",
-            "-acodec",
-            "pcm_s16le",
-            "pipe:1",
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        check=True,
-        timeout=25,
-    )
-    if not proc.stdout:
-        return np.zeros((0,), dtype=np.float32)
-    return np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+    last_exc: Exception | None = None
+    for attempt in range(2):
+        try:
+            proc = subprocess.run(
+                [
+                    ffmpeg_exe,
+                    "-nostdin",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-err_detect",
+                    "ignore_err",
+                    "-i",
+                    audio_path,
+                    "-ar",
+                    "16000",
+                    "-ac",
+                    "1",
+                    "-f",
+                    "s16le",
+                    "-acodec",
+                    "pcm_s16le",
+                    "pipe:1",
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                check=True,
+                timeout=25,
+            )
+            if not proc.stdout:
+                return np.zeros((0,), dtype=np.float32)
+            return np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+        except Exception as exc:
+            last_exc = exc
+            if attempt == 0:
+                time.sleep(0.2)
+    raise last_exc if last_exc is not None else RuntimeError("ffmpeg_decode_failed")
 
 
 def main() -> int:

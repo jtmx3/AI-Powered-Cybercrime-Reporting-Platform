@@ -95,59 +95,74 @@ public sealed class OllamaGatewayAudioTranscriber : IIntakeAudioTranscriber
                 Convert.ToBase64String(clip.Data),
                 extension));
 
-            using var request = new HttpRequestMessage(HttpMethod.Post, requestUri)
+            for (var attempt = 0; attempt < 2; attempt++)
             {
-                Content = new StringContent(payloadJson, Encoding.UTF8, "application/json")
-            };
-
-            if (!endpoint.IsLoopback || OllamaAssistantOptions.IsStrongApiKey(_options.ApiKey))
-            {
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _options.ApiKey.Trim());
-            }
-
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeoutCts.CancelAfter(TimeSpan.FromSeconds(MaximumTranscriptionSeconds));
-
-            try
-            {
-                using var response = await client.SendAsync(
-                    request,
-                    HttpCompletionOption.ResponseHeadersRead,
-                    timeoutCts.Token).ConfigureAwait(false);
-
-                if (!response.IsSuccessStatusCode)
+                using var request = new HttpRequestMessage(HttpMethod.Post, requestUri)
                 {
-                    _logger.LogWarning(
-                        "Gateway audio transcription returned HTTP {StatusCode}.",
-                        (int)response.StatusCode);
-                    continue;
+                    Content = new StringContent(payloadJson, Encoding.UTF8, "application/json")
+                };
+
+                if (!endpoint.IsLoopback || OllamaAssistantOptions.IsStrongApiKey(_options.ApiKey))
+                {
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _options.ApiKey.Trim());
                 }
 
-                if (response.Content.Headers.ContentLength is > MaximumResponseBytes)
-                    continue;
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeoutCts.CancelAfter(TimeSpan.FromSeconds(MaximumTranscriptionSeconds));
 
-                var bodyBytes = await ReadBoundedBytesAsync(response.Content, timeoutCts.Token).ConfigureAwait(false);
-                var parsed = JsonSerializer.Deserialize<AudioTranscribeResponse>(bodyBytes, JsonOptions);
-                if (parsed is null || !parsed.Available || string.IsNullOrWhiteSpace(parsed.Transcript))
-                    continue;
+                try
+                {
+                    using var response = await client.SendAsync(
+                        request,
+                        HttpCompletionOption.ResponseHeadersRead,
+                        timeoutCts.Token).ConfigureAwait(false);
 
-                var cleaned = IntakePromptGuard.NeutralizeUntrustedAudioTranscript(parsed.Transcript, _piiMasking);
-                if (!string.IsNullOrWhiteSpace(cleaned))
-                    parts.Add(cleaned);
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                _logger.LogWarning("Gateway audio transcription timed out.");
-            }
-            catch (HttpRequestException ex)
-            {
-                _logger.LogWarning(
-                    "Could not reach gateway audio transcription endpoint. Error type: {ErrorType}.",
-                    ex.GetType().Name);
-            }
-            catch (JsonException)
-            {
-                _logger.LogWarning("Gateway audio transcription returned invalid JSON.");
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        _logger.LogWarning(
+                            "Gateway audio transcription returned HTTP {StatusCode} (attempt {Attempt}).",
+                            (int)response.StatusCode,
+                            attempt + 1);
+
+                        if ((int)response.StatusCode == 503 && attempt == 0)
+                        {
+                            await Task.Delay(300, cancellationToken).ConfigureAwait(false);
+                            continue;
+                        }
+
+                        break;
+                    }
+
+                    if (response.Content.Headers.ContentLength is > MaximumResponseBytes)
+                        break;
+
+                    var bodyBytes = await ReadBoundedBytesAsync(response.Content, timeoutCts.Token).ConfigureAwait(false);
+                    var parsed = JsonSerializer.Deserialize<AudioTranscribeResponse>(bodyBytes, JsonOptions);
+                    if (parsed is null || !parsed.Available || string.IsNullOrWhiteSpace(parsed.Transcript))
+                        break;
+
+                    var cleaned = IntakePromptGuard.NeutralizeUntrustedAudioTranscript(parsed.Transcript, _piiMasking);
+                    if (!string.IsNullOrWhiteSpace(cleaned))
+                        parts.Add(cleaned);
+                    break;
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    _logger.LogWarning("Gateway audio transcription timed out.");
+                    break;
+                }
+                catch (HttpRequestException ex)
+                {
+                    _logger.LogWarning(
+                        "Could not reach gateway audio transcription endpoint. Error type: {ErrorType}.",
+                        ex.GetType().Name);
+                    break;
+                }
+                catch (JsonException)
+                {
+                    _logger.LogWarning("Gateway audio transcription returned invalid JSON.");
+                    break;
+                }
             }
         }
 

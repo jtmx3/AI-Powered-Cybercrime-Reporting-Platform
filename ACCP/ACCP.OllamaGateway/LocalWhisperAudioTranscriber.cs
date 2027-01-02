@@ -68,29 +68,49 @@ public sealed class LocalWhisperAudioTranscriber : IDisposable
             tempPath = Path.Combine(tempDir, $"{Guid.NewGuid():N}{safeExt}");
             await File.WriteAllBytesAsync(tempPath, audioBytes, cancellationToken).ConfigureAwait(false);
 
-            var requestJson = JsonSerializer.Serialize(new { path = tempPath, language = "ar" });
-            await _stdin!.WriteLineAsync(requestJson.AsMemory(), cancellationToken).ConfigureAwait(false);
-            await _stdin.FlushAsync(cancellationToken).ConfigureAwait(false);
-
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeoutCts.CancelAfter(TimeSpan.FromSeconds(TranscriptionTimeoutSeconds));
-
-            var responseLine = await _stdout!.ReadLineAsync(timeoutCts.Token).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(responseLine))
+            for (var attempt = 0; attempt < 2; attempt++)
             {
-                ResetWorkerLocked();
-                return null;
+                if (!await EnsureWorkerStartedLockedAsync(cancellationToken).ConfigureAwait(false))
+                    return null;
+
+                var requestJson = JsonSerializer.Serialize(new { path = tempPath, language = "ar" });
+                await _stdin!.WriteLineAsync(requestJson.AsMemory(), cancellationToken).ConfigureAwait(false);
+                await _stdin.FlushAsync(cancellationToken).ConfigureAwait(false);
+
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeoutCts.CancelAfter(TimeSpan.FromSeconds(TranscriptionTimeoutSeconds));
+
+                var responseLine = await _stdout!.ReadLineAsync(timeoutCts.Token).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(responseLine))
+                {
+                    ResetWorkerLocked();
+                    if (attempt == 0)
+                    {
+                        await Task.Delay(150, cancellationToken).ConfigureAwait(false);
+                        continue;
+                    }
+                    return null;
+                }
+
+                using var doc = JsonDocument.Parse(responseLine);
+                if (!doc.RootElement.TryGetProperty("ok", out var okEl) || okEl.ValueKind != JsonValueKind.True)
+                {
+                    if (attempt == 0)
+                    {
+                        await Task.Delay(150, cancellationToken).ConfigureAwait(false);
+                        continue;
+                    }
+                    return null;
+                }
+
+                if (!doc.RootElement.TryGetProperty("transcript", out var transcriptEl) ||
+                    transcriptEl.ValueKind != JsonValueKind.String)
+                    return string.Empty;
+
+                return (transcriptEl.GetString() ?? string.Empty).Trim();
             }
 
-            using var doc = JsonDocument.Parse(responseLine);
-            if (!doc.RootElement.TryGetProperty("ok", out var okEl) || okEl.ValueKind != JsonValueKind.True)
-                return null;
-
-            if (!doc.RootElement.TryGetProperty("transcript", out var transcriptEl) ||
-                transcriptEl.ValueKind != JsonValueKind.String)
-                return string.Empty;
-
-            return (transcriptEl.GetString() ?? string.Empty).Trim();
+            return null;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {

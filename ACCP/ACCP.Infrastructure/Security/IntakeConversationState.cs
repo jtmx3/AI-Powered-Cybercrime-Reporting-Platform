@@ -69,12 +69,14 @@ public sealed partial class IntakeConversationState
 
     private static readonly string[] ImmediateDangerMarkers =
     [
-        "قتل", "سلاح", "رح يعتدي", "رايح يعتدي", "جاي يعتدي", "يعتدي علي", "اعتداء مباشر", "خطر مباشر",
+        "قتل", "سلاح", "اداة حادة", "اداه حاده", "سكين", "سكينة", "سكينه", "موس", "مسدس",
+        "رح يعتدي", "رايح يعتدي", "جاي يعتدي", "يعتدي علي", "يعتدي على", "اعتداء مباشر", "خطر مباشر",
         "تهديد مباشر", "يجي لعندي", "جاي لعندي", "قادم لبيتي",
-        "عند باب البيت", "عند باب الدار", "تحت باب", "قدام البيت", "برا البيت بهددني",
+        "عند باب البيت", "عند باب بيتنا", "عند باب الدار", "قدام باب", "باب بيتنا", "تحت باب", "قدام البيت", "برا البيت بهددني",
+        "تحت العمارة", "تحت العماره", "برا العمارة", "برا العماره", "واقف تحت",
         "واقف عند بوابة", "واقف عند بوابه", "واقف بالكراج", "واقف قبالي", "واقف بشارع",
-        "بهجم علي", "يهجم علي", "بخبط علي الباب", "بخبط على الباب", "يقتحم البيت",
-        "يؤذيني", "يؤذي اهلي", "تهديد بالضرب", "يضربني", "بستناني برا",
+        "بهجم علي", "يهجم علي", "بخبط علي الباب", "بخبط على الباب", "يقتحم البيت", "يكسر الباب",
+        "يؤذيني", "ياذيني", "يؤذي اهلي", "تهديد بالضرب", "يضربني", "يذبحني", "يطعنني", "بستناني برا",
         "طابق مكتبي", "دخل المبني هسا", "دخل المبنى هسا"
     ];
 
@@ -254,7 +256,8 @@ public sealed partial class IntakeConversationState
     private static readonly string[] FamilyFearMarkers =
     [
         "ما بثق", "ما بوثق", "بخاف", "خايف", "خايفة", "خايفه",
-        "اهلي", "قريبي", "قريبتي"
+        "اهلي يعرفوا", "ردة فعل اهلي", "رده فعل اهلي", "ينشرها لاهلي", "يفضحني عند اهلي",
+        "ما بقدر احكي لاهلي", "ما بدي اهلي يعرفوا", "خايف من اهلي", "خايفة من اهلي"
     ];
 
     private static readonly string[] AlreadyAnsweredMarkers =
@@ -771,6 +774,8 @@ public sealed partial class IntakeConversationState
                 (ContainsAny(normalized, PhysicalStalkingMarkers) && !ContainsAny(normalized, OnlineAccountContextMarkers)))
             {
                 state.IsImmediatePhysicalDanger = true;
+                if (!ContainsAny(normalized, SafePlacePositiveMarkers))
+                    state.IsInSafePlace = null;
                 if (isLatest)
                     state.LatestTurnHasImmediateDanger = true;
             }
@@ -1027,7 +1032,9 @@ public sealed partial class IntakeConversationState
             var turnHasAlreadyAnswered = ContainsAny(normalized, AlreadyAnsweredMarkers);
             if (isLatest)
             {
-                state.LatestExpressesFamilyFear = ContainsAny(normalized, FamilyFearMarkers);
+                state.LatestExpressesFamilyFear =
+                    ContainsAny(normalized, FamilyFearMarkers) &&
+                    !ContainsAny(normalized, "حكيت مع اهلي", "حكيت مع ابوي", "مع اهلي", "ابوي معي", "امي معي");
                 state.LatestAsksForSteps = ContainsAny(normalized, AskForStepsMarkers);
                 state.LatestMentionsCurrentThreat = ContainsAny(normalized, ThreatMarkers);
                 state.LatestTurnIsAlreadyAnswered = turnHasAlreadyAnswered;
