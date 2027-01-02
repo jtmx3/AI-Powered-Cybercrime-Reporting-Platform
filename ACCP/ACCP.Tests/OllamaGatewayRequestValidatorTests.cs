@@ -1,5 +1,10 @@
+using System.Net;
 using System.Text;
+using ACCP.Infrastructure.Security;
 using ACCP.OllamaGateway;
+using ACCP.Web.Services.Chat;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace ACCP.Tests;
 
@@ -229,6 +234,109 @@ public sealed class OllamaGatewayRequestValidatorTests
 
         Assert.False(OllamaGatewayRequestValidator.IsAllowedChatRequest(Encoding.UTF8.GetBytes(invalidBase64Json), ExpectedModel));
         Assert.False(OllamaGatewayRequestValidator.IsAllowedChatRequest(Encoding.UTF8.GetBytes(nonImageBytesJson), ExpectedModel));
+    }
+
+    [Fact]
+    public void TryExtractImageScreenPayload_ValidatesPngAndRejectsInvalidOrDuplicateFields()
+    {
+        byte[] validPngHeader = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x01];
+        var validB64 = Convert.ToBase64String(validPngHeader);
+        var validJson = $$"""{"imageBase64":"{{validB64}}"}""";
+
+        Assert.True(OllamaGatewayRequestValidator.TryExtractImageScreenPayload(
+            Encoding.UTF8.GetBytes(validJson), out var decoded));
+        Assert.Equal(validPngHeader, decoded);
+
+        var extraFieldJson = $$"""{"imageBase64":"{{validB64}}","extra":1}""";
+        Assert.False(OllamaGatewayRequestValidator.TryExtractImageScreenPayload(
+            Encoding.UTF8.GetBytes(extraFieldJson), out _));
+
+        var duplicateKeyJson = $$"""{"imageBase64":"{{validB64}}","imageBase64":"{{validB64}}"}""";
+        Assert.False(OllamaGatewayRequestValidator.TryExtractImageScreenPayload(
+            Encoding.UTF8.GetBytes(duplicateKeyJson), out _));
+
+        var nonImageB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes("not an image payload"));
+        var nonImageJson = $$"""{"imageBase64":"{{nonImageB64}}"}""";
+        Assert.False(OllamaGatewayRequestValidator.TryExtractImageScreenPayload(
+            Encoding.UTF8.GetBytes(nonImageJson), out _));
+    }
+
+    [Fact]
+    public void GatewayBackedNsfwImageClassifier_UsesRemoteGatewayWhenLocalUnavailableAndFailsClosedOnError()
+    {
+        byte[] validPngHeader = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x01];
+        var unavailableLocal = new StubNsfwClassifier(isAvailable: false, new NsfwClassificationScore(1f, 0f));
+
+        // 1. No remote gateway configured -> IsAvailable is false
+        var disabledOptions = Options.Create(new OllamaAssistantOptions { Enabled = false });
+        var disabledClassifier = new GatewayBackedNsfwImageClassifier(
+            unavailableLocal,
+            new StubHttpClientFactory(_ => new HttpResponseMessage(HttpStatusCode.OK)),
+            disabledOptions,
+            NullLogger<GatewayBackedNsfwImageClassifier>.Instance);
+        Assert.False(disabledClassifier.IsAvailable);
+
+        // 2. Valid authenticated remote gateway -> IsAvailable is true and posts Bearer token to /api/screen-image
+        Uri? capturedUri = null;
+        string? capturedAuth = null;
+        var remoteOptions = Options.Create(new OllamaAssistantOptions
+        {
+            Enabled = true,
+            Endpoint = "https://gateway.example.test/",
+            AllowedRemoteHosts = ["gateway.example.test"],
+            ApiKey = "0123456789abcdef0123456789abcdef0123456789"
+        });
+        var remoteFactory = new StubHttpClientFactory(req =>
+        {
+            capturedUri = req.RequestUri;
+            capturedAuth = req.Headers.Authorization?.ToString();
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """{"available":true,"normalProbability":0.97,"nsfwProbability":0.03}""",
+                    Encoding.UTF8,
+                    "application/json")
+            };
+        });
+
+        var remoteClassifier = new GatewayBackedNsfwImageClassifier(
+            unavailableLocal,
+            remoteFactory,
+            remoteOptions,
+            NullLogger<GatewayBackedNsfwImageClassifier>.Instance);
+
+        Assert.True(remoteClassifier.IsAvailable);
+        var score = remoteClassifier.Classify(validPngHeader);
+        Assert.Equal("https://gateway.example.test/api/screen-image", capturedUri?.AbsoluteUri);
+        Assert.Equal("Bearer 0123456789abcdef0123456789abcdef0123456789", capturedAuth);
+        Assert.Equal(0.97f, score.NormalProbability, precision: 3);
+        Assert.Equal(0.03f, score.NsfwProbability, precision: 3);
+
+        // 3. Gateway returns 503 -> throws so OnnxIntakeSensitiveMediaGate fails closed
+        var failingFactory = new StubHttpClientFactory(_ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        var failingClassifier = new GatewayBackedNsfwImageClassifier(
+            unavailableLocal,
+            failingFactory,
+            remoteOptions,
+            NullLogger<GatewayBackedNsfwImageClassifier>.Instance);
+        Assert.Throws<InvalidOperationException>(() => failingClassifier.Classify(validPngHeader));
+    }
+
+    private sealed class StubNsfwClassifier(bool isAvailable, NsfwClassificationScore score) : ILocalNsfwImageClassifier
+    {
+        public bool IsAvailable => isAvailable;
+        public NsfwClassificationScore Classify(ReadOnlySpan<byte> imageBytes) => score;
+    }
+
+    private sealed class StubHttpClientFactory(Func<HttpRequestMessage, HttpResponseMessage> responder) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(new DelegateHandler(responder));
+
+        private sealed class DelegateHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+        {
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+                Task.FromResult(responder(request));
+        }
     }
 
     private static string CreateRequest(

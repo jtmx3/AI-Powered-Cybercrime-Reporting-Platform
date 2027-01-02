@@ -567,8 +567,23 @@ builder.Services.AddHttpClient<OllamaIntakeImageAnalyzer>((serviceProvider, clie
     var options = serviceProvider
         .GetRequiredService<IOptions<OllamaAssistantOptions>>()
         .Value;
-    client.BaseAddress = options.GetValidatedEndpoint();
+    if (options.HasSecureEndpoint)
+    {
+        client.BaseAddress = options.GetValidatedEndpoint();
+    }
     client.Timeout = Timeout.InfiniteTimeSpan;
+})
+.ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+{
+    AllowAutoRedirect = false,
+    SslOptions =
+    {
+        EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
+    }
+});
+builder.Services.AddHttpClient(GatewayBackedNsfwImageClassifier.HttpClientName, client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(20);
 })
 .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
 {
@@ -618,9 +633,13 @@ builder.Services.Configure<ACCP.Infrastructure.Security.OnnxSensitiveMediaOption
     options.ContentRootPath = builder.Environment.ContentRootPath;
 });
 builder.Services.AddSingleton<ACCP.Infrastructure.Security.LocalIntakeSensitiveMediaGate>();
-builder.Services.AddSingleton<
-    ACCP.Infrastructure.Security.ILocalNsfwImageClassifier,
-    ACCP.Infrastructure.Security.FalconsaiOnnxNsfwClassifier>();
+builder.Services.AddSingleton<ACCP.Infrastructure.Security.FalconsaiOnnxNsfwClassifier>();
+builder.Services.AddSingleton<ACCP.Infrastructure.Security.ILocalNsfwImageClassifier>(sp =>
+    new GatewayBackedNsfwImageClassifier(
+        sp.GetRequiredService<ACCP.Infrastructure.Security.FalconsaiOnnxNsfwClassifier>(),
+        sp.GetRequiredService<IHttpClientFactory>(),
+        sp.GetRequiredService<IOptions<OllamaAssistantOptions>>(),
+        sp.GetRequiredService<ILogger<GatewayBackedNsfwImageClassifier>>()));
 builder.Services.AddSingleton<
     ACCP.Application.Chat.IIntakeSensitiveMediaGate,
     ACCP.Infrastructure.Security.OnnxIntakeSensitiveMediaGate>();

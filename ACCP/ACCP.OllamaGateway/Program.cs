@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using ACCP.Infrastructure.Security;
 using ACCP.OllamaGateway;
 
 const int maxRequestBytes = OllamaGatewayRequestValidator.MaxVisionRequestBytes;
@@ -53,12 +54,96 @@ builder.Services.AddHttpClient("Ollama", client =>
     client.Timeout = TimeSpan.FromSeconds(65);
 });
 
+builder.Services.Configure<OnnxSensitiveMediaOptions>(options =>
+{
+    builder.Configuration.GetSection(OnnxSensitiveMediaOptions.SectionName).Bind(options);
+    options.ContentRootPath = builder.Environment.ContentRootPath;
+});
+builder.Services.AddSingleton<FalconsaiOnnxNsfwClassifier>();
+
 var app = builder.Build();
 var inferenceGate = new SemaphoreSlim(1, 1);
 var requestTimes = new Queue<DateTimeOffset>();
 var rateLimitLock = new object();
+var nsfwClassifier = app.Services.GetRequiredService<FalconsaiOnnxNsfwClassifier>();
 
-app.MapGet("/healthz", () => Results.Ok(new { status = "ready" }));
+app.MapGet("/healthz", () => Results.Ok(new
+{
+    status = "ready",
+    imageScreening = nsfwClassifier.IsAvailable
+}));
+
+app.MapPost("/api/screen-image", async (HttpContext context) =>
+{
+    if (!HasValidBearerToken(context.Request.Headers.Authorization, gatewayToken!))
+        return Results.Unauthorized();
+
+    if (!string.Equals(context.Request.ContentType?.Split(';')[0].Trim(),
+            "application/json", StringComparison.OrdinalIgnoreCase))
+        return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+
+    if (context.Request.ContentLength is > maxRequestBytes)
+        return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+
+    byte[] payload;
+    try
+    {
+        payload = await ReadBoundedBodyAsync(context.Request.Body, maxRequestBytes, context.RequestAborted);
+    }
+    catch (InvalidDataException)
+    {
+        return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+    }
+
+    if (!OllamaGatewayRequestValidator.TryExtractImageScreenPayload(payload, out var imageBytes))
+        return Results.BadRequest(new { error = "Unsupported image screening request." });
+
+    try
+    {
+        var now = DateTimeOffset.UtcNow;
+        lock (rateLimitLock)
+        {
+            while (requestTimes.TryPeek(out var oldest) && now - oldest >= TimeSpan.FromMinutes(1))
+                requestTimes.Dequeue();
+
+            if (requestTimes.Count >= maxRequestsPerMinute)
+            {
+                context.Response.Headers.RetryAfter = "60";
+                return Results.StatusCode(StatusCodes.Status429TooManyRequests);
+            }
+
+            requestTimes.Enqueue(now);
+        }
+
+        if (!nsfwClassifier.IsAvailable)
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+        var score = await Task.Run(() => nsfwClassifier.Classify(imageBytes), context.RequestAborted);
+        return Results.Ok(new
+        {
+            available = true,
+            normalProbability = score.NormalProbability,
+            nsfwProbability = score.NsfwProbability
+        });
+    }
+    catch (InvalidDataException)
+    {
+        return Results.BadRequest(new { error = "Invalid image payload." });
+    }
+    catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+    {
+        return Results.StatusCode(StatusCodes.Status504GatewayTimeout);
+    }
+    catch (Exception)
+    {
+        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    }
+    finally
+    {
+        CryptographicOperations.ZeroMemory(imageBytes);
+        CryptographicOperations.ZeroMemory(payload);
+    }
+});
 
 app.MapPost("/api/chat", async (HttpContext context, IHttpClientFactory clients) =>
 {

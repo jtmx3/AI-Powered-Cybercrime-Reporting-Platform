@@ -179,8 +179,47 @@ public static class OllamaGatewayRequestValidator
         return false;
     }
 
-    private static bool IsValidBase64ImagePayload(string base64)
+    public static bool TryExtractImageScreenPayload(
+        byte[] payload,
+        out byte[] imageBytes)
     {
+        imageBytes = [];
+        ArgumentNullException.ThrowIfNull(payload);
+
+        if (payload.Length == 0 || payload.Length > MaxVisionRequestBytes)
+            return false;
+
+        try
+        {
+            if (HasDuplicateJsonKeys(payload))
+                return false;
+
+            using var document = JsonDocument.Parse(payload);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                root.EnumerateObject().Any(property => property.Name is not "imageBase64") ||
+                !root.TryGetProperty("imageBase64", out var b64Element) ||
+                b64Element.ValueKind != JsonValueKind.String)
+                return false;
+
+            var b64 = b64Element.GetString();
+            if (string.IsNullOrWhiteSpace(b64) || b64.Length > MaxVisionBase64Characters)
+                return false;
+
+            return TryDecodeValidImagePayload(b64, out imageBytes);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsValidBase64ImagePayload(string base64) =>
+        TryDecodeValidImagePayload(base64, out _);
+
+    private static bool TryDecodeValidImagePayload(string base64, out byte[] decodedBytes)
+    {
+        decodedBytes = [];
         var maxDecodedLength = ((base64.Length / 4) * 3) + 4;
         if (maxDecodedLength <= 0 || maxDecodedLength > 4_500_000)
             return false;
@@ -197,8 +236,12 @@ public static class OllamaGatewayRequestValidator
             && span[0] == 0xFF && span[1] == 0xD8 && span[2] == 0xFF;
         bool isWebp = span.Length >= 12
             && span[0] == 0x52 && span[1] == 0x49 && span[2] == 0x46 && span[3] == 0x46
-            && span[8] == 0x57 && span[9] == 0x45 && span[10] == 0x42 && span[11] == 0x50;
+            && span[8] == 0x57 && span[9] == 0x45 && span[10] == 0x50 && span[11] == 0x42;
 
-        return isPng || isJpeg || isWebp;
+        if (!(isPng || isJpeg || isWebp))
+            return false;
+
+        decodedBytes = bytesWritten == buffer.Length ? buffer : span.ToArray();
+        return true;
     }
 }
