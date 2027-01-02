@@ -123,7 +123,30 @@
                         <div class="msg-stack">
                             <span class="msg-speaker">@(isUser ? "أنت" : "المساعد")</span>
                             <div class="msg-bubble">
-                                <div>@message.Content</div>
+                                @{
+                                    var transcriptSplitIdx = isUser
+                                        ? message.Content.IndexOf(IntakeConversationState.PersistedAudioTranscriptPrefix, StringComparison.Ordinal)
+                                        : -1;
+                                }
+                                @if (transcriptSplitIdx >= 0)
+                                {
+                                    var mainPart = message.Content[..transcriptSplitIdx].Trim();
+                                    var transcriptPart = message.Content[(transcriptSplitIdx + IntakeConversationState.PersistedAudioTranscriptPrefix.Length)..].Trim();
+                                    @if (!string.IsNullOrEmpty(mainPart))
+                                    {
+                                        <div>@mainPart</div>
+                                    }
+                                    @if (!string.IsNullOrEmpty(transcriptPart))
+                                    {
+                                        <div class="small mt-2 pt-2 border-top border-opacity-25 opacity-90" data-testid="audio-transcript-preview">
+                                            <strong>تفريغ صوتي آلي:</strong> @transcriptPart
+                                        </div>
+                                    }
+                                }
+                                else
+                                {
+                                    <div>@message.Content</div>
+                                }
 
                                 @if (isUser && persistedItems is not null && persistedItems.Count > 0)
                                 {

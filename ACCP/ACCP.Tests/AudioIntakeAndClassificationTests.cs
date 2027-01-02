@@ -78,6 +78,32 @@ public sealed class AudioIntakeAndClassificationTests
     }
 
     [Fact]
+    public void IntakeConversationState_PersistedAudioTranscript_BuildsFormalReportDraftAcrossReloads()
+    {
+        var persistedContent =
+            "أرفقت ملفاً صوتياً (qa_voice_impersonation_report.wav).\n\n" +
+            IntakeConversationState.PersistedAudioTranscriptPrefix +
+            "في حساب مزيف على فيسبوك ينتحل شخصية مديري بالشغل وبعتلي رسالة على واتساب يطلب كلمة سر حساب الشركة بدي تجهز لي مسودة بلاغ رسمي لو سمحت.";
+
+        var state = IntakeConversationState.Extract(
+        [
+            new IntakeChatMessage(IntakeChatRole.User, persistedContent)
+        ]);
+
+        Assert.True(state.HasAudioAttachment);
+        Assert.True(state.IsImpersonationContext);
+        Assert.True(state.MentionsCredentialRequest);
+        Assert.True(state.CanBuildRequestedReportDraft);
+
+        var draft = state.BuildRequestedReportDraft();
+        Assert.NotNull(draft);
+        Assert.Equal("انتحال هوية إلكتروني", draft!.IncidentType);
+        Assert.Contains("فيسبوك", draft.Summary);
+        Assert.Contains("واتساب", draft.Summary);
+        Assert.DoesNotContain("سب وشتم", draft.Summary);
+    }
+
+    [Fact]
     public async Task GuardedAssistant_VoiceTranscriptionFailedWithoutTextFacts_DoesNotHallucinate()
     {
         var inner = new StubInnerAssistant();

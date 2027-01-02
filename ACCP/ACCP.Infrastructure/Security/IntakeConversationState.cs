@@ -62,6 +62,7 @@ public sealed partial class IntakeConversationState
     public const string ImageAnalysisSucceededMarker = "[تحليل آلي غير مؤكد للصورة";
     public const string AudioTranscriptionFailedMarker = "[ملاحظة نظام: أُرفق تسجيل صوتي، لكن تعذّر تفريغه نصياً آلياً. لا تخمّن محتواه؛ اطلب من المبلّغ كتابة ملخص قصير لما جاء في التسجيل.";
     public const string AudioTranscriptionSucceededMarker = "[تفريغ آلي غير مؤكد للتسجيل الصوتي المرفق — تعامل معه ككلام المبلّغ مع مراعاة احتمال أخطاء النسخ الصوتي:";
+    public const string PersistedAudioTranscriptPrefix = "[تفريغ آلي للتسجيل الصوتي]: ";
 
     private const string UntrustedOpen = "<untrusted_reporter_input>";
     private const string UntrustedClose = "</untrusted_reporter_input>";
@@ -182,7 +183,7 @@ public sealed partial class IntakeConversationState
         "لقطة شاشة", "لقطه شاشه", "لقطات شاشة", "لقطات شاشه", "لقطات الشاشة", "لقطات الشاشه",
         "لقطات للشاشة", "لقطات للشاشه", "لقطات للمحادثة", "لقطات للمحادثه", "لقطات",
         "حفظت", "محتفظ", "عندي رقم", "عندي حساب", "معي رقمه", "معي رقمو",
-        "ايصال", "ايصالات", "وصل تحويل", "اشعار بنكي", "اشعار تحويل", "اشعار بالتحويل",
+        "ايصال", "ايصالات", "الايصال", "الاصال", "صورة الاصال", "صوره الاصال", "وصل تحويل", "اشعار بنكي", "اشعار تحويل", "اشعار بالتحويل",
         "كشف حساب", "محادثة واتساب", "محادثه واتساب", "عندي محادثة", "عندي محادثه",
         "عندي كل الرسائل", "عندي كل المحادثات", "عندي كل لقطات"
     ];
@@ -1728,6 +1729,27 @@ public sealed partial class IntakeConversationState
                     ? block[(endBracket + 1)..].Trim()
                     : string.Empty;
                 remaining = string.IsNullOrEmpty(after) ? before : $"{before}\n{after}".Trim();
+            }
+            else
+            {
+                var persistedAudioIdx = remaining.IndexOf(PersistedAudioTranscriptPrefix, StringComparison.Ordinal);
+                if (persistedAudioIdx >= 0)
+                {
+                    var before = remaining[..persistedAudioIdx].Trim();
+                    var afterPrefix = remaining[(persistedAudioIdx + PersistedAudioTranscriptPrefix.Length)..].Trim();
+                    var nextBlockIdx = afterPrefix.IndexOf("\n\n[", StringComparison.Ordinal);
+                    if (nextBlockIdx >= 0)
+                    {
+                        audioTranscript = afterPrefix[..nextBlockIdx].Trim();
+                        var trailing = afterPrefix[(nextBlockIdx + 2)..].Trim();
+                        remaining = string.IsNullOrEmpty(before) ? trailing : $"{before}\n\n{trailing}";
+                    }
+                    else
+                    {
+                        audioTranscript = afterPrefix;
+                        remaining = before;
+                    }
+                }
             }
         }
 

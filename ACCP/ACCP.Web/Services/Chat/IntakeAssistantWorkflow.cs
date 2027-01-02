@@ -121,7 +121,7 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
             snapshot.History,
             cancellationToken);
 
-        historyWithImageContext = await AddCurrentMessageAudioContextAsync(
+        var (historyWithMediaContext, sanitizedAudioTranscript) = await AddCurrentMessageAudioContextAsync(
             conversationId,
             snapshot.ReporterMessageId,
             historyWithImageContext,
@@ -129,7 +129,7 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
 
         // استدعاء المساعد خارج معاملة قاعدة البيانات.
         var reply = await _assistant.ReplyAsync(
-            historyWithImageContext,
+            historyWithMediaContext,
             cancellationToken);
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -197,10 +197,24 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
                     CreatedAtUtc = now
                 };
 
+                // Persist the PII-masked, injection-neutralized audio transcript on the reporter
+                // message so multi-turn memory, formal draft preparation, and officer review see
+                // spoken facts without re-transcribing on every turn.
+                if (!string.IsNullOrWhiteSpace(sanitizedAudioTranscript) &&
+                    !reporterMessage.Content.Contains(
+                        IntakeConversationState.PersistedAudioTranscriptPrefix,
+                        StringComparison.Ordinal))
+                {
+                    var appended = $"{reporterMessage.Content}\n\n{IntakeConversationState.PersistedAudioTranscriptPrefix}{sanitizedAudioTranscript}";
+                    if (appended.Length > 3800)
+                        appended = appended[..3800].TrimEnd();
+                    reporterMessage.Content = appended;
+                }
+
                 db.IntakeConversationMessages.Add(message);
 
                 var intakeState = IntakeConversationState.Extract(
-                    historyWithImageContext);
+                    historyWithMediaContext);
 
                 IntakeRiskAssessment? assessment = null;
 
@@ -368,7 +382,7 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
         return updated;
     }
 
-    private async Task<IReadOnlyList<IntakeChatMessage>> AddCurrentMessageAudioContextAsync(
+    private async Task<(IReadOnlyList<IntakeChatMessage> History, string? SanitizedTranscript)> AddCurrentMessageAudioContextAsync(
         Guid conversationId,
         Guid reporterMessageId,
         IReadOnlyList<IntakeChatMessage> history,
@@ -395,11 +409,11 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
             _logger.LogWarning(
                 "Reading audio attachments for the current intake message failed. Error type: {ErrorType}.",
                 exception.GetType().Name);
-            return history;
+            return (history, null);
         }
 
         if (audioClips.Count == 0)
-            return history;
+            return (history, null);
 
         string? rawTranscript = null;
         try
@@ -435,7 +449,7 @@ public sealed class IntakeAssistantWorkflow : IIntakeAssistantWorkflow
         var current = history[^1];
         var updated = history.ToArray();
         updated[^1] = current with { Content = current.Content + "\n\n" + context };
-        return updated;
+        return (updated, string.IsNullOrWhiteSpace(sanitizedTranscript) ? null : sanitizedTranscript);
     }
 
     private static void ZeroAudioBuffers(IReadOnlyList<IntakeAudioAttachment> clips)
